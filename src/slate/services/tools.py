@@ -674,3 +674,18 @@ def tool_schema(tool: CatalogTool) -> dict[str, Any]:
     schema.setdefault("properties", {})
     schema["type"] = "object"
     return schema
+
+
+def pending_json(p: PendingChange) -> dict[str, Any]:
+    return {
+        "id": str(p.id),
+        "tool": p.tool,
+        "origin": p.origin,
+        "status": str(p.status),
+        "summary": p.summary,
+        "input": p.input,
+        "result": p.result,
+        "error": p.error,
+        "created_at": p.created_at.isoformat() if p.created_at else None,
+        "resolved_at": p.resolved_at.isoformat() if p.resolved_at else None,
+    }

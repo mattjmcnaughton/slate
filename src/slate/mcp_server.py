@@ -165,16 +165,3 @@ def create_mcp_app(container: Container) -> Any:
     )
     app.add_middleware(_NoStore)
     return app
-
-
-class MountMCP:
-    """Sends exactly /mcp to the MCP app ahead of routing (a Mount redirects bare /mcp)."""
-
-    def __init__(self, app: Any, mcp: Any) -> None:
-        self.app, self.mcp = app, mcp
-
-    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        if scope["type"] == "http" and scope["path"].rstrip("/") == "/mcp":
-            await self.mcp(scope, receive, send)
-            return
-        await self.app(scope, receive, send)

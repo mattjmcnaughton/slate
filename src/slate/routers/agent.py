@@ -21,8 +21,14 @@ from slate.deps import BrowserUserDep, ContainerDep, UserDep
 from slate.domain import AgentMode, PendingStatus
 from slate.repositories.base import NotFoundError
 from slate.services import images as image_service
-from slate.services.agent import AgentError, AgentTurns, pending_json
-from slate.services.tools import ToolContext, ToolError, apply_pending, dismiss_pending
+from slate.services.agent import AgentError, AgentTurns
+from slate.services.tools import (
+    ToolContext,
+    ToolError,
+    apply_pending,
+    dismiss_pending,
+    pending_json,
+)
 
 router = APIRouter(prefix="/api")
 

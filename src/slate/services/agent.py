@@ -25,31 +25,21 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import structlog
-from pydantic_ai import UsageLimits
-from pydantic_ai.exceptions import UsageLimitExceeded
-from pydantic_ai.messages import (
-    BinaryContent,
-    ModelMessage,
-    ModelRequest,
-    ModelResponse,
-    PartDeltaEvent,
-    PartStartEvent,
-    TextPart,
-    TextPartDelta,
-    UserPromptPart,
-)
-from pydantic_ai.run import AgentRunResultEvent
 
 from slate.agents.model import AgentUnavailableError, resolve_model
-from slate.agents.sidebar import SidebarDeps, build_sidebar_agent
 from slate.domain import AgentMessage
 from slate.services.tasks import TaskService
-from slate.services.tools import ToolContext, call_tool
+from slate.services.tools import ToolContext, call_tool, pending_json
+
+# pydantic-ai is imported where a reply runs, not at startup: it takes seconds of
+# CPU on the Box, longer than a deploy waits for the port. ``warm`` loads it in a
+# thread once the app is serving, so the first reply does not wait for it.
 
 if TYPE_CHECKING:
+    from pydantic_ai.messages import ModelMessage
+
     from slate.auth import User
     from slate.container import Container
-    from slate.domain import PendingChange
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 log = structlog.get_logger(__name__)
@@ -75,21 +65,6 @@ def sse(name: str, data: dict) -> str:
     return f"event: {name}\ndata: {json.dumps(data, separators=(',', ':'))}\n\n"
 
 
-def pending_json(p: PendingChange) -> dict[str, Any]:
-    return {
-        "id": str(p.id),
-        "tool": p.tool,
-        "origin": p.origin,
-        "status": str(p.status),
-        "summary": p.summary,
-        "input": p.input,
-        "result": p.result,
-        "error": p.error,
-        "created_at": p.created_at.isoformat() if p.created_at else None,
-        "resolved_at": p.resolved_at.isoformat() if p.resolved_at else None,
-    }
-
-
 @dataclass
 class Turn:
     user: User
@@ -107,7 +82,15 @@ class AgentTurns:
         self.c = container
         self.in_flight: set[Any] = set()
         self.replies = asyncio.Semaphore(CONCURRENT_REPLIES)
-        self.agent = build_sidebar_agent()
+        self._agent: Any = None
+
+    @property
+    def agent(self) -> Any:
+        if self._agent is None:
+            from slate.agents.sidebar import build_sidebar_agent
+
+            self._agent = build_sidebar_agent()
+        return self._agent
 
     def model(self) -> Any:
         c = self.c
@@ -282,6 +265,13 @@ class AgentTurns:
                 )
             return payload
 
+        from pydantic_ai import UsageLimits
+        from pydantic_ai.exceptions import UsageLimitExceeded
+        from pydantic_ai.messages import BinaryContent
+        from pydantic_ai.run import AgentRunResultEvent
+
+        from slate.agents.sidebar import SidebarDeps
+
         deps = SidebarDeps(**turn.deps, call=call, screen=turn.screen, image_count=len(turn.images))
         prompt: list[Any] = [turn.content or "Please look at the attached image(s)."]
         prompt += [BinaryContent(data=img, media_type="image/jpeg") for img in turn.images]
@@ -337,6 +327,8 @@ class AgentTurns:
 
 def _history(messages: list[AgentMessage]) -> list[ModelMessage]:
     """Earlier turns as plain text: an owner message and the reply that answered it."""
+    from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+
     pairs: list[tuple[AgentMessage, AgentMessage]] = []
     for prev, cur in zip(messages, messages[1:], strict=False):
         if prev.role == "owner" and cur.role == "agent":
@@ -350,8 +342,17 @@ def _history(messages: list[AgentMessage]) -> list[ModelMessage]:
 
 
 def _text_of(event: Any) -> str:
+    from pydantic_ai.messages import PartDeltaEvent, PartStartEvent, TextPart, TextPartDelta
+
     if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
         return event.part.content
     if isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
         return event.delta.content_delta
     return ""
+
+
+def warm() -> None:
+    """Import what a reply needs (run in a thread after startup)."""
+    from slate.agents.sidebar import build_sidebar_agent
+
+    build_sidebar_agent()
