@@ -1,0 +1,881 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { type ApiKeyCreated, type ApiKeyKind, type ItemTypeOut, api } from "../lib/api";
+import { formatRelative, formatShort } from "../lib/dates";
+import { later } from "../lib/later";
+import { useGo } from "../lib/nav";
+import {
+  qk,
+  useAgentSettings,
+  useAgents,
+  useApiKeyMutations,
+  useApiKeys,
+  useItemTypeMutations,
+  useItemTypes,
+  useMe,
+  usePatchAgent,
+  usePatchAgentSettings,
+  usePatchSettings,
+  useRunAgent,
+  useSettings,
+} from "../lib/queries";
+import { useDesk } from "../stores/desk";
+import { useTheme } from "../stores/theme";
+import { useUI } from "../stores/ui";
+import { composer } from "./Composer";
+import {
+  TYPE_COLORS,
+  TypeGlyph,
+  TypeMark,
+  TypeTile,
+  isBuiltin,
+  plural,
+  typeIcon,
+} from "./ItemType";
+import { Markdown } from "./Markdown";
+import { signOut } from "./Palette";
+import { ModeSeg, modeDoes } from "./Review";
+import { IconBack, IconPlus, StatusIcon } from "./icons";
+
+const TABS = [
+  { to: "/settings/types", label: "Types" },
+  { to: "/settings/rules", label: "How I work" },
+  { to: "/settings/agents", label: "Agents" },
+  { to: "/settings/general", label: "General" },
+];
+
+function Switch({
+  on,
+  onChange,
+  label,
+  disabled,
+}: { on: boolean; onChange: (on: boolean) => void; label: string; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!on)}
+      className="flex h-11 w-11 shrink-0 items-center justify-center disabled:opacity-50 desk:h-6"
+    >
+      <span
+        className={`relative h-5 w-9 rounded-full transition-colors duration-quick ease-snap ${
+          on ? "bg-ink" : "bg-line2"
+        }`}
+      >
+        <span
+          className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-raise shadow-sm transition-transform duration-quick ease-snap ${
+            on ? "translate-x-4" : ""
+          }`}
+        />
+      </span>
+    </button>
+  );
+}
+
+function Label({ children, hint }: { children: React.ReactNode; hint?: string }) {
+  return (
+    <div className="mb-2">
+      <div className="text-ui font-semibold text-ink">{children}</div>
+      {hint && <div className="mt-0.5 text-meta text-ink3">{hint}</div>}
+    </div>
+  );
+}
+
+const slug = (s: string) =>
+  s
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+
+const BLANK: ItemTypeOut = {
+  id: "new",
+  key: "",
+  name: "",
+  description: "",
+  color: TYPE_COLORS[2],
+  actionable: true,
+  position: 0,
+};
+
+/** Delete a type at once on screen; the request waits out the Undo toast. */
+function useDeleteType() {
+  const qc = useQueryClient();
+  return (type: ItemTypeOut) => {
+    const prev = qc.getQueryData<ItemTypeOut[]>(qk.itemTypes);
+    const put = () => qc.setQueryData(qk.itemTypes, prev);
+    qc.setQueryData<ItemTypeOut[]>(qk.itemTypes, (old) => old?.filter((t) => t.key !== type.key));
+    const job = later(() =>
+      api.deleteItemType(type.key).catch((err) => {
+        put();
+        useUI.getState().toast({
+          tone: "error",
+          message: err instanceof Error ? err.message : "Could not delete the type",
+        });
+      }),
+    );
+    useUI.getState().toast({
+      message: `Deleted the ${type.name} type`,
+      action: {
+        label: "Undo",
+        run: () => {
+          if (job.cancel()) put();
+        },
+      },
+    });
+  };
+}
+
+function TypeEditor({ type, isNew }: { type: ItemTypeOut; isNew: boolean }) {
+  const { create, patch } = useItemTypeMutations();
+  const remove = useDeleteType();
+  const go = useGo();
+  const types = useItemTypes().data ?? [];
+  const [draft, setDraft] = useState(type);
+  const value = draft;
+  const set = (p: Partial<ItemTypeOut>) => setDraft({ ...draft, ...p });
+  /** Existing types save each field as you leave it; a new one waits for Create. */
+  const commit = (p: Partial<Pick<ItemTypeOut, "name" | "description" | "color">>) => {
+    if (isNew) return;
+    const changed = Object.entries(p).some(([k, v]) => type[k as keyof ItemTypeOut] !== v);
+    if (changed) patch.mutate({ key: type.key, body: p });
+  };
+  const key = slug(draft.name);
+  const taken = isNew && types.some((t) => t.key === key);
+
+  return (
+    <div className="max-w-[560px] px-5 pb-12 pt-6 desk:px-8 desk:pt-7">
+      <div className="flex items-center gap-3">
+        <TypeTile type={{ key: isNew ? key || "star" : value.key, color: value.color }} size={40} />
+        <div className="min-w-0 flex-1">
+          <input
+            value={value.name}
+            aria-label="Type name"
+            placeholder="Name, such as Habit"
+            // biome-ignore lint/a11y/noAutofocus: a new type opens ready to name
+            autoFocus={isNew}
+            onChange={(e) => set({ name: e.target.value })}
+            onBlur={() => value.name.trim() && commit({ name: value.name.trim() })}
+            className="-mx-1 block w-full rounded px-1 text-heading font-semibold text-ink outline-none focus:bg-hover"
+          />
+          <p className="px-0 text-meta text-ink3">
+            {isNew
+              ? key
+                ? `Lists are titled ${plural(value)}. Key: ${key}`
+                : "Lists are titled by the plural of the name."
+              : `Lists are titled ${plural(value)}. Key: ${value.key}`}
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-7">
+        <Label hint="Slate reads this to decide what belongs in this type. Write it the way you would explain it to a person.">
+          What belongs here
+        </Label>
+        <textarea
+          value={value.description}
+          rows={3}
+          aria-label="Description for the agent"
+          placeholder="Small things I want to do most days."
+          onChange={(e) => set({ description: e.target.value })}
+          onBlur={() => commit({ description: value.description })}
+          className="block w-full resize-none rounded-md border border-line2 bg-panel px-3 py-2 font-serif text-prose text-ink outline-none focus:border-ink/50"
+        />
+      </div>
+
+      <div className="mt-7">
+        <Label>Color</Label>
+        <div className="flex flex-wrap items-center gap-1">
+          {TYPE_COLORS.map((color) => (
+            <button
+              key={color}
+              type="button"
+              aria-label={color}
+              aria-pressed={value.color.toLowerCase() === color}
+              onClick={() => {
+                set({ color });
+                commit({ color });
+              }}
+              className="flex h-10 w-10 items-center justify-center desk:h-8 desk:w-8"
+            >
+              <span
+                className="h-5 w-5 rounded-full"
+                style={{
+                  background: color,
+                  boxShadow:
+                    value.color.toLowerCase() === color
+                      ? "0 0 0 2px rgb(var(--panel)), 0 0 0 3.5px rgb(var(--ink))"
+                      : undefined,
+                }}
+              />
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-7">
+        <Label hint="Actionable items have a status, due date, priority, and repeat. Others, like notes, have none of them and stay out of Today and Upcoming.">
+          Actionable
+        </Label>
+        <div className="flex min-h-[48px] items-center gap-3 rounded-lg border border-line px-3.5">
+          <div className="min-w-0 flex-1 text-ui text-ink">
+            {value.actionable ? "Has a status and dates" : "No status or due date"}
+            {!isNew && (
+              <span className="ml-2 text-meta text-ink3">Set when the type is created.</span>
+            )}
+          </div>
+          <Switch
+            label="Actionable"
+            on={value.actionable}
+            disabled={!isNew}
+            onChange={(on) => set({ actionable: on })}
+          />
+        </div>
+      </div>
+
+      <div className="mt-5">
+        <Label>In a list</Label>
+        <div className="flex h-row items-center gap-2 rounded-lg border border-line bg-panel px-4 text-ui">
+          {value.actionable ? (
+            <StatusIcon status="todo" />
+          ) : (
+            <span style={{ color: value.color }}>
+              <TypeGlyph icon={typeIcon({ key: key || value.key })} />
+            </span>
+          )}
+          <span className="min-w-0 flex-1 truncate text-ink">
+            An example {value.name.toLowerCase() || "item"}
+          </span>
+          {!isBuiltin(value) && value.name && <TypeMark type={value} />}
+          {value.actionable && <span className="text-meta text-ink3">Tomorrow</span>}
+        </div>
+      </div>
+
+      <div className="mt-8 flex min-h-[32px] flex-wrap items-center gap-3">
+        {isNew ? (
+          <>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={!key || taken || create.isPending}
+              onClick={() =>
+                create.mutate(
+                  {
+                    key,
+                    name: draft.name.trim(),
+                    description: draft.description,
+                    color: draft.color,
+                    actionable: draft.actionable,
+                    position: types.length,
+                  },
+                  { onSuccess: (t) => go(`/settings/types/${t.key}`) },
+                )
+              }
+            >
+              Create type
+            </button>
+            <button type="button" className="btn-ghost" onClick={() => go("/settings/types")}>
+              Cancel
+            </button>
+            {taken && <span className="text-meta text-red">A type with this key exists.</span>}
+          </>
+        ) : value.key === "task" ? (
+          <p className="text-meta text-ink3">
+            Every workspace has tasks. You can change them, but not delete them.
+          </p>
+        ) : (
+          <button
+            type="button"
+            className="btn hover:!text-red"
+            onClick={() => {
+              remove(value);
+              go("/settings/types");
+            }}
+          >
+            Delete type
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TypesTab({ id }: { id?: string }) {
+  const types = useItemTypes().data;
+  const go = useGo();
+  const isNew = id === "new";
+  const open = isNew ? BLANK : types?.find((t) => t.key === id);
+  return (
+    <div className="flex min-h-0 flex-1">
+      <div
+        className={`scroll-thin w-full shrink-0 overflow-y-auto border-r border-line py-3 desk:w-[300px] ${
+          id ? "hidden desk:block" : ""
+        }`}
+      >
+        {!types &&
+          [1, 2, 3].map((n) => (
+            <div key={n} className="mx-2 flex h-[52px] items-center gap-3 px-2.5">
+              <span className="skel h-7 w-7" />
+              <span className="skel h-3 w-32" />
+            </div>
+          ))}
+        {types?.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            onClick={() => go(`/settings/types/${t.key}`)}
+            className={`mx-2 flex h-[56px] w-[calc(100%-16px)] items-center gap-3 rounded-md px-2.5 text-left ${
+              open?.key === t.key ? "bg-select" : "hover:bg-hover"
+            }`}
+          >
+            <TypeTile type={t} size={28} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-ui font-medium text-ink">{t.name}</span>
+              <span className="block truncate text-meta text-ink3">{t.description}</span>
+            </span>
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => go("/settings/types/new")}
+          className={`mx-2 mt-1 flex h-11 w-[calc(100%-16px)] items-center gap-3 rounded-md px-2.5 text-ui text-ink2 hover:bg-hover hover:text-ink ${
+            isNew ? "bg-select text-ink" : ""
+          }`}
+        >
+          <span className="flex w-7 justify-center">
+            <IconPlus size={15} />
+          </span>
+          New type
+        </button>
+      </div>
+      <div
+        className={`scroll-thin min-w-0 flex-1 overflow-y-auto bg-panel ${id ? "" : "hidden desk:block"}`}
+      >
+        {id && (
+          <button
+            type="button"
+            onClick={() => go("/settings/types")}
+            className="ml-2 mt-2 flex h-11 items-center gap-1 rounded-md px-2 text-ui text-ink2 desk:hidden"
+          >
+            <IconBack size={15} />
+            Types
+          </button>
+        )}
+        {open ? (
+          <TypeEditor key={isNew ? "new" : open.key} type={open} isNew={isNew} />
+        ) : types && id ? (
+          <p className="px-8 py-10 text-ui text-ink3">This type does not exist.</p>
+        ) : (
+          <p className="hidden px-8 py-10 text-ui text-ink3 desk:block">
+            Choose a type to edit, or make a new one.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RulesTab() {
+  const s = useAgentSettings().data;
+  const patch = usePatchAgentSettings();
+  const agents = useAgents().data ?? [];
+  const [editing, setEditing] = useState(() => useDesk.getState().editingRules);
+  const [draft, setDraft] = useState<string | null>(null);
+  const go = useGo();
+  const text = draft ?? s?.instructions ?? "";
+  const save = () => {
+    if (draft !== null && draft !== s?.instructions) patch.mutate({ instructions: draft });
+    setDraft(null);
+  };
+  const readers = [
+    { key: "chat", name: "Slate", mode: s?.mode === "apply" ? "Apply" : "Propose" },
+    ...agents.map((a) => ({
+      key: a.key,
+      name: a.name,
+      mode: a.mode === "propose" ? "Propose" : a.mode === "auto" ? "Auto-apply" : "Autonomous",
+    })),
+  ];
+  return (
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-panel">
+      <div className="mx-auto flex max-w-[920px] gap-12 px-5 pb-16 pt-7 desk:px-8 desk:pt-9">
+        <article className="min-w-0 flex-1">
+          <div className="flex items-start gap-4">
+            <h2 className="headline flex-1">How I work</h2>
+            <button
+              type="button"
+              className={editing ? "btn-primary mt-1.5" : "btn mt-1.5"}
+              onClick={() => {
+                if (editing) save();
+                setEditing(!editing);
+              }}
+            >
+              {editing ? "Done" : "Edit"}
+            </button>
+          </div>
+          <p className="mt-2 max-w-[58ch] text-ui text-ink3">
+            Your triage rules, in your own words. Slate and every background agent read this before
+            they change anything.
+          </p>
+          {!s ? (
+            <div className="mt-6 space-y-3">
+              <span className="skel block h-4 w-3/5" />
+              <span className="skel block h-4 w-4/5" />
+              <span className="skel block h-4 w-2/5" />
+            </div>
+          ) : editing ? (
+            <>
+              <textarea
+                value={text}
+                aria-label="How I work"
+                // biome-ignore lint/a11y/noAutofocus: opened by Edit to write
+                autoFocus
+                spellCheck={false}
+                onChange={(e) => setDraft(e.target.value)}
+                onBlur={save}
+                className="mt-6 block h-[60vh] w-full max-w-[62ch] resize-none rounded-md border border-line2 bg-bg/60 px-4 py-3 font-serif text-prose text-ink outline-none focus:border-ink/50"
+              />
+              <p className="mt-2 text-meta text-ink3">Markdown. Saved when you leave the box.</p>
+            </>
+          ) : text.trim() ? (
+            <div className="md mt-6 max-w-[62ch]">
+              <Markdown>{text}</Markdown>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              className="mt-6 block w-full rounded-lg border border-dashed border-line px-4 py-6 text-left font-serif text-prose text-ink3"
+            >
+              Write where things go, what your labels mean, and what counts as urgent.
+            </button>
+          )}
+        </article>
+        <aside className="hidden w-[220px] shrink-0 pt-[72px] wide:block">
+          <h3 className="text-meta font-medium text-ink3">Read by</h3>
+          <ul className="mt-2">
+            {readers.map((r) => (
+              <li key={r.key} className="flex h-8 items-center gap-2 text-ui text-ink">
+                <span className="caret" />
+                <span className="flex-1 truncate">{r.name}</span>
+                <span className="text-meta text-ink3">{r.mode}</span>
+              </li>
+            ))}
+          </ul>
+          <h3 className="mt-7 text-meta font-medium text-ink3">Try the rules</h3>
+          <button
+            type="button"
+            className="btn mt-2 w-full"
+            onClick={() => {
+              go("/inbox");
+              window.setTimeout(() => composer.fill("Triage my Inbox by my rules"), 50);
+            }}
+          >
+            Triage my Inbox
+          </button>
+          <p className="mt-2 text-meta text-ink3">
+            Slate proposes where each Inbox item goes, with the rule it used.
+          </p>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function Budget({ used, cap }: { used: number; cap: number }) {
+  return (
+    <span className="flex items-center gap-2">
+      <span className="relative h-1 w-16 overflow-hidden rounded-full bg-line">
+        <span
+          className="absolute inset-y-0 left-0 rounded-full bg-ink2"
+          style={{ width: `${Math.min(100, (used / Math.max(1, cap)) * 100)}%` }}
+        />
+      </span>
+      {used} of {cap} model calls today
+    </span>
+  );
+}
+
+function AgentsTab() {
+  const s = useAgentSettings().data;
+  const patchChat = usePatchAgentSettings();
+  const agents = useAgents();
+  const patchAgent = usePatchAgent();
+  const run = useRunAgent();
+  const go = useGo();
+  return (
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-panel">
+      <div className="mx-auto max-w-[760px] px-5 pb-16 pt-6 desk:px-8 desk:pt-7">
+        <h2 className="text-heading font-semibold tracking-[-0.01em]">Agents</h2>
+        <p className="mt-1 max-w-[62ch] text-ui text-ink3">
+          Each agent has its own mode. Every change an agent makes is logged with its reason and can
+          be undone from the{" "}
+          <button
+            type="button"
+            className="text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink"
+            onClick={() => go("/review")}
+          >
+            review queue
+          </button>
+          .
+        </p>
+
+        <section className="border-b border-line py-5">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="min-w-[200px] flex-1">
+              <h3 className="flex items-center gap-2 text-body font-semibold text-ink">
+                <span className="caret" />
+                Slate
+              </h3>
+              <p className="mt-0.5 text-ui text-ink2">The agent you talk to on the home screen.</p>
+            </div>
+            {s && (
+              <Switch
+                label="Turn on Slate"
+                on={s.enabled}
+                onChange={(enabled) => patchChat.mutate({ enabled })}
+              />
+            )}
+            {s?.enabled && (
+              <div className="seg" role="group" aria-label="Slate mode">
+                <button
+                  type="button"
+                  aria-pressed={s.mode === "suggest"}
+                  onClick={() => patchChat.mutate({ mode: "suggest" })}
+                >
+                  Propose
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={s.mode === "apply"}
+                  onClick={() => patchChat.mutate({ mode: "apply" })}
+                >
+                  Apply
+                </button>
+              </div>
+            )}
+          </div>
+          <p className="mt-2.5 max-w-[62ch] font-serif text-body leading-[22px] text-ink2">
+            {!s
+              ? ""
+              : !s.enabled
+                ? "Off. The capture box still files what you type; nothing goes to a model."
+                : s.mode === "suggest"
+                  ? "Suggests changes in the conversation and waits. Nothing changes until you apply it."
+                  : "Applies changes at once. Deletes still wait for you."}
+          </p>
+          {s && (
+            <p className="mt-2 text-meta text-ink3">
+              When you send a message. Up to {s.daily_message_cap} messages a day.
+            </p>
+          )}
+        </section>
+
+        {agents.data?.map((a) => (
+          <section key={a.key} className="border-b border-line py-5 last:border-b-0">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <div className="min-w-[200px] flex-1">
+                <h3 className="flex items-center gap-2 text-body font-semibold text-ink">
+                  <span className="caret" />
+                  {a.name}
+                </h3>
+                <p className="mt-0.5 text-ui text-ink2">{a.does}</p>
+              </div>
+              <ModeSeg
+                label={`${a.name} mode`}
+                value={a.mode}
+                onChange={(mode) => patchAgent.mutate({ key: a.key, mode })}
+              />
+            </div>
+            <p className="mt-2.5 min-h-[40px] max-w-[62ch] font-serif text-body leading-[22px] text-ink2">
+              {modeDoes(a.mode)}
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-meta text-ink3">
+              <span>{a.runs}</span>
+              {a.budget.cap > 0 ? (
+                <Budget used={a.budget.used} cap={a.budget.cap} />
+              ) : (
+                <span>No model calls</span>
+              )}
+              {a.last_run_at && <span>Last ran {formatRelative(a.last_run_at)}</span>}
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                disabled={run.isPending}
+                onClick={() => run.mutate(a.key)}
+              >
+                Run now
+              </button>
+            </div>
+          </section>
+        ))}
+        {agents.data && agents.data.length === 0 && (
+          <p className="py-5 text-ui text-ink3">
+            Background agents (duplicate detection, triage) are not available on this server yet.
+          </p>
+        )}
+
+        <div className="mt-6 flex flex-wrap items-center gap-4 rounded-lg border border-line px-4 py-3">
+          <div className="min-w-[200px] flex-1">
+            <div className="text-ui font-semibold">Model provider</div>
+            <div className="text-meta text-ink3">
+              Messages, item text, images, and voice memos go to this provider. Audio is transcribed
+              and not kept. Set by the server.
+            </div>
+          </div>
+          <span className="chip text-ui">{s?.provider ?? "…"}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function zones(current: string | undefined): string[] {
+  const intl = Intl as unknown as { supportedValuesOf?: (k: string) => string[] };
+  const list = intl.supportedValuesOf?.("timeZone") ?? ["UTC", "America/New_York", "Europe/London"];
+  return current && !list.includes(current) ? [current, ...list] : list;
+}
+
+function Row({
+  label,
+  hint,
+  children,
+}: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-2 border-b border-line py-4 desk:flex-row desk:items-center desk:gap-6">
+      <div className="desk:w-60">
+        <div className="text-ui font-semibold">{label}</div>
+        {hint && <div className="mt-0.5 text-meta text-ink3">{hint}</div>}
+      </div>
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
+function GeneralTab() {
+  const theme = useTheme();
+  const settings = useSettings().data;
+  const me = useMe().data;
+  const patch = usePatchSettings();
+  const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return (
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-panel">
+      <div className="mx-auto max-w-[760px] px-5 pb-16 pt-6 desk:px-8 desk:pt-7">
+        <h2 className="text-heading font-semibold tracking-[-0.01em]">General</h2>
+        <div className="mt-3">
+          <Row label="Theme" hint="Saved on this device.">
+            <div className="seg" role="group" aria-label="Theme">
+              <button
+                type="button"
+                aria-pressed={theme.theme === "light"}
+                onClick={() => theme.setTheme("light")}
+              >
+                Stone
+              </button>
+              <button
+                type="button"
+                aria-pressed={theme.theme === "dark"}
+                onClick={() => theme.setTheme("dark")}
+              >
+                Slate
+              </button>
+            </div>
+          </Row>
+          <Row label="Time zone" hint="Due dates and Today follow this zone.">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Time zone"
+                value={settings?.timezone ?? ""}
+                onChange={(e) => patch.mutate({ timezone: e.target.value })}
+                className="field h-10 max-w-[280px] desk:h-8"
+              >
+                {zones(settings?.timezone).map((z) => (
+                  <option key={z} value={z}>
+                    {z.replace(/_/g, " ")}
+                  </option>
+                ))}
+              </select>
+              {settings && browserZone && browserZone !== settings.timezone && (
+                <button
+                  type="button"
+                  onClick={() => patch.mutate({ timezone: browserZone })}
+                  className="text-meta text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink"
+                >
+                  Use this device’s zone ({browserZone.replace(/_/g, " ")})
+                </button>
+              )}
+            </div>
+          </Row>
+          <Row
+            label="API keys"
+            hint="For agents and scripts: send Authorization: Bearer <key>. Keys act as you, in your workspace."
+          >
+            <ApiKeys />
+          </Row>
+          <Row
+            label="Account"
+            hint={me ? `Signed in as ${me.name}${me.email ? ` (${me.email})` : ""}` : undefined}
+          >
+            <button type="button" onClick={signOut} className="btn">
+              Sign out
+            </button>
+          </Row>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Settings takes the whole workspace: Types, How I work, Agents, and General. */
+export default function SettingsScreen({ path }: { path: string }) {
+  const go = useGo();
+  const [, , tab = "types", id] = path.split("/");
+  const current = `/settings/${tab}`;
+  return (
+    <div className="flex min-w-0 flex-1 flex-col">
+      <header className="flex h-bar shrink-0 items-center gap-3 border-b border-line bg-panel pl-4 pr-2 desk:gap-5 desk:pl-8 desk:pr-4">
+        <h1 className="hidden text-title font-semibold tracking-[-0.01em] min-[480px]:block">
+          Settings
+        </h1>
+        <nav
+          aria-label="Settings"
+          className="scroll-thin -mx-1 flex min-w-0 items-center gap-0.5 overflow-x-auto px-1"
+        >
+          {TABS.map((t) => (
+            <button
+              key={t.to}
+              type="button"
+              aria-current={current === t.to ? "page" : undefined}
+              onClick={() => go(t.to)}
+              className={`h-10 shrink-0 whitespace-nowrap rounded-md px-2.5 text-ui desk:h-8 ${
+                current === t.to
+                  ? "bg-select font-medium text-ink"
+                  : "text-ink2 hover:bg-hover hover:text-ink"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </nav>
+      </header>
+      {tab === "types" ? (
+        <TypesTab id={id} />
+      ) : tab === "rules" ? (
+        <RulesTab />
+      ) : tab === "agents" ? (
+        <AgentsTab />
+      ) : (
+        <GeneralTab />
+      )}
+    </div>
+  );
+}
+
+const inputCls =
+  "h-8 rounded-md border border-line2 bg-panel px-2 text-ui outline-none focus:border-ink/50";
+
+function ApiKeys() {
+  const keys = useApiKeys().data ?? [];
+  const { create, revoke } = useApiKeyMutations();
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<ApiKeyKind>("rest");
+  const [fresh, setFresh] = useState<ApiKeyCreated | null>(null);
+  const live = keys.filter((k) => !k.revoked_at);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!name.trim()) return;
+          create.mutate(
+            { name: name.trim(), kind },
+            {
+              onSuccess: (k) => {
+                setFresh(k);
+                setName("");
+              },
+            },
+          );
+        }}
+      >
+        <input
+          aria-label="Key name"
+          placeholder="Key name, such as laptop agent"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          className={`${inputCls} w-full max-w-[14rem]`}
+        />
+        <select
+          aria-label="Key kind"
+          value={kind}
+          onChange={(e) => setKind(e.target.value as ApiKeyKind)}
+          className={inputCls}
+        >
+          <option value="rest">REST API</option>
+          <option value="mcp">MCP (AI clients at /mcp)</option>
+        </select>
+        <button
+          type="submit"
+          disabled={!name.trim() || create.isPending}
+          className="h-8 rounded-md bg-ink px-3 text-ui text-panel disabled:opacity-50"
+        >
+          Create key
+        </button>
+      </form>
+      {fresh && (
+        <div className="rounded-md border border-line2 bg-hover p-3 text-meta">
+          <div className="mb-1 font-medium">
+            Copy “{fresh.name}” now. It will not be shown again.
+          </div>
+          <code data-testid="new-key" className="block break-all font-mono text-meta">
+            {fresh.secret}
+          </code>
+          {fresh.kind === "mcp" && (
+            <div className="mt-2 text-ink2">
+              <div className="mb-1">Add it to an MCP client, for example Claude Code:</div>
+              <code className="block break-all rounded bg-panel p-2 font-mono text-meta">
+                claude mcp add --transport http slate {window.location.origin}/mcp --header
+                "Authorization: Bearer {fresh.secret}"
+              </code>
+              <div className="mt-1 text-ink3">
+                MCP keys work only at /mcp. Your Agent mode decides whether their writes apply.
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setFresh(null)}
+            className="mt-2 text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink"
+          >
+            Done
+          </button>
+        </div>
+      )}
+      {live.length > 0 && (
+        <ul className="divide-y divide-line rounded-md border border-line">
+          {live.map((k) => (
+            <li key={k.id} className="flex items-center gap-3 px-3 py-2 text-ui">
+              <span className="flex-1 truncate">{k.name}</span>
+              <span className="chip">{k.kind === "rest" ? "REST" : "MCP"}</span>
+              <span className="w-28 text-meta text-ink3">
+                {k.last_used_at ? `used ${formatShort(k.last_used_at.slice(0, 10))}` : "never used"}
+              </span>
+              <button
+                type="button"
+                onClick={() => revoke.mutate(k.id)}
+                className="text-meta text-ink3 hover:text-red-500"
+              >
+                Revoke
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

@@ -74,12 +74,42 @@ export interface Label {
   color: string;
 }
 
+/** A kind of item: task and note ship with Slate; the owner can add more (habit). */
+export interface ItemTypeOut {
+  id: string;
+  /** Stable slug, such as "habit". Tasks carry it as `kind`. */
+  key: string;
+  name: string;
+  /** What belongs in this type; the agent reads it. */
+  description: string;
+  /** #rrggbb */
+  color: string;
+  /** Actionable types have a status, due date, priority, and repeat. Notes do not. */
+  actionable: boolean;
+  position: number;
+}
+
+export interface ItemTypeIn {
+  key: string;
+  name: string;
+  description?: string;
+  color?: string;
+  actionable?: boolean;
+  position?: number;
+}
+
+export type ItemTypePatch = Partial<
+  Pick<ItemTypeOut, "name" | "description" | "color" | "position">
+>;
+
 export interface Task {
   id: string;
   number: number;
   key: string;
   title: string;
   description: string;
+  /** The item type key: "task", "note", or one the owner defined. */
+  kind: string;
   status: TaskStatus;
   priority: Priority;
   project_id: string | null;
@@ -103,6 +133,7 @@ export interface Task {
 export interface TaskIn {
   title: string;
   description?: string;
+  kind?: string;
   status?: TaskStatus;
   priority?: Priority;
   project_id?: string | null;
@@ -118,6 +149,8 @@ export interface TaskIn {
 export interface TaskPatch {
   title?: string;
   description?: string;
+  /** Moving to a non-actionable type clears the due date, repeat, and priority. */
+  kind?: string;
   status?: TaskStatus;
   priority?: Priority;
   project_id?: string | null;
@@ -214,6 +247,8 @@ export interface Agenda {
 export type TaskSort = "due" | "priority" | "created" | "updated" | "position";
 
 export interface TaskQuery {
+  /** Item type keys; any of them. */
+  kind?: string[];
   project_id?: string;
   area_id?: string;
   inbox?: boolean;
@@ -260,13 +295,28 @@ export interface AgentSettings {
   daily_message_cap: number;
 }
 
-export type PendingStatus = "pending" | "applied" | "dismissed" | "failed";
+export type PendingStatus = "pending" | "applied" | "dismissed" | "failed" | "undone";
 
-/** A write drafted by the assistant or an MCP client, waiting to be applied. */
+/** Background agents; "agent" is the chat agent and "mcp" an MCP client. */
+export type BackgroundAgentKey = "duplicates" | "triage";
+export type PendingOrigin = "agent" | "mcp" | BackgroundAgentKey;
+
+/** One field a change sets, as before and after. */
+export interface FieldChange {
+  field: string;
+  from: string | null;
+  to: string | null;
+}
+
+/**
+ * A write drafted by the chat agent, a background agent, or an MCP client. Pending ones
+ * wait for you; applied ones from background agents were made on their own and can be undone.
+ */
 export interface PendingChange {
   id: string;
+  /** merge_tasks for duplicates: task_id is kept, duplicate_id folds into it. */
   tool: string;
-  origin: "agent" | "mcp";
+  origin: PendingOrigin | string;
   status: PendingStatus;
   summary: string;
   input: Record<string, unknown>;
@@ -274,6 +324,30 @@ export interface PendingChange {
   error: string | null;
   created_at: string | null;
   resolved_at: string | null;
+  /** Why, in the agent's words. */
+  reason?: string | null;
+  task_id?: string | null;
+  duplicate_id?: string | null;
+  changes?: FieldChange[];
+  undoable?: boolean;
+  /** A background agent applied it without asking. */
+  auto_applied?: boolean;
+}
+
+/** Propose: waits for you. Auto-apply: applies what is easy to undo. Autonomous: applies everything. */
+export type BackgroundMode = "propose" | "auto" | "autonomous";
+
+export interface BackgroundAgent {
+  key: BackgroundAgentKey | string;
+  name: string;
+  /** One sentence: what it does. */
+  does: string;
+  /** When it runs. */
+  runs: string;
+  mode: BackgroundMode;
+  /** Model calls today, within the daily cap. */
+  budget: { used: number; cap: number };
+  last_run_at: string | null;
 }
 
 export interface AgentMessage {
@@ -408,6 +482,46 @@ export const api = {
   applyPending: (id: string, input?: Record<string, unknown>) =>
     post<PendingChange>(`/api/pending-changes/${id}/apply`, input ? { input } : {}),
   dismissPending: (id: string) => post<PendingChange>(`/api/pending-changes/${id}/dismiss`),
+  undoPending: (id: string) => post<PendingChange>(`/api/pending-changes/${id}/undo`),
+
+  itemTypes: () => get<ItemTypeOut[]>("/api/item-types"),
+  createItemType: (body: ItemTypeIn) => post<ItemTypeOut>("/api/item-types", body),
+  patchItemType: (key: string, body: ItemTypePatch) =>
+    patch<ItemTypeOut>(`/api/item-types/${ref(key)}`, body),
+  deleteItemType: (key: string) => del(`/api/item-types/${ref(key)}`),
+
+  agents: () => get<BackgroundAgent[]>("/api/agents"),
+  patchAgent: (key: string, body: { mode: BackgroundMode }) =>
+    patch<BackgroundAgent>(`/api/agents/${ref(key)}`, body),
+  runAgent: (key: string) =>
+    post<{ proposed: number; applied: number }>(`/api/agents/${ref(key)}/run`),
+  /** A voice memo to text. The audio is not stored. */
+  transcribe: async (audio: Blob): Promise<{ text: string }> => {
+    const form = new FormData();
+    const ext = audio.type.includes("ogg")
+      ? "ogg"
+      : audio.type.includes("mp4")
+        ? "mp4"
+        : audio.type.includes("wav")
+          ? "wav"
+          : "webm";
+    form.append("audio", audio, `memo.${ext}`);
+    const res = await fetch(`${API_BASE}/api/agent/transcribe`, {
+      method: "POST",
+      body: form,
+      credentials: "same-origin",
+    });
+    if (!res.ok) {
+      let message = `${res.status} ${res.statusText}`;
+      try {
+        message = detailMessage((await res.json()).detail, message);
+      } catch {
+        // Not JSON; keep the status line.
+      }
+      throw new ApiError(res.status, message);
+    }
+    return res.json();
+  },
 
   agenda: (start?: string, end?: string) =>
     get<Agenda>(`/api/agenda${queryString({ start, end })}`),

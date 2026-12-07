@@ -1,22 +1,5 @@
-import { useState } from "react";
-import ReactMarkdown from "react-markdown";
-import { Board } from "../../components/Board";
-import { TypeTile } from "../../components/ItemType";
-import { QuickAdd } from "../../components/QuickAdd";
-import { Empty, type Group, TaskGroups, usePageContext } from "../../components/TaskList";
-import { ProgressBar } from "../../components/TaskMeta";
-import { TaskRow } from "../../components/TaskRow";
-import {
-  Dot,
-  IconBack,
-  IconBoard,
-  IconClose,
-  IconList,
-  IconMic,
-  IconRepeat,
-  STATUSES,
-} from "../../components/icons";
-import type { Ghost, Task } from "../../lib/api";
+import { Suspense, lazy, useEffect, useState } from "react";
+import type { Ghost, Task } from "../lib/api";
 import {
   diffDays,
   formatLong,
@@ -24,19 +7,35 @@ import {
   formatShort,
   monthName,
   weekdayName,
-} from "../../lib/dates";
-import { useAgenda, useLookups, useTasks, useToday } from "../../lib/queries";
-import { useUI } from "../../stores/ui";
-import { typeOfTask } from "../mockApi";
+} from "../lib/dates";
+import { useGo } from "../lib/nav";
+import {
+  LISTS,
+  useAgenda,
+  useCreateTask,
+  useItemTypes,
+  useLookups,
+  usePatchTask,
+  useTask,
+  useTasks,
+  useToday,
+} from "../lib/queries";
+import { useDesk } from "../stores/desk";
+import { useUI } from "../stores/ui";
 import { composer } from "./Composer";
-import { NoteRow } from "./Conversation";
-import { useTasksById } from "./Proposals";
-import { useDesk } from "./desk";
-import { useGo } from "./nav";
+import { TypeTile, plural } from "./ItemType";
+import { Markdown } from "./Markdown";
+import { QuickAdd } from "./QuickAdd";
+import { Empty, type Group, RowsSkeleton, TaskGroups, usePageContext } from "./TaskList";
+import { ProgressBar } from "./TaskMeta";
+import { Dot, IconBack, IconBoard, IconClose, IconList, IconRepeat, STATUSES } from "./icons";
+
+// The board pulls in dnd-kit; most visits never open it.
+const Board = lazy(() => import("./Board").then((m) => ({ default: m.Board })));
 
 /**
  * A side panel: a fixed bar, then a list that scrolls. Next to the agent it is a column
- * with compact rows; with the agent hidden it is the whole app, with full rows.
+ * with compact rows; with the agent hidden (or on a phone) it is the whole screen.
  */
 export function PanelFrame({
   title,
@@ -59,19 +58,25 @@ export function PanelFrame({
   const byHand = useDesk((s) => s.byHand);
   return (
     <>
-      <header className="flex h-bar shrink-0 items-center gap-2.5 border-b border-line pl-5 pr-2.5">
+      <header className="flex h-bar shrink-0 items-center gap-2 border-b border-line pl-4 pr-1.5 desk:gap-2.5 desk:pl-5 desk:pr-2.5">
         {back && (
           <button
             type="button"
             onClick={() => go(back.to)}
-            className="-ml-2 flex h-7 items-center gap-1 rounded-md pl-1 pr-2 text-ui text-ink2 hover:bg-hover hover:text-ink"
+            className="-ml-2 flex h-11 items-center gap-1 rounded-md pl-1 pr-2 text-ui text-ink2 hover:bg-hover hover:text-ink desk:h-7"
           >
             <IconBack size={15} />
             {back.label}
           </button>
         )}
-        <h1 className="shrink-0 text-title font-semibold tracking-[-0.01em] text-ink">{title}</h1>
-        {sub && <span className="min-w-0 truncate text-ui text-ink3">{sub}</span>}
+        <h1 className="min-w-0 shrink truncate text-title font-semibold tracking-[-0.01em] text-ink">
+          {title}
+        </h1>
+        {sub && (
+          <span className="hidden min-w-0 truncate text-ui text-ink3 min-[420px]:inline">
+            {sub}
+          </span>
+        )}
         <span className="flex-1" />
         {actions}
         {!byHand && (
@@ -80,58 +85,40 @@ export function PanelFrame({
             aria-label="Close panel"
             title="Close (Esc)"
             onClick={() => go("/")}
-            className="icon-btn"
+            className="icon-btn hidden desk:inline-flex"
           >
             <IconClose size={15} />
           </button>
         )}
       </header>
-      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         <div className={byHand && !wide ? "mx-auto max-w-[920px]" : ""}>{children}</div>
       </div>
     </>
   );
 }
 
-const SKELETON = [168, 232, 124, 204, 148, 188, 220];
-
-/** Rows the size of real rows, so the list does not move when the data lands. */
-export function RowsSkeleton() {
-  return (
-    <div aria-busy="true" aria-label="Loading" className="mt-2">
-      <div className="flex h-[30px] items-center border-b border-line px-5">
-        <span className="skel h-3 w-16" />
-      </div>
-      {SKELETON.map((w) => (
-        <div key={w} className="flex h-row items-center gap-2.5 border-b border-line/70 px-5">
-          <span className="skel h-3.5 w-3.5 rounded-full" />
-          <span className="skel h-3" style={{ width: w }} />
-          <span className="flex-1" />
-          <span className="skel h-3 w-12" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function AddLine({ placeholder }: { placeholder?: string }) {
   return (
-    <div className="px-3 pt-2">
+    <div className="px-2 pt-2 desk:px-3">
       <QuickAdd variant="inline" placeholder={placeholder} />
     </div>
   );
 }
 
+/** Beside the agent rows drop their key, labels, and counts; by hand they show everything. */
 function useCompact() {
   return !useDesk((s) => s.byHand);
 }
+
+const isOpen = (t: Task) => t.status !== "done" && t.status !== "canceled";
 
 export function TodayPanel() {
   const { data } = useAgenda();
   const compact = useCompact();
   usePageContext({ dueToday: true }, []);
   const todayTasks = data?.days.find((d) => d.date === data.today)?.tasks ?? [];
-  const open = todayTasks.filter((t) => t.status !== "done" && t.status !== "canceled");
+  const open = todayTasks.filter(isOpen);
   const done = todayTasks.filter((t) => t.status === "done");
   return (
     <PanelFrame title="Today" sub={data ? formatLong(data.today) : undefined}>
@@ -139,7 +126,6 @@ export function TodayPanel() {
       {data ? (
         <TaskGroups
           compact={compact}
-          typeOf={typeOfTask}
           groups={[
             { key: "overdue", title: "Overdue", tasks: data.overdue, tone: "red" },
             { key: "today", title: "To do", tasks: open, hideDue: true },
@@ -218,17 +204,24 @@ export function UpcomingPanel() {
       sub={data && last ? `${formatShort(data.today)} to ${formatShort(last, data.today)}` : ""}
     >
       <AddLine placeholder="Add a task: Book flights fri #home" />
-      {data ? (
-        <TaskGroups groups={groups} compact={compact} typeOf={typeOfTask} />
-      ) : (
-        <RowsSkeleton />
-      )}
+      {data ? <TaskGroups groups={groups} compact={compact} /> : <RowsSkeleton />}
     </PanelFrame>
   );
 }
 
+/** Inbox items are the actionable ones with no home yet; notes have their own list. */
+export function useInbox() {
+  const { data } = useTasks(LISTS.inbox);
+  const types = useItemTypes().data;
+  if (!data) return undefined;
+  const passive = new Set((types ?? []).filter((t) => !t.actionable).map((t) => t.key));
+  return data
+    .filter((t) => !passive.has(t.kind))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
 export function InboxPanel() {
-  const { data } = useTasks({ inbox: true, top_level: true, sort: "created", order: "desc" });
+  const data = useInbox();
   const compact = useCompact();
   const go = useGo();
   usePageContext({ projectId: null, areaId: null }, []);
@@ -245,7 +238,7 @@ export function InboxPanel() {
             onClick={() => composer.fill("Triage my Inbox by my rules")}
           >
             <span className="caret" />
-            Triage with Slate
+            Triage
           </button>
         ) : (
           <button type="button" className="btn-ghost btn-sm" onClick={() => go("/review")}>
@@ -258,7 +251,6 @@ export function InboxPanel() {
       {data ? (
         <TaskGroups
           compact={compact}
-          typeOf={typeOfTask}
           groups={[{ key: "inbox", tasks: data }]}
           empty={<Empty title="Inbox zero" body="New items without a project land here." />}
         />
@@ -270,21 +262,33 @@ export function InboxPanel() {
 }
 
 export function AllPanel() {
-  const { data } = useTasks({ top_level: true, sort: "due" });
+  const { data } = useTasks(LISTS.all);
   const compact = useCompact();
   usePageContext({}, []);
+  const types = useItemTypes().data ?? [];
+  const passive = new Set(types.filter((t) => !t.actionable).map((t) => t.key));
+  const actionable = (data ?? []).filter((t) => !passive.has(t.kind));
   return (
     <PanelFrame title="All items" sub={data ? `${data.length} open` : undefined}>
       <AddLine />
       {data ? (
         <TaskGroups
           compact={compact}
-          typeOf={typeOfTask}
-          groups={STATUSES.filter((s) => s.value !== "done" && s.value !== "canceled").map((s) => ({
-            key: s.value,
-            title: s.label,
-            tasks: data.filter((t) => t.status === s.value),
-          }))}
+          groups={[
+            ...STATUSES.filter((s) => s.value !== "done" && s.value !== "canceled").map((s) => ({
+              key: s.value,
+              title: s.label,
+              tasks: actionable.filter((t) => t.status === s.value),
+            })),
+            ...types
+              .filter((t) => !t.actionable)
+              .map((t) => ({
+                key: `kind-${t.key}`,
+                title: plural(t),
+                tasks: (data ?? []).filter((x) => x.kind === t.key),
+              })),
+          ]}
+          empty={<Empty title="Nothing open" body="Add the first item above." />}
         />
       ) : (
         <RowsSkeleton />
@@ -298,15 +302,20 @@ export function ProjectsPanel() {
   const go = useGo();
   const areas = [...lookups.areas.values()];
   const projects = [...lookups.projects.values()];
+  const loose = projects.filter((p) => !p.area_id);
+  const sections = [
+    ...areas.map((a) => ({ key: a.id, name: a.name, color: a.color })),
+    ...(loose.length ? [{ key: "", name: "No area", color: "rgb(var(--ink3))" }] : []),
+  ];
   return (
     <PanelFrame title="Projects" sub={projects.length ? `${projects.length} in all` : undefined}>
-      {projects.length === 0 && <RowsSkeleton />}
-      {areas.map((area) => {
-        const own = projects.filter((p) => p.area_id === area.id);
+      {lookups.projects.size === 0 && <RowsSkeleton rows={4} />}
+      {sections.map((area) => {
+        const own = projects.filter((p) => (p.area_id ?? "") === area.key);
         if (!own.length) return null;
         return (
-          <section key={area.id} className="mt-5 first:mt-2">
-            <h2 className="flex items-center gap-2 border-b border-line px-5 pb-1.5 text-ui font-semibold">
+          <section key={area.key} className="mt-5 first:mt-2">
+            <h2 className="flex items-center gap-2 border-b border-line px-4 pb-1.5 text-ui font-semibold desk:px-5">
               <Dot color={area.color} />
               {area.name}
             </h2>
@@ -315,7 +324,7 @@ export function ProjectsPanel() {
                 key={p.id}
                 type="button"
                 onClick={() => go(`/projects/${p.id}`)}
-                className="flex h-11 w-full items-center gap-3 border-b border-line/70 bg-panel px-5 text-left hover:bg-hover"
+                className="flex h-11 w-full items-center gap-3 border-b border-line/70 bg-panel px-4 text-left hover:bg-hover desk:px-5"
               >
                 <span className="min-w-0 flex-1 truncate text-ui font-medium text-ink">
                   {p.name}
@@ -323,7 +332,7 @@ export function ProjectsPanel() {
                 <span className="text-meta text-ink3">
                   {p.status === "planned" ? "Planned" : `${p.open_count} open`}
                 </span>
-                <span className="text-meta text-ink3">
+                <span className="hidden text-meta text-ink3 min-[420px]:inline">
                   <ProgressBar done={p.progress_done} total={p.progress_total} />
                 </span>
               </button>
@@ -343,14 +352,11 @@ export function ProjectPanel({ id }: { id: string }) {
   const setBoard = useDesk((s) => s.setBoard);
   const project = lookups.projects.get(id);
   const area = project?.area_id ? lookups.areas.get(project.area_id) : undefined;
-  const { data: tasks } = useTasks(
-    { project_id: id, top_level: true, include_closed: true, sort: "due" },
-    Boolean(project),
-  );
+  const { data: tasks } = useTasks(LISTS.project(id));
   usePageContext({ projectId: id, areaId: null, toggleView: () => setBoard(!board) }, [id, board]);
 
-  const open = (tasks ?? []).filter((t) => t.status !== "done" && t.status !== "canceled");
-  const closed = (tasks ?? []).filter((t) => t.status === "done" || t.status === "canceled");
+  const open = (tasks ?? []).filter(isOpen);
+  const closed = (tasks ?? []).filter((t) => !isOpen(t));
   const groups: Group[] = [
     ...STATUSES.filter((s) => s.value !== "done" && s.value !== "canceled").map((s) => ({
       key: s.value,
@@ -371,16 +377,16 @@ export function ProjectPanel({ id }: { id: string }) {
         <div className="seg" role="group" aria-label="View">
           <button type="button" aria-pressed={!board} onClick={() => setBoard(false)}>
             <IconList size={14} />
-            List
+            <span className="hidden min-[420px]:inline">List</span>
           </button>
           <button type="button" aria-pressed={board} onClick={() => setBoard(true)}>
             <IconBoard size={14} />
-            Board
+            <span className="hidden min-[420px]:inline">Board</span>
           </button>
         </div>
       }
     >
-      <div className="flex min-h-[52px] flex-wrap items-center gap-x-4 gap-y-1 px-5 pt-3 text-ui text-ink2">
+      <div className="flex min-h-[52px] flex-wrap items-center gap-x-4 gap-y-1 px-4 pt-3 text-ui text-ink2 desk:px-5">
         {project && (
           <>
             <ProgressBar done={project.progress_done} total={project.progress_total} />
@@ -401,13 +407,14 @@ export function ProjectPanel({ id }: { id: string }) {
       </div>
       {tasks ? (
         board ? (
-          <Board tasks={tasks} />
+          <Suspense fallback={<RowsSkeleton />}>
+            <Board tasks={tasks} />
+          </Suspense>
         ) : (
           <TaskGroups
             groups={groups}
             hideWhere
             compact={compact}
-            typeOf={typeOfTask}
             empty={<Empty title="Nothing here yet" body="Add the first item above." />}
           />
         )
@@ -419,42 +426,42 @@ export function ProjectPanel({ id }: { id: string }) {
 }
 
 /** Every item of one user-defined type, such as Habits. */
-export function TypePanel({ id }: { id: string }) {
-  const type = useDesk((s) => s.types.find((t) => t.id === id));
-  const { data } = useTasks({ top_level: true, sort: "due" });
+export function TypePanel({ typeKey }: { typeKey: string }) {
+  const type = useItemTypes().data?.find((t) => t.key === typeKey);
+  const { data } = useTasks(LISTS.type(typeKey));
   const compact = useCompact();
   const go = useGo();
-  usePageContext({}, []);
-  const own = (data ?? []).filter((t) => typeOfTask(t).id === id);
+  usePageContext({ kind: typeKey }, [typeKey]);
   return (
     <PanelFrame
       title={
         <span className="flex items-center gap-2">
           {type && <TypeTile type={type} />}
-          {type?.plural ?? "Type"}
+          {type ? plural(type) : "List"}
         </span>
       }
-      sub={data ? `${own.length} open` : undefined}
+      sub={data ? `${data.length} open` : undefined}
       actions={
         <button
           type="button"
           className="btn-ghost btn-sm"
-          onClick={() => go(`/settings/types/${id}`)}
+          onClick={() => go(`/settings/types/${typeKey}`)}
         >
           Edit type
         </button>
       }
     >
-      {type && (
-        <p className="max-w-[62ch] px-5 pt-3 font-serif text-body leading-[22px] text-ink2">
+      {type?.description && (
+        <p className="max-w-[62ch] px-4 pt-3 font-serif text-body leading-[22px] text-ink2 desk:px-5">
           {type.description}
         </p>
       )}
+      <AddLine placeholder={type ? `Add a ${type.name.toLowerCase()}` : undefined} />
       {data ? (
         <TaskGroups
           compact={compact}
-          groups={[{ key: "type", tasks: own }]}
-          empty={<Empty title={`No ${type?.plural.toLowerCase() ?? "items"} yet`} />}
+          groups={[{ key: "type", tasks: data }]}
+          empty={<Empty title={`No ${type ? plural(type).toLowerCase() : "items"} yet`} />}
         />
       ) : (
         <RowsSkeleton />
@@ -463,19 +470,48 @@ export function TypePanel({ id }: { id: string }) {
   );
 }
 
-export function NotesPanel() {
-  const notes = useDesk((s) => s.notes);
-  const addNote = useDesk((s) => s.addNote);
-  const compact = useCompact();
-  const [draft, setDraft] = useState("");
+/** A note in a list: no status circle and no date, just what it says. */
+export function NoteRow({ note }: { note: Task }) {
+  const go = useGo();
   return (
-    <PanelFrame title="Notes" sub={`${notes.length} kept`}>
+    <button
+      type="button"
+      onClick={() => go(`/notes/${note.id}`)}
+      className="flex min-h-[44px] w-full items-center gap-2 border-b border-line/70 bg-panel px-4 text-left hover:bg-hover desk:min-h-[36px] desk:px-5"
+    >
+      <span className="hidden w-[52px] shrink-0 text-meta tabular-nums text-ink3 desk:block">
+        {note.key}
+      </span>
+      <span className="max-w-[60%] shrink-0 truncate text-body text-ink desk:text-ui">
+        {note.title}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-ui text-ink3">
+        {note.description
+          .replace(/[*`#]/g, "")
+          .replace(/\s*\n[-\s]*/g, " ")
+          .trim()}
+      </span>
+    </button>
+  );
+}
+
+export function NotesPanel() {
+  const { data } = useTasks(LISTS.notes);
+  const create = useCreateTask();
+  const [draft, setDraft] = useState("");
+  usePageContext({ kind: "note" }, []);
+  return (
+    <PanelFrame title="Notes" sub={data ? `${data.length} kept` : undefined}>
       <form
-        className="px-3 pt-2"
+        className="px-2 pt-2 desk:px-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!draft.trim()) return;
-          addNote(draft.trim());
+          const title = draft.trim();
+          if (!title) return;
+          create.mutate(
+            { title, kind: "note" },
+            { onSuccess: (t) => useUI.getState().toast({ message: `Kept ${t.key}` }) },
+          );
           setDraft("");
         }}
       >
@@ -484,14 +520,19 @@ export function NotesPanel() {
           onChange={(e) => setDraft(e.target.value)}
           aria-label="Write a note"
           placeholder="Write a note: something to remember, not to do"
-          className="h-[42px] w-full rounded-md border border-transparent px-2.5 text-body outline-none hover:border-line focus:border-line2 focus:bg-panel desk:text-ui"
+          className="h-11 w-full rounded-md border border-transparent px-2.5 text-body outline-none hover:border-line focus:border-line2 focus:bg-panel desk:h-[42px] desk:text-ui"
         />
       </form>
-      <div className="mt-2 border-t border-line">
-        {notes.map((n) => (
-          <NoteRow key={n.id} note={n} compact={compact} />
-        ))}
-      </div>
+      {data ? (
+        <div className="mt-2 border-t border-line">
+          {data.map((n) => (
+            <NoteRow key={n.id} note={n} />
+          ))}
+          {data.length === 0 && <Empty title="No notes yet" />}
+        </div>
+      ) : (
+        <RowsSkeleton />
+      )}
       <p className="px-5 py-4 text-meta text-ink3">
         Notes have no status or due date, so they stay out of Today and Upcoming.
       </p>
@@ -499,41 +540,54 @@ export function NotesPanel() {
   );
 }
 
-const SOURCE = { typed: "Typed", voice: "From a voice memo", image: "From an image" } as const;
-
+/** One note: its title and Markdown body, edited in place. The body is the item's description. */
 export function NotePanel({ id }: { id: string }) {
-  const note = useDesk((s) => s.notes.find((n) => n.id === id));
-  const saveNote = useDesk((s) => s.saveNote);
-  const tasks = useTasksById();
+  const { data: note, isError } = useTask(id);
   const lookups = useLookups();
-  const today = useToday();
+  const patch = usePatchTask();
   const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(note?.body ?? "");
+  const [value, setValue] = useState(note?.description ?? "");
+  const [title, setTitle] = useState(note?.title ?? "");
+  useEffect(() => {
+    if (note && !editing) setTitle(note.title);
+  }, [note, editing]);
+  const back = { label: "Notes", to: "/notes" };
   if (!note) {
     return (
-      <PanelFrame title="Note" back={{ label: "Notes", to: "/notes" }}>
-        <Empty title="This note does not exist" />
+      <PanelFrame title="" back={back}>
+        {isError ? <Empty title="This note does not exist" /> : <RowsSkeleton rows={3} />}
       </PanelFrame>
     );
   }
   const project = note.project_id ? lookups.projects.get(note.project_id) : undefined;
-  const linked = note.linked_task_ids.map((t) => tasks.get(t)).filter((t) => t !== undefined);
   const save = () => {
     setEditing(false);
-    if (value !== note.body) saveNote(note.id, value);
+    if (value !== note.description) patch.mutate({ id: note.id, patch: { description: value } });
   };
   return (
-    <PanelFrame title="" sub={note.key} back={{ label: "Notes", to: "/notes" }}>
-      <article className="px-6 pt-6">
-        <h2 className="font-serif text-heading text-ink">{note.title}</h2>
-        <p className="mt-1 flex items-center gap-1.5 text-meta text-ink3">
-          {note.source === "voice" && <IconMic size={12} />}
-          {SOURCE[note.source]}, {formatRelative(note.updated_at)}
+    <PanelFrame title="" sub={note.key} back={back}>
+      <article className="px-5 pb-10 pt-5 desk:px-6 desk:pt-6">
+        <input
+          value={title}
+          aria-label="Title"
+          onChange={(e) => setTitle(e.target.value)}
+          onBlur={() => {
+            const t = title.trim();
+            if (t && t !== note.title) patch.mutate({ id: note.id, patch: { title: t } });
+            else setTitle(note.title);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+          className="-mx-1 block w-full rounded px-1 font-serif text-heading text-ink outline-none focus:bg-hover/60"
+        />
+        <p className="mt-1 text-meta text-ink3">
+          Updated {formatRelative(note.updated_at)}
           {project ? `, in ${project.name}` : ""}
         </p>
         {editing ? (
           <textarea
-            // biome-ignore lint/a11y/noAutofocus: opened by a click to type
+            // biome-ignore lint/a11y/noAutofocus: opened by a tap to write
             autoFocus
             value={value}
             aria-label="Note"
@@ -546,35 +600,36 @@ export function NotePanel({ id }: { id: string }) {
                 e.currentTarget.blur();
               }
             }}
-            className="mt-4 block min-h-[180px] w-full resize-none rounded-md bg-hover/60 p-3 font-serif text-prose outline-none"
+            className="mt-4 block min-h-[220px] w-full resize-y rounded-md bg-hover/60 p-3 font-serif text-prose outline-none"
           />
         ) : (
           <button
             type="button"
             onClick={() => {
-              setValue(note.body);
+              setValue(note.description);
               setEditing(true);
             }}
             className="-mx-2 mt-3 block w-[calc(100%+16px)] rounded-md px-2 py-1 text-left hover:bg-hover/60"
           >
-            {note.body.trim() ? (
+            {note.description.trim() ? (
               <div className="md max-w-[62ch]">
-                <ReactMarkdown skipHtml>{note.body}</ReactMarkdown>
+                <Markdown>{note.description}</Markdown>
               </div>
             ) : (
               <span className="font-serif text-prose text-ink3">Write the note</span>
             )}
           </button>
         )}
+        <div className="mt-6 flex gap-2">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => useUI.getState().openDetail(note.id)}
+          >
+            Details
+          </button>
+        </div>
       </article>
-      {linked.length > 0 && (
-        <section className="mt-7">
-          <h3 className="border-b border-line px-5 pb-1.5 text-ui font-semibold">Linked</h3>
-          {linked.map((t) => (
-            <TaskRow key={t.id} task={t} today={today} lookups={lookups} compact />
-          ))}
-        </section>
-      )}
     </PanelFrame>
   );
 }

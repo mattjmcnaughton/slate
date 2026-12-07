@@ -103,6 +103,10 @@ export function QuickAdd({ variant, defaults, onDone, autoFocus, placeholder }: 
           if (page.dueToday && !defaults?.parentId && !task.due_date && today) {
             patch.mutate({ id: task.id, patch: { due_date: today } });
           }
+          // In a type's list, what you add is of that type.
+          if (page.kind && page.kind !== task.kind && !defaults?.parentId) {
+            patch.mutate({ id: task.id, patch: { kind: page.kind } });
+          }
           if (variant !== "subtask") toast({ message: `Added ${task.key}` });
           if (fresh.unknown_project) qc.invalidateQueries({ queryKey: qk.projects });
           setText("");

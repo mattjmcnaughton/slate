@@ -1,7 +1,4 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 
-export const Route = createFileRoute("/")({
-  beforeLoad: () => {
-    throw redirect({ to: "/today" });
-  },
-});
+/** Home: the agent, with nothing open beside it. The workspace draws it. */
+export const Route = createFileRoute("/")({ component: () => null });

@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useTaskActions } from "../lib/actions";
 import { api } from "../lib/api";
 import { keyLabels } from "../lib/keys";
+import { useGo } from "../lib/nav";
 import { useDebounced, useLookups, useToday } from "../lib/queries";
+import { useDesk } from "../stores/desk";
 import { useTheme } from "../stores/theme";
 import { targetIds, useUI } from "../stores/ui";
 import { DueChip } from "./TaskMeta";
@@ -14,10 +15,13 @@ import {
   IconBoard,
   IconCalendar,
   IconCheck,
+  IconColumns,
   IconInbox,
   IconMoon,
+  IconNote,
   IconPlus,
   IconProjects,
+  IconReview,
   IconSearch,
   IconSettings,
   IconSignOut,
@@ -71,7 +75,7 @@ export function Palette() {
 }
 
 function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
-  const navigate = useNavigate();
+  const navigate = useGo();
   const lookups = useLookups();
   const today = useToday();
   const theme = useTheme();
@@ -91,7 +95,7 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
     enabled: debounced.length > 0,
   });
 
-  const go = (to: string) => () => navigate({ to });
+  const go = (to: string) => () => navigate(to);
   const openMenu = (kind: "status" | "priority" | "due" | "labels" | "project") => () =>
     useUI.getState().openMenu({ kind, taskIds: targets });
 
@@ -153,7 +157,7 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
           label: `Delete ${n}…`,
           icon: <IconTrash size={14} />,
           keys: "backspace",
-          run: () => actions.confirmDelete(targets),
+          run: () => actions.remove(targets),
         },
       );
     }
@@ -193,7 +197,7 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
       {
         id: "all",
         group: "Go to",
-        label: "All tasks",
+        label: "All items",
         icon: <IconAll size={14} />,
         keys: "g a",
         run: go("/all"),
@@ -207,11 +211,57 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
         run: go("/projects"),
       },
       {
+        id: "notes",
+        group: "Go to",
+        label: "Notes",
+        icon: <IconNote size={14} />,
+        keys: "g n",
+        run: go("/notes"),
+      },
+      {
+        id: "review",
+        group: "Go to",
+        label: "Review queue",
+        icon: <IconReview size={14} />,
+        keys: "g r",
+        run: go("/review"),
+      },
+      {
+        id: "home",
+        group: "Go to",
+        label: "Capture and ask",
+        icon: <span className="caret" />,
+        keys: "g h",
+        run: go("/"),
+      },
+      {
         id: "settings",
         group: "Go to",
         label: "Settings",
         icon: <IconSettings size={14} />,
         run: go("/settings"),
+      },
+      {
+        id: "types",
+        group: "Go to",
+        label: "Settings: Types",
+        icon: <IconSettings size={14} />,
+        run: go("/settings/types"),
+      },
+      {
+        id: "rules",
+        group: "Go to",
+        label: "Settings: How I work",
+        icon: <IconSettings size={14} />,
+        run: go("/settings/rules"),
+      },
+      {
+        id: "byhand",
+        group: "Commands",
+        label: useDesk.getState().byHand ? "Show the agent" : "Hide the agent (by hand)",
+        icon: <IconColumns size={14} />,
+        keys: "mod+j",
+        run: () => useDesk.getState().setByHand(!useDesk.getState().byHand),
       },
     );
     if (page.toggleView) {
@@ -258,7 +308,7 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
       label: p.name,
       icon: <Dot color={p.color ?? area?.color ?? "rgb(var(--ink3))"} />,
       hint: area?.name,
-      run: () => navigate({ to: "/projects/$projectId", params: { projectId: p.id } }),
+      run: () => navigate(`/projects/${p.id}`),
     };
   });
 

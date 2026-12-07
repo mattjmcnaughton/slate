@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import type { Task } from "../lib/api";
-import { useLookups, useToday } from "../lib/queries";
+import { useLookups, useToday, useTypeOf } from "../lib/queries";
 import { type PageContext, useUI } from "../stores/ui";
 import type { ItemType } from "./ItemType";
 import { TaskRow, useVisibleIds } from "./TaskRow";
@@ -33,6 +33,8 @@ export function TaskGroups({
 }) {
   const lookups = useLookups();
   const today = useToday();
+  const typeOfTask = useTypeOf();
+  const lookupType = typeOf ?? typeOfTask;
   useVisibleIds(groups.flatMap((g) => g.tasks.map((t) => t.id)));
   const nonEmpty = groups.filter((g) => g.tasks.length || g.extra);
   if (!nonEmpty.length && empty) return <>{empty}</>;
@@ -63,7 +65,7 @@ export function TaskGroups({
                 lookups={lookups}
                 hideWhere={hideWhere}
                 hideDue={g.hideDue && !t.due_time}
-                type={typeOf?.(t)}
+                type={lookupType(t)}
                 compact={compact}
               />
             ))}
@@ -119,6 +121,30 @@ export function PageHeader({
       </div>
       {children}
     </header>
+  );
+}
+
+const SKELETON = [168, 232, 124, 204, 148, 188, 220];
+
+/** Rows the size of real rows, so the list does not move when the data lands. */
+export function RowsSkeleton({ rows = 7 }: { rows?: number }) {
+  return (
+    <div aria-busy="true" aria-label="Loading" className="mt-2">
+      <div className="flex h-[30px] items-center border-b border-line px-4 desk:px-5">
+        <span className="skel h-3 w-16" />
+      </div>
+      {SKELETON.slice(0, rows).map((w) => (
+        <div
+          key={w}
+          className="flex min-h-[44px] items-center gap-2.5 border-b border-line/70 px-4 desk:min-h-[36px] desk:px-5"
+        >
+          <span className="skel h-3.5 w-3.5 rounded-full" />
+          <span className="skel h-3" style={{ width: w }} />
+          <span className="flex-1" />
+          <span className="skel h-3 w-12" />
+        </div>
+      ))}
+    </div>
   );
 }
 

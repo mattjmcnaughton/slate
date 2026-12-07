@@ -1,19 +1,22 @@
-// Item types: task and note by default, plus whatever the user defines (habit, practice).
-// A type has a name, an icon and color, a description that tells the agent what belongs
-// in it, and the fields that apply. Notes have no status or due date.
+// Item types: task and note ship with Slate; the owner adds more (habit, practice).
+// A type has a name, a color, a description that tells the agent what belongs in it, and
+// whether it is actionable. Non-actionable types (notes) have no status or due date.
 
-export type ItemField = "status" | "due" | "repeat" | "priority";
+import type { ItemTypeOut } from "../lib/api";
 
-export const ITEM_FIELDS: { value: ItemField; label: string; hint: string }[] = [
-  { value: "status", label: "Status", hint: "Moves from Todo to Done, and shows on boards." },
-  { value: "due", label: "Due date", hint: "Shows in Today and Upcoming." },
-  { value: "repeat", label: "Repeat", hint: "Comes back on a schedule after each run." },
-  { value: "priority", label: "Priority", hint: "Urgent, High, Medium, or Low." },
-];
+export type ItemType = ItemTypeOut;
 
-/** Type colors are theme tokens, so each has a light and a dark value. */
-export const TYPE_COLORS = ["ink2", "blue", "teal", "done", "amber", "red", "plum"] as const;
-export type TypeColor = (typeof TYPE_COLORS)[number];
+/** Colors offered for a new type. Stored as #rrggbb, so they read in both themes. */
+export const TYPE_COLORS = [
+  "#2f6fde",
+  "#b7791f",
+  "#1f7880",
+  "#2e7d5b",
+  "#b05d0e",
+  "#b8324a",
+  "#7a4bb0",
+  "#6b7280",
+] as const;
 
 const GLYPHS = {
   check: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM5.5 8.2l1.8 1.8 3.3-3.7",
@@ -41,22 +44,42 @@ const GLYPHS = {
 export type TypeIconName = keyof typeof GLYPHS;
 export const TYPE_ICONS = Object.keys(GLYPHS) as TypeIconName[];
 
-export interface ItemType {
-  id: string;
-  /** Singular, lower case, as the user typed it: "habit". */
-  name: string;
-  /** How lists of it are titled: "Habits". */
-  plural: string;
-  icon: TypeIconName;
-  color: TypeColor;
-  /** Tells the agent what belongs in this type. */
-  description: string;
-  fields: ItemField[];
-  /** task and note ship with Slate; they can be edited but not deleted. */
-  builtin?: boolean;
+const BY_KEY: Record<string, TypeIconName> = {
+  task: "check",
+  note: "note",
+  habit: "flame",
+  practice: "music",
+  idea: "bulb",
+  reading: "book",
+  goal: "target",
+  errand: "bag",
+  workout: "dumbbell",
+  bookmark: "bookmark",
+};
+const SPARE: TypeIconName[] = ["star", "heart", "pen", "flag", "clock", "loop", "bookmark"];
+
+/** The glyph for a type: known keys get their own, others a stable pick from the rest. */
+export function typeIcon(type: Pick<ItemType, "key">): TypeIconName {
+  const known = BY_KEY[type.key];
+  if (known) return known;
+  let h = 0;
+  for (const c of type.key) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return SPARE[h % SPARE.length];
 }
 
-const tint = (color: TypeColor) => `rgb(var(--${color}))`;
+/** Task and note ship with every workspace; they can be edited but not deleted. */
+export const isBuiltin = (type: Pick<ItemType, "key">) =>
+  type.key === "task" || type.key === "note";
+
+/** How lists of a type are titled: Habits, Notes. */
+export function plural(type: Pick<ItemType, "name">): string {
+  const n = type.name.trim();
+  if (!n) return "Items";
+  if (/(s|x|ch|sh)$/i.test(n)) return `${n}es`;
+  if (/[^aeiou]y$/i.test(n)) return `${n.slice(0, -1)}ies`;
+  if (/practice$/i.test(n)) return n;
+  return `${n}s`;
+}
 
 export function TypeGlyph({
   icon,
@@ -84,8 +107,8 @@ export function TypeGlyph({
 /** The type's icon in its color, for the leading slot of a row. */
 export function TypeIcon({ type, size = 14 }: { type: ItemType; size?: number }) {
   return (
-    <span className="inline-flex" style={{ color: tint(type.color) }} title={type.name}>
-      <TypeGlyph icon={type.icon} size={size} />
+    <span className="inline-flex" style={{ color: type.color }} title={type.name}>
+      <TypeGlyph icon={typeIcon(type)} size={size} />
     </span>
   );
 }
@@ -95,11 +118,11 @@ export function TypeMark({ type, label = true }: { type: ItemType; label?: boole
   return (
     <span
       className="inline-flex items-center gap-1 whitespace-nowrap text-meta"
-      style={{ color: tint(type.color) }}
+      style={{ color: type.color }}
       title={label ? undefined : type.name}
     >
-      <TypeGlyph icon={type.icon} size={12} />
-      {label && type.name}
+      <TypeGlyph icon={typeIcon(type)} size={12} />
+      {label && type.name.toLowerCase()}
     </span>
   );
 }
@@ -108,18 +131,18 @@ export function TypeMark({ type, label = true }: { type: ItemType; label?: boole
 export function TypeTile({
   type,
   size = 22,
-}: { type: Pick<ItemType, "icon" | "color">; size?: number }) {
+}: { type: Pick<ItemType, "key" | "color">; size?: number }) {
   return (
     <span
       className="inline-flex shrink-0 items-center justify-center rounded-md"
       style={{
         width: size,
         height: size,
-        color: tint(type.color),
-        background: `rgb(var(--${type.color}) / 0.14)`,
+        color: type.color,
+        background: `${type.color}24`,
       }}
     >
-      <TypeGlyph icon={type.icon} size={Math.round(size * 0.62)} />
+      <TypeGlyph icon={typeIcon(type)} size={Math.round(size * 0.62)} />
     </span>
   );
 }

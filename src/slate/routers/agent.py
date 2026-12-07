@@ -70,6 +70,9 @@ class PendingChangeOut(BaseModel):
     changes: list[dict[str, Any]] = Field(
         default=[], description="Fields it changes: [{field, from, to}]."
     )
+    auto_applied: bool = Field(
+        default=False, description="A background agent applied it without asking."
+    )
     undoable: bool = Field(
         default=False, description="Applied by a background agent on its own; can be undone."
     )

@@ -766,6 +766,7 @@ def pending_json(p: PendingChange) -> dict[str, Any]:
         "duplicate_id": d.get("duplicate_id"),
         "changes": d.get("changes", []),
         "undoable": p.status == PendingStatus.APPLIED and bool(d.get("undo")),
+        "auto_applied": bool(d.get("undo")),
         "input": p.input,
         "result": p.result,
         "error": p.error,

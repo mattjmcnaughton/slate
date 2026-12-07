@@ -1,7 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useUI } from "../stores/ui";
 import type { TaskPatch, TaskStatus } from "./api";
-import { findTask, useCompleteTask, useDeleteTask, usePatchTask, useReopenTask } from "./queries";
+import { findTask, useCompleteTask, useDeleteTasks, usePatchTask, useReopenTask } from "./queries";
 
 /** Task commands shared by keys, menus, the palette, the board, and the detail pane. */
 export function useTaskActions() {
@@ -9,8 +8,7 @@ export function useTaskActions() {
   const patch = usePatchTask();
   const complete = useCompleteTask();
   const reopen = useReopenTask();
-  const remove = useDeleteTask();
-  const ui = useUI;
+  const remove = useDeleteTasks();
 
   const isClosed = (id: string) => {
     const s = findTask(qc, id)?.status;
@@ -41,25 +39,7 @@ export function useTaskActions() {
         }
       }
     },
-    confirmDelete: (ids: string[]) => {
-      if (!ids.length) return;
-      const first = findTask(qc, ids[0]);
-      ui.getState().setConfirm({
-        title:
-          ids.length === 1 ? `Delete ${first?.key ?? "this task"}?` : `Delete ${ids.length} tasks?`,
-        body:
-          ids.length === 1 && first
-            ? `“${first.title}” and its comments and activity will be removed. This cannot be undone.`
-            : "Their comments and activity will be removed. This cannot be undone.",
-        confirmLabel: "Delete",
-        onConfirm: () => {
-          for (const id of ids) remove.mutate(id);
-          ui.getState().clearChecked();
-          ui.getState().toast({
-            message: ids.length === 1 ? "Task deleted" : `${ids.length} tasks deleted`,
-          });
-        },
-      });
-    },
+    /** Gone at once, with Undo in the toast; nothing asks first. */
+    remove,
   };
 }

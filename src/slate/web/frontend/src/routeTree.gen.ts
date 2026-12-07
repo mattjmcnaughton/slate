@@ -10,154 +10,43 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as AllRouteImport } from './routes/all'
-import { Route as InboxRouteImport } from './routes/inbox'
-import { Route as PendingRouteImport } from './routes/pending'
-import { Route as SettingsRouteImport } from './routes/settings'
-import { Route as TodayRouteImport } from './routes/today'
-import { Route as UpcomingRouteImport } from './routes/upcoming'
-import { Route as AreasAreaIdRouteImport } from './routes/areas/$areaId'
-import { Route as ProjectsIndexRouteImport } from './routes/projects/index'
-import { Route as ProjectsProjectIdRouteImport } from './routes/projects/$projectId'
+import { Route as SplatRouteImport } from './routes/$'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AllRoute = AllRouteImport.update({
-  id: '/all',
-  path: '/all',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const InboxRoute = InboxRouteImport.update({
-  id: '/inbox',
-  path: '/inbox',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const PendingRoute = PendingRouteImport.update({
-  id: '/pending',
-  path: '/pending',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsRoute = SettingsRouteImport.update({
-  id: '/settings',
-  path: '/settings',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const TodayRoute = TodayRouteImport.update({
-  id: '/today',
-  path: '/today',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const UpcomingRoute = UpcomingRouteImport.update({
-  id: '/upcoming',
-  path: '/upcoming',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AreasAreaIdRoute = AreasAreaIdRouteImport.update({
-  id: '/areas/$areaId',
-  path: '/areas/$areaId',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ProjectsIndexRoute = ProjectsIndexRouteImport.update({
-  id: '/projects/',
-  path: '/projects/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ProjectsProjectIdRoute = ProjectsProjectIdRouteImport.update({
-  id: '/projects/$projectId',
-  path: '/projects/$projectId',
+const SplatRoute = SplatRouteImport.update({
+  id: '/$',
+  path: '/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/all': typeof AllRoute
-  '/inbox': typeof InboxRoute
-  '/pending': typeof PendingRoute
-  '/settings': typeof SettingsRoute
-  '/today': typeof TodayRoute
-  '/upcoming': typeof UpcomingRoute
-  '/areas/$areaId': typeof AreasAreaIdRoute
-  '/projects/$projectId': typeof ProjectsProjectIdRoute
-  '/projects/': typeof ProjectsIndexRoute
+  '/$': typeof SplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/all': typeof AllRoute
-  '/inbox': typeof InboxRoute
-  '/pending': typeof PendingRoute
-  '/settings': typeof SettingsRoute
-  '/today': typeof TodayRoute
-  '/upcoming': typeof UpcomingRoute
-  '/areas/$areaId': typeof AreasAreaIdRoute
-  '/projects/$projectId': typeof ProjectsProjectIdRoute
-  '/projects': typeof ProjectsIndexRoute
+  '/$': typeof SplatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/all': typeof AllRoute
-  '/inbox': typeof InboxRoute
-  '/pending': typeof PendingRoute
-  '/settings': typeof SettingsRoute
-  '/today': typeof TodayRoute
-  '/upcoming': typeof UpcomingRoute
-  '/areas/$areaId': typeof AreasAreaIdRoute
-  '/projects/$projectId': typeof ProjectsProjectIdRoute
-  '/projects/': typeof ProjectsIndexRoute
+  '/$': typeof SplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths:
-    | '/'
-    | '/all'
-    | '/inbox'
-    | '/pending'
-    | '/settings'
-    | '/today'
-    | '/upcoming'
-    | '/areas/$areaId'
-    | '/projects/$projectId'
-    | '/projects/'
+  fullPaths: '/' | '/$'
   fileRoutesByTo: FileRoutesByTo
-  to:
-    | '/'
-    | '/all'
-    | '/inbox'
-    | '/pending'
-    | '/settings'
-    | '/today'
-    | '/upcoming'
-    | '/areas/$areaId'
-    | '/projects/$projectId'
-    | '/projects'
-  id:
-    | '__root__'
-    | '/'
-    | '/all'
-    | '/inbox'
-    | '/pending'
-    | '/settings'
-    | '/today'
-    | '/upcoming'
-    | '/areas/$areaId'
-    | '/projects/$projectId'
-    | '/projects/'
+  to: '/' | '/$'
+  id: '__root__' | '/' | '/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  AllRoute: typeof AllRoute
-  InboxRoute: typeof InboxRoute
-  PendingRoute: typeof PendingRoute
-  SettingsRoute: typeof SettingsRoute
-  TodayRoute: typeof TodayRoute
-  UpcomingRoute: typeof UpcomingRoute
-  AreasAreaIdRoute: typeof AreasAreaIdRoute
-  ProjectsProjectIdRoute: typeof ProjectsProjectIdRoute
-  ProjectsIndexRoute: typeof ProjectsIndexRoute
+  SplatRoute: typeof SplatRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -169,67 +58,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/all': {
-      id: '/all'
-      path: '/all'
-      fullPath: '/all'
-      preLoaderRoute: typeof AllRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/inbox': {
-      id: '/inbox'
-      path: '/inbox'
-      fullPath: '/inbox'
-      preLoaderRoute: typeof InboxRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/pending': {
-      id: '/pending'
-      path: '/pending'
-      fullPath: '/pending'
-      preLoaderRoute: typeof PendingRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings': {
-      id: '/settings'
-      path: '/settings'
-      fullPath: '/settings'
-      preLoaderRoute: typeof SettingsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/today': {
-      id: '/today'
-      path: '/today'
-      fullPath: '/today'
-      preLoaderRoute: typeof TodayRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/upcoming': {
-      id: '/upcoming'
-      path: '/upcoming'
-      fullPath: '/upcoming'
-      preLoaderRoute: typeof UpcomingRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/areas/$areaId': {
-      id: '/areas/$areaId'
-      path: '/areas/$areaId'
-      fullPath: '/areas/$areaId'
-      preLoaderRoute: typeof AreasAreaIdRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/projects/': {
-      id: '/projects/'
-      path: '/projects'
-      fullPath: '/projects/'
-      preLoaderRoute: typeof ProjectsIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/projects/$projectId': {
-      id: '/projects/$projectId'
-      path: '/projects/$projectId'
-      fullPath: '/projects/$projectId'
-      preLoaderRoute: typeof ProjectsProjectIdRouteImport
+    '/$': {
+      id: '/$'
+      path: '/$'
+      fullPath: '/$'
+      preLoaderRoute: typeof SplatRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -237,15 +70,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  AllRoute: AllRoute,
-  InboxRoute: InboxRoute,
-  PendingRoute: PendingRoute,
-  SettingsRoute: SettingsRoute,
-  TodayRoute: TodayRoute,
-  UpcomingRoute: UpcomingRoute,
-  AreasAreaIdRoute: AreasAreaIdRoute,
-  ProjectsProjectIdRoute: ProjectsProjectIdRoute,
-  ProjectsIndexRoute: ProjectsIndexRoute,
+  SplatRoute: SplatRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

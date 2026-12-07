@@ -10,7 +10,13 @@ import { useEffect, useMemo, useState } from "react";
 import { useUI } from "../stores/ui";
 import {
   type Agenda,
+  type AgentSettings,
+  ApiError,
   type Area,
+  type BackgroundAgent,
+  type BackgroundMode,
+  type ItemTypeOut,
+  type ItemTypePatch,
   type Label,
   type PendingChange,
   type Project,
@@ -22,6 +28,7 @@ import {
   api,
 } from "./api";
 import { addDays, formatShort } from "./dates";
+import { later } from "./later";
 
 export const qk = {
   me: ["me"] as const,
@@ -29,6 +36,8 @@ export const qk = {
   areas: ["areas"] as const,
   projects: ["projects"] as const,
   labels: ["labels"] as const,
+  itemTypes: ["item-types"] as const,
+  agents: ["agents"] as const,
   tasks: (q: TaskQuery) => ["tasks", q] as const,
   task: (id: string) => ["task", id] as const,
   comments: (id: string) => ["comments", id] as const,
@@ -61,18 +70,14 @@ export const useProjects = () =>
   });
 export const useLabels = () => useQuery({ queryKey: qk.labels, queryFn: api.labels });
 
-export const useTasks = (q: TaskQuery, enabled = true) =>
-  useQuery({
-    queryKey: qk.tasks(q),
-    queryFn: () => api.tasks(q),
-    enabled,
-    placeholderData: keepPreviousData,
-  });
+// Query definitions shared by the hooks and by prefetching on hover, so both hit one cache entry.
+export const tasksQuery = (q: TaskQuery) => ({
+  queryKey: qk.tasks(q),
+  queryFn: () => api.tasks(q),
+});
 
-/** Agenda from today for `days` days (today included). */
-export function useAgenda(days = 14) {
-  const qc = useQueryClient();
-  return useQuery({
+export function agendaQuery(qc: QueryClient, days = 14) {
+  return {
     queryKey: qk.agenda(days),
     queryFn: async () => {
       if (days === 14) return api.agenda();
@@ -83,8 +88,31 @@ export function useAgenda(days = 14) {
       });
       return api.agenda(base.today, addDays(base.today, days - 1));
     },
-    placeholderData: keepPreviousData,
-  });
+  };
+}
+
+/** The lists the side panels show. One key per list, so the rail's counts share the fetch. */
+export const LISTS = {
+  inbox: { inbox: true, top_level: true } satisfies TaskQuery,
+  all: { top_level: true, sort: "due" } satisfies TaskQuery,
+  notes: { kind: ["note"], top_level: true, sort: "updated", order: "desc" } satisfies TaskQuery,
+  project: (id: string): TaskQuery => ({
+    project_id: id,
+    top_level: true,
+    include_closed: true,
+    sort: "due",
+  }),
+  area: (id: string): TaskQuery => ({ area_id: id, top_level: true, sort: "due" }),
+  type: (key: string): TaskQuery => ({ kind: [key], top_level: true, sort: "due" }),
+};
+
+export const useTasks = (q: TaskQuery, enabled = true) =>
+  useQuery({ ...tasksQuery(q), enabled, placeholderData: keepPreviousData });
+
+/** Agenda from today for `days` days (today included). */
+export function useAgenda(days = 14) {
+  const qc = useQueryClient();
+  return useQuery({ ...agendaQuery(qc, days), placeholderData: keepPreviousData });
 }
 
 /** Today's date in the user's time zone, from the server. */
@@ -216,6 +244,26 @@ function invalidateTasks(qc: QueryClient, id?: string) {
   }
 }
 
+/** Fields that decide which lists an item is in, or the counts on projects. */
+const MEMBERSHIP = ["status", "project_id", "area_id", "parent_id", "kind"] as const;
+/** Fields that decide where an item sits in the agenda or a list sorted by due date. */
+const DATES = ["due_date", "due_time", "due_string", "clear_recurrence"] as const;
+
+/**
+ * After an edit the server's record is already in every cache, so refetch only what the
+ * edit can have moved: a title or label change refetches nothing but the item's history.
+ */
+export function invalidateAfterPatch(qc: QueryClient, id: string, patch: TaskPatch) {
+  qc.invalidateQueries({ queryKey: qk.activity(id) });
+  const moved = MEMBERSHIP.some((f) => f in patch);
+  const dated = DATES.some((f) => f in patch) || "kind" in patch;
+  if (moved || dated) {
+    qc.invalidateQueries({ queryKey: ["tasks"] });
+    qc.invalidateQueries({ queryKey: ["agenda"] });
+  }
+  if (moved) qc.invalidateQueries({ queryKey: qk.projects });
+}
+
 function errorToast(err: unknown) {
   useUI.getState().toast({
     tone: "error",
@@ -250,6 +298,7 @@ export function usePatchTask() {
         }
         if (patch.project_id) next.area_id = null;
         if (patch.clear_recurrence) next.recurrence = null;
+        if (patch.kind) next.kind = patch.kind;
         return next;
       });
       return { snap };
@@ -258,8 +307,10 @@ export function usePatchTask() {
       restore(qc, ctx?.snap);
       errorToast(err);
     },
-    onSuccess: (task) => updateTaskInCache(qc, task.id, () => task),
-    onSettled: (_d, _e, { id }) => invalidateTasks(qc, id),
+    onSuccess: (task, { patch }) => {
+      updateTaskInCache(qc, task.id, () => task);
+      invalidateAfterPatch(qc, task.id, patch);
+    },
   });
 }
 
@@ -332,23 +383,76 @@ export function useToggleComplete() {
   };
 }
 
-export function useDeleteTask() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => api.deleteTask(id),
-    onMutate: async (id) => {
-      const snap = await snapshot(qc);
-      updateTaskInCache(qc, id, () => null);
-      const ui = useUI.getState();
-      if (ui.detailId === id) ui.closeDetail();
-      return { snap };
-    },
-    onError: (err, _id, ctx) => {
-      restore(qc, ctx?.snap);
-      errorToast(err);
-    },
-    onSettled: () => invalidateTasks(qc),
+/**
+ * Keep `fix` applied to every cache entry under `prefix` while a deferred write waits:
+ * a refetch in the meantime would otherwise bring back what the screen already removed.
+ */
+function holdInCache<T>(qc: QueryClient, prefix: string, fix: (data: T) => T): () => void {
+  return qc.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return;
+    if (event.query.queryKey[0] !== prefix) return;
+    const data = event.query.state.data as T | undefined;
+    if (data === undefined) return;
+    const next = fix(data);
+    if (next !== data) qc.setQueryData(event.query.queryKey, next);
   });
+}
+
+/**
+ * Delete at once on screen, with Undo in the toast. The request goes out when the toast
+ * closes, so Undo is instant and never needs the server.
+ */
+export function useDeleteTasks() {
+  const qc = useQueryClient();
+  return (ids: string[]) => {
+    if (!ids.length) return;
+    const first = findTask(qc, ids[0]);
+    for (const queryKey of TASK_PREFIXES) qc.cancelQueries({ queryKey });
+    const snap: Snapshot = TASK_PREFIXES.flatMap((queryKey) => qc.getQueriesData({ queryKey }));
+    const drop = () => {
+      for (const id of ids) updateTaskInCache(qc, id, () => null);
+    };
+    drop();
+    const strip = (list: Task[]) =>
+      list.some((t) => ids.includes(t.id)) ? list.filter((t) => !ids.includes(t.id)) : list;
+    const holds = [
+      holdInCache<Task[]>(qc, "tasks", strip),
+      holdInCache<Agenda>(qc, "agenda", (a) => ({
+        ...a,
+        overdue: strip(a.overdue),
+        days: a.days.map((d) => ({ ...d, tasks: strip(d.tasks) })),
+      })),
+    ];
+    const release = () => {
+      for (const h of holds) h();
+    };
+    const ui = useUI.getState();
+    if (ui.detailId !== null && ids.includes(ui.detailId)) ui.closeDetail();
+    ui.clearChecked();
+    const job = later(() => {
+      Promise.all(ids.map((id) => api.deleteTask(id)))
+        .catch((err) => {
+          release();
+          restore(qc, snap);
+          errorToast(err);
+        })
+        .finally(() => {
+          release();
+          invalidateTasks(qc);
+        });
+    });
+    ui.toast({
+      message: ids.length === 1 ? `Deleted ${first?.key ?? "the item"}` : `Deleted ${ids.length}`,
+      action: {
+        label: "Undo",
+        run: () => {
+          if (!job.cancel()) return;
+          release();
+          restore(qc, snap);
+        },
+      },
+    });
+  };
 }
 
 export function useQuickAdd() {
@@ -457,6 +561,71 @@ export function useApiKeyMutations() {
   };
 }
 
+// --- item types --------------------------------------------------------------------
+
+export const useItemTypes = () =>
+  useQuery({
+    queryKey: qk.itemTypes,
+    queryFn: api.itemTypes,
+    staleTime: 5 * 60_000,
+    select: (ts: ItemTypeOut[]) => [...ts].sort((a, b) => a.position - b.position),
+  });
+
+/** Item types by key, for rows that mark their type. */
+export function useTypeOf(): (task: Pick<Task, "kind">) => ItemTypeOut | undefined {
+  const types = useItemTypes().data;
+  return useMemo(() => {
+    const byKey = new Map((types ?? []).map((t) => [t.key, t]));
+    return (task) => byKey.get(task.kind ?? "task");
+  }, [types]);
+}
+
+export function useItemTypeMutations() {
+  const qc = useQueryClient();
+  const put = (t: ItemTypeOut) =>
+    qc.setQueryData<ItemTypeOut[]>(qk.itemTypes, (old) => {
+      const rest = (old ?? []).filter((x) => x.key !== t.key);
+      return [...rest, t];
+    });
+  return {
+    create: useMutation({
+      mutationFn: api.createItemType,
+      onError: errorToast,
+      onSuccess: put,
+    }),
+    patch: useMutation({
+      mutationFn: ({ key, body }: { key: string; body: ItemTypePatch }) =>
+        api.patchItemType(key, body),
+      onMutate: async ({ key, body }) => {
+        await qc.cancelQueries({ queryKey: qk.itemTypes });
+        const prev = qc.getQueryData<ItemTypeOut[]>(qk.itemTypes);
+        qc.setQueryData<ItemTypeOut[]>(qk.itemTypes, (old) =>
+          old?.map((t) => (t.key === key ? { ...t, ...body } : t)),
+        );
+        return { prev };
+      },
+      onError: (err, _v, ctx) => {
+        qc.setQueryData(qk.itemTypes, ctx?.prev);
+        errorToast(err);
+      },
+      onSuccess: put,
+    }),
+    remove: useMutation({
+      mutationFn: (key: string) => api.deleteItemType(key),
+      onMutate: async (key) => {
+        await qc.cancelQueries({ queryKey: qk.itemTypes });
+        const prev = qc.getQueryData<ItemTypeOut[]>(qk.itemTypes);
+        qc.setQueryData<ItemTypeOut[]>(qk.itemTypes, (old) => old?.filter((t) => t.key !== key));
+        return { prev };
+      },
+      onError: (err, _v, ctx) => {
+        qc.setQueryData(qk.itemTypes, ctx?.prev);
+        errorToast(err);
+      },
+    }),
+  };
+}
+
 // --- assistant ---------------------------------------------------------------------
 
 export const useAgentSettings = () =>
@@ -466,46 +635,165 @@ export function usePatchAgentSettings() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: api.patchAgentSettings,
-    onError: errorToast,
+    onMutate: async (body) => {
+      await qc.cancelQueries({ queryKey: qk.agentSettings });
+      const prev = qc.getQueryData<AgentSettings>(qk.agentSettings);
+      if (prev) qc.setQueryData(qk.agentSettings, { ...prev, ...body });
+      return { prev };
+    },
+    onError: (err, _v, ctx) => {
+      qc.setQueryData(qk.agentSettings, ctx?.prev);
+      errorToast(err);
+    },
     onSuccess: (s) => qc.setQueryData(qk.agentSettings, s),
   });
 }
 
-/** Every Pending change, newest last; cards and the nav badge read from here. */
+/** Background agents. The endpoint may not exist yet; then there are none. */
+export const useAgents = () =>
+  useQuery({
+    queryKey: qk.agents,
+    queryFn: async () => {
+      try {
+        return await api.agents();
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) return [] as BackgroundAgent[];
+        throw err;
+      }
+    },
+    staleTime: 60_000,
+  });
+
+export function usePatchAgent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ key, mode }: { key: string; mode: BackgroundMode }) =>
+      api.patchAgent(key, { mode }),
+    onMutate: async ({ key, mode }) => {
+      await qc.cancelQueries({ queryKey: qk.agents });
+      const prev = qc.getQueryData<BackgroundAgent[]>(qk.agents);
+      qc.setQueryData<BackgroundAgent[]>(qk.agents, (old) =>
+        old?.map((a) => (a.key === key ? { ...a, mode } : a)),
+      );
+      return { prev };
+    },
+    onError: (err, _v, ctx) => {
+      qc.setQueryData(qk.agents, ctx?.prev);
+      errorToast(err);
+    },
+    onSuccess: (a) =>
+      qc.setQueryData<BackgroundAgent[]>(qk.agents, (old) =>
+        old?.map((x) => (x.key === a.key ? a : x)),
+      ),
+  });
+}
+
+export function useRunAgent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (key: string) => api.runAgent(key),
+    onError: errorToast,
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: qk.pending });
+      qc.invalidateQueries({ queryKey: qk.agents });
+      if (r.applied) refreshAfterAgent(qc);
+      useUI.getState().toast({
+        message: `${r.proposed} proposed, ${r.applied} applied`,
+      });
+    },
+  });
+}
+
+/** Every Pending change, newest last; cards, the review queue, and the badges read from here. */
 export const usePendingChanges = () =>
   useQuery({ queryKey: qk.pending, queryFn: () => api.pendingChanges("all") });
 
+export const BACKGROUND = new Set(["duplicates", "triage"]);
+export const isBackground = (p: Pick<PendingChange, "origin">) => BACKGROUND.has(p.origin);
+
+/** Background-agent proposals waiting for you. */
+export function useQueue(): PendingChange[] {
+  const all = usePendingChanges().data;
+  return useMemo(() => (all ?? []).filter((p) => p.status === "pending" && isBackground(p)), [all]);
+}
+
 export function rememberPending(qc: QueryClient, change: PendingChange) {
   qc.setQueryData<PendingChange[]>(qk.pending, (old) => {
-    const rest = (old ?? []).filter((p) => p.id !== change.id);
-    return [...rest, change];
+    if (!old) return [change];
+    const at = old.findIndex((p) => p.id === change.id);
+    if (at < 0) return [...old, change];
+    const next = [...old];
+    next[at] = change;
+    return next;
   });
 }
 
 /** Lists, agenda, and projects may all have changed after an agent write. */
 export function refreshAfterAgent(qc: QueryClient) {
-  for (const key of [["tasks"], ["agenda"], ["task"], qk.projects, qk.areas, qk.labels]) {
+  for (const key of [["tasks"], ["agenda"], ["task"], qk.projects]) {
     qc.invalidateQueries({ queryKey: key });
   }
 }
 
+/** Mark a change in the cache at once; returns how to put it back. */
+function markPending(qc: QueryClient, id: string, status: PendingChange["status"]) {
+  const prev = qc.getQueryData<PendingChange[]>(qk.pending);
+  qc.setQueryData<PendingChange[]>(qk.pending, (old) =>
+    old?.map((p) => (p.id === id ? { ...p, status } : p)),
+  );
+  return () => qc.setQueryData(qk.pending, prev);
+}
+
+/**
+ * Apply, dismiss, and undo answer in the same frame: the card changes state at once,
+ * and a failure puts it back. Applying refetches the lists the change touched.
+ */
 export function usePendingActions() {
   const qc = useQueryClient();
-  const done = (p: PendingChange) => {
-    rememberPending(qc, p);
-    refreshAfterAgent(qc);
-  };
+  const settle = (p: PendingChange) => rememberPending(qc, p);
   return {
     apply: useMutation({
       mutationFn: ({ id, input }: { id: string; input?: Record<string, unknown> }) =>
         api.applyPending(id, input),
-      onError: errorToast,
-      onSuccess: done,
+      onMutate: async ({ id }) => {
+        await qc.cancelQueries({ queryKey: qk.pending });
+        return { undo: markPending(qc, id, "applied") };
+      },
+      onError: (err, _v, ctx) => {
+        ctx?.undo();
+        errorToast(err);
+      },
+      onSuccess: (p) => {
+        settle(p);
+        refreshAfterAgent(qc);
+      },
     }),
     dismiss: useMutation({
       mutationFn: (id: string) => api.dismissPending(id),
-      onError: errorToast,
-      onSuccess: done,
+      onMutate: async (id) => {
+        await qc.cancelQueries({ queryKey: qk.pending });
+        return { undo: markPending(qc, id, "dismissed") };
+      },
+      onError: (err, _v, ctx) => {
+        ctx?.undo();
+        errorToast(err);
+      },
+      onSuccess: settle,
+    }),
+    undo: useMutation({
+      mutationFn: (id: string) => api.undoPending(id),
+      onMutate: async (id) => {
+        await qc.cancelQueries({ queryKey: qk.pending });
+        return { undo: markPending(qc, id, "undone") };
+      },
+      onError: (err, _v, ctx) => {
+        ctx?.undo();
+        errorToast(err);
+      },
+      onSuccess: (p) => {
+        settle(p);
+        refreshAfterAgent(qc);
+      },
     }),
   };
 }
