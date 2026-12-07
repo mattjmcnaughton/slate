@@ -57,10 +57,14 @@ class Settings(BaseSettings):
     amp_deployment_url: str = ""
     app_session_secret: str = ""
 
-    # The sidebar assistant: an OpenRouter model id (zero-data-retention routing
-    # only), or "stub" for the deterministic test model. Empty turns it off.
+    # The sidebar assistant (agents/model.py). AGENT_PROVIDER is "openrouter"
+    # (zero-data-retention routing only) or "openai" (the OpenAI API directly).
+    # AGENT_MODEL is the model id, or "stub" for the deterministic test model;
+    # empty turns the assistant off.
+    agent_provider: Literal["openrouter", "openai"] = "openrouter"
     agent_model: str = "openai/gpt-6-luna"
     openrouter_api_key: str = ""
+    openai_api_key: str = ""
     agent_daily_message_cap: int = 200
 
     @property

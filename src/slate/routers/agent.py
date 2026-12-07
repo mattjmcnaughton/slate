@@ -99,7 +99,7 @@ async def get_agent_settings(user: BrowserUserDep, container: ContainerDep) -> A
         enabled=s.agent_enabled,
         mode=s.agent_mode,
         instructions=s.agent_instructions,
-        provider=provider_label(container.agent_model),
+        provider=provider_label(container.agent_provider, container.agent_model),
         daily_message_cap=container.agent_daily_message_cap,
     )
 

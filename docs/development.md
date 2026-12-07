@@ -94,7 +94,9 @@ docker run -p 8000:8000 slate
 ## Assistant and MCP
 
 The sidebar assistant uses `AGENT_MODEL` (default `openai/gpt-6-luna`) through
-OpenRouter and needs `OPENROUTER_API_KEY`. Without a key, run
+`AGENT_PROVIDER`: `openrouter` (the default; needs `OPENROUTER_API_KEY`) or
+`openai` (the OpenAI API directly; needs `OPENAI_API_KEY`, and an `openai/` prefix
+on the model id is dropped). Without a key, run
 `AGENT_MODEL=stub just dev-be` for a deterministic model that never leaves the
 process (refused on a public HTTPS origin). Turn the assistant on in Settings.
 MCP is at `http://localhost:8000/mcp` with an MCP key; see

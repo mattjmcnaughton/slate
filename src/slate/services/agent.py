@@ -111,7 +111,7 @@ class AgentTurns:
 
     def model(self) -> Any:
         c = self.c
-        return resolve_model(c.agent_model, c.openrouter_api_key, c.public_url)
+        return resolve_model(c.agent_provider, c.agent_model, c.agent_api_key, c.public_url)
 
     async def _expire(self, uow: Any, user: User) -> list[AgentMessage]:
         messages = await uow.agent_messages.list_for_user(user.id)
