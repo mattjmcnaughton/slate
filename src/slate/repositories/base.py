@@ -27,6 +27,7 @@ if TYPE_CHECKING:
         ApiKey,
         Area,
         Comment,
+        ItemType,
         Label,
         PendingChange,
         PendingStatus,
@@ -75,6 +76,14 @@ class LabelRepository(EntityRepository["Label"], Protocol):
     async def list(self) -> builtins.list[Label]:
         """All labels ordered by name."""
         ...
+
+
+class ItemTypeRepository(EntityRepository["ItemType"], Protocol):
+    async def list(self) -> builtins.list[ItemType]:
+        """All item types ordered by position, then key."""
+        ...
+
+    async def get_by_key(self, key: str) -> ItemType | None: ...
 
 
 class TaskRepository(EntityRepository["Task"], Protocol):
@@ -146,7 +155,9 @@ class UserRepository(Protocol):
 class WorkspaceRepository(Protocol):
     async def get(self, id: UUID) -> Workspace | None: ...
     async def for_owner(self, user_id: UUID) -> Workspace | None: ...
-    async def add(self, workspace: Workspace) -> Workspace: ...
+    async def add(self, workspace: Workspace) -> Workspace:
+        """Insert the workspace with the default item types (``default_item_types``)."""
+        ...
 
 
 class ApiKeyRepository(Protocol):
@@ -174,6 +185,8 @@ class UnitOfWork(Protocol):
     def projects(self) -> ProjectRepository: ...
     @property
     def labels(self) -> LabelRepository: ...
+    @property
+    def item_types(self) -> ItemTypeRepository: ...
     @property
     def tasks(self) -> TaskRepository: ...
     @property

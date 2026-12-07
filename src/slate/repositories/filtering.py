@@ -44,6 +44,8 @@ def matches(task: Task, f: TaskFilter, projects: dict[UUID, Project]) -> bool:
         return False
     if f.label_id is not None and f.label_id not in task.label_ids:
         return False
+    if f.kinds and task.kind not in f.kinds:
+        return False
     if f.has_due is not None and (task.due_date is not None) != f.has_due:
         return False
     if f.recurring is not None and (task.recurrence is not None) != f.recurring:

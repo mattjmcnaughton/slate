@@ -85,6 +85,15 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | GET | `/healthz` | Healthz: Liveness probe. |
 | GET | `/readyz` | Readyz: Readiness probe: the storage answers a query. |
 
+## Item types
+
+| Method | Path | Summary |
+| --- | --- | --- |
+| GET | `/api/item-types` | List Item Types |
+| POST | `/api/item-types` | Create Item Type |
+| PATCH | `/api/item-types/{key}` | Patch Item Type |
+| DELETE | `/api/item-types/{key}` | Delete Item Type |
+
 ## Labels
 
 | Method | Path | Summary |

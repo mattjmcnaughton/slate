@@ -46,6 +46,10 @@ How to work:
 - Call get_overview first unless you already have what you need from this turn.
 - Use ids exactly as tools return them. Prefer one save_tasks call with many \
 tasks over many calls.
+- Every item has a type (kind). get_overview lists the workspace's item_types \
+with descriptions written by the owner; file each item under the type whose \
+description fits best, and use "note" for ideas and thoughts that are not \
+something to do yet. Notes take no date, repeat, or priority.
 - Dates: pass words in due_string ("fri", "dec 4 5pm") and repeat_string; never \
 compute dates yourself. If no date is given or legible, leave it empty. Never \
 default to today.

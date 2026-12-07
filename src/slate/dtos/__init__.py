@@ -140,12 +140,48 @@ class LabelOut(Model):
     color: str
 
 
+# --- item types ------------------------------------------------------------------
+
+KIND_KEY = r"^[a-z][a-z0-9_-]{0,39}$"
+
+
+class ItemTypeIn(Model):
+    key: str = Field(pattern=KIND_KEY, description="Stable slug, such as 'habit'. Cannot change.")
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(
+        default="", max_length=2000, description="What belongs in this type; the agent reads it."
+    )
+    color: str = Field(default="#6b7280", pattern=r"^#[0-9a-fA-F]{6}$")
+    actionable: bool = Field(
+        default=True, description="Actionable types have a status, due date, priority, and repeat."
+    )
+    position: int = 0
+
+
+class ItemTypePatch(Model):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=2000)
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    position: int | None = None
+
+
+class ItemTypeOut(Model):
+    id: UUID
+    key: str
+    name: str
+    description: str
+    color: str
+    actionable: bool
+    position: int
+
+
 # --- tasks -----------------------------------------------------------------------
 
 
 class TaskIn(Model):
     title: str = Field(min_length=1, max_length=500)
     description: str = ""
+    kind: str = Field(default="task", pattern=KIND_KEY, description="An item type key.")
     status: TaskStatus = TaskStatus.TODO
     priority: int = Field(default=0, ge=0, le=4)
     project_id: UUID | None = None
@@ -164,6 +200,12 @@ class TaskIn(Model):
 class TaskPatch(Model):
     title: str | None = Field(default=None, min_length=1, max_length=500)
     description: str | None = None
+    kind: str | None = Field(
+        default=None,
+        pattern=KIND_KEY,
+        description="An item type key. Moving to a non-actionable type clears the due date, "
+        "repeat, and priority.",
+    )
     status: TaskStatus | None = None
     priority: int | None = Field(default=None, ge=0, le=4)
     project_id: UUID | None = None
@@ -187,6 +229,7 @@ class TaskOut(Model):
     parent_key: str | None = None
     title: str
     description: str
+    kind: str
     status: TaskStatus
     priority: int
     project_id: UUID | None

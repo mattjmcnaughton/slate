@@ -25,6 +25,12 @@ quick add). Product scope: https://ampcode.com/artifacts/personal-task-manager-v
     and `completed_runs`
   - labels, comments, an activity log
 - **Label**: name and color.
+- **Item type**: per workspace; `key` (a stable slug items refer to), `name`,
+  `description` (what belongs in it; the agent reads it), `color`, `actionable`,
+  `position`. Every workspace starts with `task` and `note`. Each task has a `kind`
+  (an item type key, default `task`). Non-actionable kinds (notes) have no due
+  date, repeat, or priority, so they never show in Today or Upcoming; changing an
+  item to one clears those fields. `task` cannot be deleted, nor can a type in use.
 - **Settings**: per workspace; `timezone` (default `America/New_York`). All dates are
   local to this zone. Timestamps (`created_at`, etc.) are stored in UTC.
 

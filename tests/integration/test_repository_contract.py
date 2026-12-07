@@ -18,6 +18,7 @@ from slate.domain import (
     Account,
     Area,
     Comment,
+    ItemType,
     Label,
     Project,
     Task,
@@ -340,3 +341,28 @@ async def test_migrations_match_the_models(backend, tmp_path):
         assert diff == []
     finally:
         await engine.dispose()
+
+
+async def test_item_types(raw_factory):
+    """New workspaces start with task and note; types filter tasks and stay per workspace."""
+    ws_a = await new_workspace(raw_factory, "a")
+    ws_b = await new_workspace(raw_factory, "b")
+    async with raw_factory(ws_a) as uow:
+        assert [(t.key, t.actionable) for t in await uow.item_types.list()] == [
+            ("task", True),
+            ("note", False),
+        ]
+        habit = await uow.item_types.add(ItemType(key="habit", name="Habit", position=2))
+        await uow.tasks.add(Task(title="Read Stoics", kind="note"))
+        await uow.tasks.add(Task(title="Stretch", kind="habit"))
+        await uow.tasks.add(Task(title="Pay rent"))
+        await uow.commit()
+    async with raw_factory(ws_a) as uow:
+        notes = await uow.tasks.list(TaskFilter(kinds=("note", "habit"), sort="created"))
+        assert [t.title for t in notes] == ["Read Stoics", "Stretch"]
+        assert (await uow.item_types.get_by_key("habit")).id == habit.id
+        with pytest.raises(ValueError):
+            await uow.item_types.delete(habit.id)
+    async with raw_factory(ws_b) as uow:
+        assert await uow.item_types.get_by_key("habit") is None
+        assert [t.key for t in await uow.item_types.list()] == ["task", "note"]

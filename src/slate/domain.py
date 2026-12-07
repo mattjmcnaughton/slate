@@ -96,6 +96,55 @@ class Project:
     updated_at: datetime | None = None
 
 
+DEFAULT_KIND = "task"
+
+
+@dataclass
+class ItemType:
+    """A kind of item in a workspace, such as task, note, habit, or practice.
+
+    ``key`` is a stable slug that items refer to; ``name`` and ``description``
+    can change. The description tells the agent what belongs in this type.
+    Actionable types have a status, due date, priority, and repeat; the others
+    (notes) only have a title, body, labels, and a place.
+    """
+
+    key: str
+    name: str
+    description: str = ""
+    color: str = "#6b7280"
+    actionable: bool = True
+    position: int = 0
+    workspace_id: UUID | None = None
+    id: UUID = field(default_factory=new_id)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+def default_item_types() -> list[ItemType]:
+    """The types every new workspace starts with."""
+    return [
+        ItemType(
+            key="task",
+            name="Task",
+            description="Something to do: it can be finished, and may have a due date or repeat.",
+            color="#2f6fde",
+            position=0,
+        ),
+        ItemType(
+            key="note",
+            name="Note",
+            description=(
+                "An idea, practice, reference, or thought worth keeping that is not "
+                "something to do yet."
+            ),
+            color="#b7791f",
+            actionable=False,
+            position=1,
+        ),
+    ]
+
+
 @dataclass
 class Label:
     name: str
@@ -110,6 +159,7 @@ class Label:
 class Task:
     title: str
     description: str = ""
+    kind: str = DEFAULT_KIND  # an ItemType key
     status: TaskStatus = TaskStatus.TODO
     priority: int = 0
     project_id: UUID | None = None
@@ -152,7 +202,7 @@ class Activity:
     """One entry in a task's history.
 
     ``kind`` is one of: created, updated, status, completed_run, completed,
-    reopened, commented, imported. ``data`` holds kind-specific details, such as
+    reopened, commented. ``data`` holds kind-specific details, such as
     ``{"field": "due_date", "from": "2026-11-20", "to": "2026-11-21"}``.
     """
 
@@ -287,6 +337,7 @@ class TaskFilter:
     statuses: tuple[TaskStatus, ...] = ()
     priorities: tuple[int, ...] = ()
     label_id: UUID | None = None
+    kinds: tuple[str, ...] = ()
     due_before: date | None = None  # inclusive
     due_after: date | None = None  # inclusive
     has_due: bool | None = None

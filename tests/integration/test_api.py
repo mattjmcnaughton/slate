@@ -273,3 +273,28 @@ def test_refused_account_can_switch_to_another():
         provider.identity = ME
         _sign_in(c)
         assert c.get("/api/me").json()["name"] == "Me"
+
+
+def test_item_types_shape_tasks_and_notes(client):
+    _sign_in(client)
+    assert [t["key"] for t in client.get("/api/item-types").json()] == ["task", "note"]
+    habit = {"key": "habit", "name": "Habit", "description": "Something I practice daily."}
+    assert client.post("/api/item-types", json=habit).status_code == 200
+    assert client.post("/api/item-types", json=habit).status_code == 409
+
+    stretch = client.post("/api/tasks", json={"title": "Stretch", "kind": "habit"}).json()
+    note = client.post("/api/tasks", json={"title": "Stoic ideas", "kind": "note"}).json()
+    client.post("/api/tasks", json={"title": "Pay rent", "due_string": "fri"})
+    r = client.post("/api/tasks", json={"title": "x", "kind": "note", "due_string": "fri"})
+    assert r.status_code == 422
+    assert client.post("/api/tasks", json={"title": "x", "kind": "nope"}).status_code == 422
+
+    listed = client.get("/api/tasks", params={"kind": ["note", "habit"]}).json()
+    assert {t["id"] for t in listed} == {stretch["id"], note["id"]}
+
+    renamed = client.patch("/api/item-types/habit", json={"name": "Routine"}).json()
+    assert (renamed["key"], renamed["name"]) == ("habit", "Routine")
+    assert client.delete("/api/item-types/habit").status_code == 409
+    assert client.delete("/api/item-types/task").status_code == 409
+    client.patch(f"/api/tasks/{stretch['id']}", json={"kind": "task"})
+    assert client.delete("/api/item-types/habit").status_code == 204

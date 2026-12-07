@@ -24,10 +24,9 @@ def clock():
 
 
 @pytest.fixture
-def svc(clock):
+async def svc(clock):
     factory = MemoryUnitOfWorkFactory(clock)
-    ws = Workspace(owner_id=new_id())
-    factory.db.table("workspaces")[ws.id] = ws
+    ws = await factory().workspaces.add(Workspace(owner_id=new_id()))
     return TaskService(factory(ws.id), clock)
 
 
@@ -100,3 +99,17 @@ async def test_progress_ignores_repeating_and_canceled(svc):
     await svc.create(Task(title="Run", project_id=proj.id, recurrence=DAILY))
     p = (await project_progress(svc.uow, [proj]))[proj.id]
     assert (p.done, p.total) == (1, 2)
+
+
+async def test_notes_have_no_schedule_and_a_task_becoming_a_note_drops_it(svc):
+    with pytest.raises(ValidationError):
+        await svc.create(Task(title="Idea", kind="note", due_date=date(2026, 12, 1)))
+    with pytest.raises(ValidationError):
+        await svc.create(Task(title="Idea", kind="ideas"))
+    t = await svc.create(
+        Task(title="Try zettelkasten", priority=2, due_date=date(2026, 12, 1), recurrence=DAILY)
+    )
+    note = await svc.update(t.id, {"kind": "note"})
+    assert (note.kind, note.due_date, note.recurrence, note.priority) == ("note", None, None, 0)
+    with pytest.raises(ValidationError):
+        await svc.update(t.id, {"priority": 1})

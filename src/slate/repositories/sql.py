@@ -23,6 +23,7 @@ from slate.domain import (
     ApiKeyKind,
     Area,
     Comment,
+    ItemType,
     Label,
     PendingChange,
     PendingStatus,
@@ -32,6 +33,7 @@ from slate.domain import (
     Task,
     TaskStatus,
     Workspace,
+    default_item_types,
 )
 from slate.models import (
     ActivityRow,
@@ -39,6 +41,7 @@ from slate.models import (
     ApiKeyRow,
     AreaRow,
     CommentRow,
+    ItemTypeRow,
     LabelRow,
     PendingChangeRow,
     ProjectRow,
@@ -69,6 +72,11 @@ _SIMPLE = {
         ("name", "area_id", "description", "target_date", "color", "position"),
     ),
     "labels": (LabelRow, Label, ("name", "color")),
+    "item_types": (
+        ItemTypeRow,
+        ItemType,
+        ("key", "name", "description", "color", "actionable", "position"),
+    ),
     "comments": (CommentRow, Comment, ("task_id", "body")),
 }
 
@@ -109,6 +117,7 @@ def _task_to_entity(row: TaskRow, label_ids: list[UUID]) -> Task:
         number=row.number,
         title=row.title,
         description=row.description or "",
+        kind=row.kind,
         status=TaskStatus(row.status),
         priority=row.priority,
         project_id=row.project_id,
@@ -130,6 +139,7 @@ def _fill_task_row(row: TaskRow, t: Task) -> None:
     for f in (
         "title",
         "description",
+        "kind",
         "priority",
         "project_id",
         "area_id",
@@ -267,6 +277,28 @@ class SqlLabelRepository(_SqlRepo):
                 TaskLabelRow.workspace_id == self.ws, TaskLabelRow.label_id == id
             )
         )
+        await super().delete(id)
+
+
+class SqlItemTypeRepository(_SqlRepo):
+    name = "item_types"
+
+    async def list(self) -> builtins.list[ItemType]:
+        q = select(ItemTypeRow).where(ItemTypeRow.workspace_id == self.ws)
+        rows = (await self.s.execute(q.order_by(ItemTypeRow.position, ItemTypeRow.key))).scalars()
+        return [_to_entity(self.name, r) for r in rows]
+
+    async def get_by_key(self, key: str) -> ItemType | None:
+        q = select(ItemTypeRow).where(ItemTypeRow.workspace_id == self.ws, ItemTypeRow.key == key)
+        row = (await self.s.execute(q)).scalar_one_or_none()
+        return _to_entity(self.name, row) if row else None
+
+    async def delete(self, id: UUID) -> None:
+        row = await self._row(id)
+        if row is not None:
+            q = select(TaskRow.id).where(TaskRow.workspace_id == self.ws, TaskRow.kind == row.key)
+            if (await self.s.execute(q.limit(1))).first():
+                raise ValueError(f"item type {row.key} is in use")
         await super().delete(id)
 
 
@@ -408,6 +440,8 @@ class SqlTaskRepository(_Owned):
             q = q.where(TaskRow.parent_id == f.parent_id)
         if f.priorities:
             q = q.where(TaskRow.priority.in_(f.priorities))
+        if f.kinds:
+            q = q.where(TaskRow.kind.in_(f.kinds))
         if f.label_id is not None:
             q = q.where(
                 TaskRow.id.in_(
@@ -704,6 +738,17 @@ class SqlWorkspaceRepository:
         )
         self.s.add(row)
         await self.s.flush()
+        for t in default_item_types():
+            self.s.add(
+                ItemTypeRow(
+                    id=t.id,
+                    workspace_id=row.id,
+                    **{f: getattr(t, f) for f in _SIMPLE["item_types"][2]},
+                    created_at=row.created_at,
+                    updated_at=row.created_at,
+                )
+            )
+        await self.s.flush()
         return self._entity(row)
 
 
@@ -778,6 +823,7 @@ class SqlUnitOfWork:
         self.areas = SqlAreaRepository(s, c, ws)
         self.projects = SqlProjectRepository(s, c, ws)
         self.labels = SqlLabelRepository(s, c, ws)
+        self.item_types = SqlItemTypeRepository(s, c, ws)
         self.tasks = SqlTaskRepository(s, c, ws)
         self.comments = SqlCommentRepository(s, c, ws)
         self.activity = SqlActivityRepository(s, c, ws)

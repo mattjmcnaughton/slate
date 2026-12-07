@@ -22,6 +22,7 @@ from slate.domain import (
     ApiKey,
     Area,
     Comment,
+    ItemType,
     Label,
     PendingChange,
     PendingStatus,
@@ -29,6 +30,7 @@ from slate.domain import (
     Settings,
     Task,
     Workspace,
+    default_item_types,
 )
 from slate.repositories.base import NotFoundError
 from slate.repositories.filtering import matches, sort_tasks
@@ -153,6 +155,26 @@ class MemoryLabelRepository(_Repo[Label]):
         for task in self.mine("tasks"):
             if id in task.label_ids:
                 task.label_ids.remove(id)
+
+
+class MemoryItemTypeRepository(_Repo[ItemType]):
+    name = "item_types"
+
+    async def list(self) -> builtins.list[ItemType]:
+        return sorted(self._all(), key=lambda t: (t.position, t.key))
+
+    async def get_by_key(self, key: str) -> ItemType | None:
+        return next((t for t in self._all() if t.key == key), None)
+
+    def _before_add(self, e: Any) -> None:
+        if any(t.key == e.key for t in self.mine(self.name)):
+            raise ValueError(f"duplicate item type {e.key}")
+
+    async def delete(self, id: UUID) -> None:
+        row = self._row(id)
+        if row is not None and any(t.kind == row.key for t in self.mine("tasks")):
+            raise ValueError(f"item type {row.key} is in use")
+        await super().delete(id)
 
 
 class MemoryTaskRepository(_Repo[Task]):
@@ -316,6 +338,7 @@ class MemoryUserRepository:
 
 class MemoryWorkspaceRepository:
     def __init__(self, db: MemoryDatabase, clock: Clock) -> None:
+        self.db = db
         self.rows: dict[UUID, Workspace] = db.table("workspaces")
         self.clock = clock
 
@@ -331,6 +354,11 @@ class MemoryWorkspaceRepository:
         w = copy.deepcopy(workspace)
         w.created_at = w.created_at or self.clock.now()
         self.rows[w.id] = w
+        types = self.db.table("item_types")
+        for t in default_item_types():
+            t.workspace_id = w.id
+            t.created_at = t.updated_at = w.created_at
+            types[t.id] = t
         return copy.deepcopy(w)
 
 
@@ -368,6 +396,7 @@ class MemoryUnitOfWork:
         self.areas = MemoryAreaRepository(db, clock, workspace_id)
         self.projects = MemoryProjectRepository(db, clock, workspace_id)
         self.labels = MemoryLabelRepository(db, clock, workspace_id)
+        self.item_types = MemoryItemTypeRepository(db, clock, workspace_id)
         self.tasks = MemoryTaskRepository(db, clock, workspace_id)
         self.comments = MemoryCommentRepository(db, clock, workspace_id)
         self.activity = MemoryActivityRepository(db, clock, workspace_id)
