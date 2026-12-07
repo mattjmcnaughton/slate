@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import type { Task } from "../lib/api";
-import type { ItemType } from "./ItemType";
 import { useLookups, useToday } from "../lib/queries";
 import { type PageContext, useUI } from "../stores/ui";
+import type { ItemType } from "./ItemType";
 import { TaskRow, useVisibleIds } from "./TaskRow";
 
 export interface Group {

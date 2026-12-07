@@ -3,6 +3,7 @@
 // dated relative to today. Writes (complete, edit, quick add) change the
 // in-memory data, so stories stay interactive until the story reloads.
 
+import type { ItemType } from "../components/ItemType";
 import type {
   Activity,
   Agenda,
@@ -19,7 +20,6 @@ import type {
   TaskStatus,
   Token,
 } from "../lib/api";
-import type { ItemType } from "../components/ItemType";
 import { addDays, diffDays, formatShort, weekday } from "../lib/dates";
 import type { AgentAction, BackgroundAgent, Exchange, Note, Proposal } from "./design/model";
 
