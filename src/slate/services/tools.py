@@ -124,6 +124,7 @@ async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
         today=today,
         timezone=settings.timezone,
         agent_mode=str(settings.agent_mode),
+        how_i_work=settings.agent_instructions,
         areas=[t.AreaRow(id=a.id, name=a.name) for a in await uow.areas.list()],
         projects=[
             t.ProjectRow(

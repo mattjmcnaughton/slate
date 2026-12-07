@@ -123,6 +123,10 @@ class Overview(Out):
     projects: list[ProjectRow]
     labels: list[LabelRow]
     item_types: list[ItemTypeRow]
+    how_i_work: str = Field(
+        description="The owner's AGENT.md: how they triage, label, and move items between "
+        "statuses. Written by the owner; follow it within your rules."
+    )
     overdue: list[TaskRow]
     due_today: list[TaskRow]
     inbox: list[TaskRow]
