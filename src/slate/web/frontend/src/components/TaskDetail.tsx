@@ -8,6 +8,7 @@ import {
   useActivity,
   useCommentMutations,
   useComments,
+  useItemTypes,
   useLookups,
   usePatchTask,
   useTask,
@@ -111,7 +112,11 @@ export function TaskDetail({
       ) : !task ? (
         <DetailSkeleton />
       ) : (
-        <div className="scroll-thin flex-1 overflow-y-auto pb-[max(2rem,env(safe-area-inset-bottom))]">
+        <div
+          className={`scroll-thin flex-1 overflow-y-auto ${
+            phone ? "pb-[calc(72px+env(safe-area-inset-bottom))]" : "pb-8"
+          }`}
+        >
           <DetailBody key={task.id} task={task} />
         </div>
       )}
@@ -150,7 +155,7 @@ function DeleteButton({ task }: { task: Task }) {
       type="button"
       aria-label="Delete task"
       title="Delete"
-      onClick={() => actions.confirmDelete([task.id])}
+      onClick={() => actions.remove([task.id])}
       className="rounded p-1.5 text-ink3 hover:bg-hover hover:text-red"
     >
       <IconTrash size={15} />
@@ -268,21 +273,45 @@ function Properties({ task }: { task: Task }) {
       ? lookups.areas.get(task.area_id)
       : undefined;
   const labels = task.label_ids.map((l) => lookups.labels.get(l)).filter((l) => l !== undefined);
+  const types = useItemTypes().data ?? [];
+  // Notes and other non-actionable types have no status, priority, date, or repeat.
+  const actionable = types.find((t) => t.key === task.kind)?.actionable !== false;
 
   return (
     <div className="mt-4 space-y-0.5 border-y border-line py-2.5">
-      <PropRow label="Status">
-        <PropButton kind="status" task={task}>
-          <StatusIcon status={task.status} />
-          {statusLabel(task.status)}
-        </PropButton>
+      <PropRow label="Type">
+        <select
+          aria-label="Type"
+          value={task.kind}
+          onChange={(e) => patch.mutate({ id: task.id, patch: { kind: e.target.value } })}
+          className="-ml-1.5 h-11 rounded-md bg-transparent px-1.5 text-ui text-ink outline-none hover:bg-hover desk:h-8"
+        >
+          {(types.some((t) => t.key === task.kind)
+            ? types
+            : [...types, { key: task.kind, name: task.kind }]
+          ).map((t) => (
+            <option key={t.key} value={t.key}>
+              {t.name}
+            </option>
+          ))}
+        </select>
       </PropRow>
-      <PropRow label="Priority">
-        <PropButton kind="priority" task={task}>
-          <PriorityIcon priority={task.priority} />
-          {task.priority ? priorityLabel(task.priority) : <span className="text-ink3">None</span>}
-        </PropButton>
-      </PropRow>
+      {actionable && (
+        <PropRow label="Status">
+          <PropButton kind="status" task={task}>
+            <StatusIcon status={task.status} />
+            {statusLabel(task.status)}
+          </PropButton>
+        </PropRow>
+      )}
+      {actionable && (
+        <PropRow label="Priority">
+          <PropButton kind="priority" task={task}>
+            <PriorityIcon priority={task.priority} />
+            {task.priority ? priorityLabel(task.priority) : <span className="text-ink3">None</span>}
+          </PropButton>
+        </PropRow>
+      )}
       <PropRow label="Project">
         <PropButton kind="project" task={task}>
           {project || area ? (
@@ -313,25 +342,29 @@ function Properties({ task }: { task: Task }) {
           )}
         </PropButton>
       </PropRow>
-      <PropRow label="Due">
-        <PropButton kind="due" task={task}>
-          <IconCalendar size={14} className="text-ink3" />
-          {task.due_date && today ? (
-            <>
-              {formatDue(task.due_date, today)}
-              {task.due_time && <span className="text-ink2">{formatTime(task.due_time)}</span>}
-            </>
-          ) : (
-            <span className="text-ink3">No date</span>
-          )}
-        </PropButton>
-      </PropRow>
-      <PropRow label="Repeat">
-        <RepeatField
-          task={task}
-          onClear={() => patch.mutate({ id: task.id, patch: { clear_recurrence: true } })}
-        />
-      </PropRow>
+      {actionable && (
+        <PropRow label="Due">
+          <PropButton kind="due" task={task}>
+            <IconCalendar size={14} className="text-ink3" />
+            {task.due_date && today ? (
+              <>
+                {formatDue(task.due_date, today)}
+                {task.due_time && <span className="text-ink2">{formatTime(task.due_time)}</span>}
+              </>
+            ) : (
+              <span className="text-ink3">No date</span>
+            )}
+          </PropButton>
+        </PropRow>
+      )}
+      {actionable && (
+        <PropRow label="Repeat">
+          <RepeatField
+            task={task}
+            onClear={() => patch.mutate({ id: task.id, patch: { clear_recurrence: true } })}
+          />
+        </PropRow>
+      )}
     </div>
   );
 }

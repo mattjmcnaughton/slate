@@ -343,3 +343,34 @@
     animation: wave 900ms ease-in-out infinite;
   }
 }
+
+/*
+ * Phones: inputs at 16px so iOS does not zoom on focus, and every control at least
+ * 44px tall so a thumb can hit it.
+ */
+@media (max-width: 640px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+  .btn,
+  .btn-primary,
+  .btn-agent,
+  .btn-danger,
+  .btn-ghost,
+  .btn-sm {
+    min-height: 44px;
+  }
+  .icon-btn {
+    height: 44px;
+    width: 44px;
+  }
+  .seg > button {
+    height: 40px;
+  }
+  html,
+  body {
+    overscroll-behavior: none;
+  }
+}

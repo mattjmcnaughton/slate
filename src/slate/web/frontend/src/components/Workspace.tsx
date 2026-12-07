@@ -1,11 +1,45 @@
-import { useEffect, useRef } from "react";
-import { TypeGlyph } from "../../components/ItemType";
-import { MenuHost } from "../../components/Menus";
-import { ConfirmDialog, Keys, ShortcutSheet, Toasts } from "../../components/Overlays";
-import { Palette } from "../../components/Palette";
-import { QuickAddModal } from "../../components/QuickAdd";
-import { ModeLine, useGlobalKeys } from "../../components/Shell";
-import { TaskDetail } from "../../components/TaskDetail";
+import { useQueryClient } from "@tanstack/react-query";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { useIsPhone } from "../hooks/useMedia";
+import { api } from "../lib/api";
+import { formatLong } from "../lib/dates";
+import type { Binding } from "../lib/keys";
+import { useGo, usePath, usePrefetch } from "../lib/nav";
+import {
+  useAgenda,
+  useAgentSettings,
+  useAreas,
+  useItemTypes,
+  useMe,
+  usePendingChanges,
+  useProjects,
+} from "../lib/queries";
+import { useDesk } from "../stores/desk";
+import { useTheme } from "../stores/theme";
+import { anyLayerOpen, useUI } from "../stores/ui";
+import { Composer, composer } from "./Composer";
+import { Conversation, useConversation } from "./Conversation";
+import { TypeGlyph, isBuiltin, plural, typeIcon } from "./ItemType";
+import { MenuHost } from "./Menus";
+import { ConfirmDialog, Keys, ShortcutSheet, Toasts } from "./Overlays";
+import { Palette } from "./Palette";
+import {
+  AllPanel,
+  InboxPanel,
+  NotePanel,
+  NotesPanel,
+  ProjectPanel,
+  ProjectsPanel,
+  TodayPanel,
+  TypePanel,
+  UpcomingPanel,
+  useInbox,
+} from "./Panels";
+import { useProposalActions } from "./Proposals";
+import { QuickAddModal } from "./QuickAdd";
+import { ReviewPanel, queueOrder, reviewOrder } from "./Review";
+import { ModeLine, useGlobalKeys } from "./Shell";
+import { TaskDetail } from "./TaskDetail";
 import {
   Dot,
   IconAll,
@@ -21,34 +55,13 @@ import {
   IconToday,
   IconUpcoming,
   Mark,
-} from "../../components/icons";
-import { useIsPhone } from "../../hooks/useMedia";
-import { formatLong } from "../../lib/dates";
-import type { Binding } from "../../lib/keys";
-import { useAgenda, useAreas, useMe, useProjects, useTasks } from "../../lib/queries";
-import { useTheme } from "../../stores/theme";
-import { anyLayerOpen, useUI } from "../../stores/ui";
-import { Composer, composer } from "./Composer";
-import { Conversation } from "./Conversation";
-import {
-  AllPanel,
-  InboxPanel,
-  NotePanel,
-  NotesPanel,
-  ProjectPanel,
-  ProjectsPanel,
-  TodayPanel,
-  TypePanel,
-  UpcomingPanel,
-} from "./Panels";
-import { useProposalActions } from "./Proposals";
-import { ReviewPanel, reviewOrder } from "./Review";
-import { SettingsScreen } from "./Settings";
-import { useDesk, useQueue } from "./desk";
-import { useGo, usePath } from "./nav";
+} from "./icons";
 
-/** The side panel a path opens, and what its back button is called from an item's detail. */
-function panelOf(path: string): { title: string; node: React.ReactNode } | null {
+// Settings is full screen and rarely open: its own chunk.
+const SettingsScreen = lazy(() => import("./Settings"));
+
+/** The side panel a path opens, and what an item's detail calls it on the way back. */
+export function panelOf(path: string): { title: string; node: React.ReactNode } | null {
   const [, head, id] = path.split("/");
   switch (head) {
     case "today":
@@ -63,17 +76,28 @@ function panelOf(path: string): { title: string; node: React.ReactNode } | null 
       return id
         ? { title: "Project", node: <ProjectPanel id={id} /> }
         : { title: "Projects", node: <ProjectsPanel /> };
+    case "areas":
+      return { title: "Projects", node: <ProjectsPanel /> };
     case "types":
-      return id ? { title: "List", node: <TypePanel id={id} /> } : null;
+      return id
+        ? { title: "List", node: <TypePanel key={id} typeKey={decodeURIComponent(id)} /> }
+        : null;
     case "notes":
       return id
         ? { title: "Note", node: <NotePanel key={id} id={id} /> }
         : { title: "Notes", node: <NotesPanel /> };
     case "review":
+    case "pending":
       return { title: "Review", node: <ReviewPanel /> };
     default:
       return null;
   }
+}
+
+/** Everything waiting for an answer: background proposals and drafts from Slate or MCP. */
+function useWaiting(): number {
+  const all = usePendingChanges().data;
+  return (all ?? []).filter((p) => p.status === "pending").length;
 }
 
 function RailItem({
@@ -96,10 +120,12 @@ function RailItem({
 }) {
   const path = usePath();
   const go = useGo();
+  const prefetch = usePrefetch(to);
   const active = to === "/" ? path === "/" : path === to || path.startsWith(`${to}/`);
   return (
     <button
       type="button"
+      {...prefetch}
       onClick={() => {
         if (to === "/") useDesk.getState().setByHand(false);
         go(to);
@@ -129,22 +155,27 @@ function RailItem({
   );
 }
 
+function useTodayCount(): number | undefined {
+  const agenda = useAgenda().data;
+  return agenda
+    ? agenda.overdue.length +
+        (agenda.days
+          .find((d) => d.date === agenda.today)
+          ?.tasks.filter((t) => t.status !== "done" && t.status !== "canceled").length ?? 0)
+    : undefined;
+}
+
 function Rail() {
   const areas = useAreas().data ?? [];
   const projects = useProjects().data ?? [];
-  const agenda = useAgenda().data;
-  const inbox = useTasks({ inbox: true, top_level: true }).data;
-  const types = useDesk((s) => s.types);
-  const notes = useDesk((s) => s.notes);
-  const queue = useQueue();
+  const inbox = useInbox();
+  const types = useItemTypes().data ?? [];
+  const waiting = useWaiting();
+  const todayCount = useTodayCount();
   const theme = useTheme();
   const go = useGo();
-  const todayCount = agenda
-    ? agenda.overdue.length +
-      (agenda.days.find((d) => d.date === agenda.today)?.tasks.filter((t) => t.status !== "done")
-        .length ?? 0)
-    : undefined;
   const live = projects.filter((p) => p.status !== "done" && p.status !== "canceled");
+  const custom = types.filter((t) => !isBuiltin(t));
 
   return (
     <nav aria-label="Main" className="flex w-nav shrink-0 flex-col border-r border-line bg-bg">
@@ -181,34 +212,32 @@ function Rail() {
             keys="g i"
           />
           <RailItem to="/all" icon={<IconAll />} label="All items" keys="g a" />
-          <RailItem to="/notes" icon={<IconNote />} label="Notes" count={notes.length} keys="g n" />
+          <RailItem to="/notes" icon={<IconNote />} label="Notes" keys="g n" />
           <RailItem
             to="/review"
             icon={<IconReview />}
             label="Review"
-            count={queue.length}
+            count={waiting}
             badge
             keys="g r"
           />
         </div>
 
-        {types.some((t) => !t.builtin) && (
+        {custom.length > 0 && (
           <div className="mt-5">
             <div className="mb-1 px-2.5 text-meta font-medium text-ink3">Types</div>
-            {types
-              .filter((t) => !t.builtin)
-              .map((t) => (
-                <RailItem
-                  key={t.id}
-                  to={`/types/${t.id}`}
-                  icon={
-                    <span style={{ color: `rgb(var(--${t.color}))` }}>
-                      <TypeGlyph icon={t.icon} size={16} />
-                    </span>
-                  }
-                  label={t.plural}
-                />
-              ))}
+            {custom.map((t) => (
+              <RailItem
+                key={t.key}
+                to={`/types/${t.key}`}
+                icon={
+                  <span style={{ color: t.color }}>
+                    <TypeGlyph icon={typeIcon(t)} size={16} />
+                  </span>
+                }
+                label={plural(t)}
+              />
+            ))}
           </div>
         )}
 
@@ -221,16 +250,16 @@ function Rail() {
           >
             Projects
           </button>
-          {areas.map((area) => {
-            const own = live.filter((p) => p.area_id === area.id);
+          {[...areas, null].map((area) => {
+            const own = live.filter((p) => p.area_id === (area?.id ?? null));
             if (!own.length) return null;
             return (
-              <div key={area.id} className="mb-1.5">
+              <div key={area?.id ?? "none"} className="mb-1.5">
                 <div className="flex h-7 items-center gap-2.5 px-2.5 text-ui text-ink">
                   <span className="flex w-4 justify-center">
-                    <Dot color={area.color} />
+                    <Dot color={area?.color ?? "rgb(var(--ink3))"} />
                   </span>
-                  <span className="truncate">{area.name}</span>
+                  <span className="truncate">{area?.name ?? "No area"}</span>
                 </div>
                 {own.map((p) => (
                   <RailItem
@@ -270,9 +299,9 @@ const SUGGESTIONS = [
 ];
 
 /** A fresh day: the date, where things stand in one sentence, and a few ways to start. */
-function Welcome() {
+function Welcome({ agentOn }: { agentOn: boolean }) {
   const agenda = useAgenda().data;
-  const queue = useQueue();
+  const waiting = useWaiting();
   const go = useGo();
   const todo =
     agenda?.days
@@ -289,55 +318,79 @@ function Welcome() {
   );
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
-      <div className="mx-auto w-full max-w-[680px] px-6 pb-9">
+      <div className="mx-auto w-full max-w-[680px] px-5 pb-6 desk:px-6 desk:pb-9">
         <h1 className="headline min-h-[40px]">{agenda ? formatLong(agenda.today) : ""}</h1>
         <p className="mt-3 min-h-[52px] max-w-[54ch] font-serif text-prose text-ink2">
           {agenda ? (
             <>
               {link("/today", `${todo} to do today`)}
               {agenda.overdue.length > 0 && <>, and {agenda.overdue.length} overdue</>}.{" "}
-              {queue.length > 0 ? (
-                <>Your agents have {link("/review", `${queue.length} changes`)} waiting for you.</>
+              {waiting > 0 ? (
+                <>Your agents have {link("/review", `${waiting} changes`)} waiting for you.</>
               ) : (
                 "Nothing is waiting for your review."
               )}
             </>
           ) : (
-            <span className="skel block h-4 w-80" />
+            <span className="skel block h-4 w-full max-w-80" />
           )}
         </p>
-        <ul className="mt-5">
-          {SUGGESTIONS.map((s) => (
-            <li key={s}>
-              <button
-                type="button"
-                onClick={() => composer.fill(s)}
-                className="-mx-2 flex h-8 items-center rounded-md px-2 text-ui text-ink2 hover:bg-hover hover:text-ink"
-              >
-                {s}
-              </button>
-            </li>
-          ))}
-        </ul>
+        {agentOn ? (
+          <ul className="mt-4">
+            {SUGGESTIONS.map((s) => (
+              <li key={s}>
+                <button
+                  type="button"
+                  onClick={() => composer.fill(s)}
+                  className="-mx-2 flex min-h-[44px] items-center rounded-md px-2 text-left text-ui text-ink2 hover:bg-hover hover:text-ink desk:min-h-[32px]"
+                >
+                  {s}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-4 text-ui text-ink3">
+            The agent is off, so what you type is filed as written.{" "}
+            {link("/settings/agents", "Turn it on")}
+          </p>
+        )}
       </div>
     </div>
   );
 }
 
 /** The agent: the conversation above, the slate docked below. The slate never moves. */
-function AgentColumn({ beside }: { beside: boolean }) {
-  const exchanges = useDesk((s) => s.exchanges);
-  const clear = useDesk((s) => s.clearConversation);
+function AgentColumn({ beside, phone }: { beside: boolean; phone: boolean }) {
+  const { exchanges, loading } = useConversation();
+  const settings = useAgentSettings().data;
+  const qc = useQueryClient();
   const setByHand = useDesk((s) => s.setByHand);
+  const busy = exchanges.some((x) => x.streaming);
+  const clear = async () => {
+    useDesk.getState().setLive(() => []);
+    qc.setQueryData(["conversation"], []);
+    try {
+      await api.clearConversation();
+    } catch {
+      useUI.getState().toast({ tone: "error", message: "Could not clear the conversation" });
+    }
+  };
   return (
-    <section aria-label="Slate" className="flex min-w-0 flex-1 flex-col desk:min-w-[380px]">
+    <section aria-label="Slate" className="flex min-h-0 min-w-0 flex-1 flex-col desk:min-w-[380px]">
       <header
         className={`flex h-bar shrink-0 items-center justify-end gap-1 px-2.5 ${
           exchanges.length ? "border-b border-line" : ""
         }`}
       >
+        {phone && (
+          <span className="mr-auto flex items-center gap-2 pl-1.5">
+            <Mark size={20} />
+            <span className="text-body font-semibold">Slate</span>
+          </span>
+        )}
         {exchanges.length > 0 && (
-          <button type="button" className="btn-ghost btn-sm" onClick={clear}>
+          <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={clear}>
             New conversation
           </button>
         )}
@@ -353,9 +406,15 @@ function AgentColumn({ beside }: { beside: boolean }) {
           </button>
         )}
       </header>
-      {exchanges.length ? <Conversation /> : <Welcome />}
-      <div className="mx-auto w-full max-w-[680px] shrink-0 px-4 pb-4 desk:px-6 desk:pb-5">
-        <Composer autoFocus={!beside} />
+      {exchanges.length ? (
+        <Conversation exchanges={exchanges} />
+      ) : loading ? (
+        <div className="flex-1" />
+      ) : (
+        <Welcome agentOn={settings?.enabled !== false} />
+      )}
+      <div className="mx-auto w-full max-w-[680px] shrink-0 px-3 pb-3 desk:px-6 desk:pb-5">
+        <Composer autoFocus={!beside && !phone} />
       </div>
     </section>
   );
@@ -407,57 +466,189 @@ function Hints({ path }: { path: string }) {
   );
 }
 
+/** Phone: every view the rail offers, as a sheet above the tab bar. */
+function MoreSheet({ onClose }: { onClose: () => void }) {
+  const go = useGo();
+  const types = useItemTypes().data ?? [];
+  const projects = useProjects().data ?? [];
+  const theme = useTheme();
+  const open = (to: string) => {
+    onClose();
+    go(to);
+  };
+  const item = (to: string, icon: React.ReactNode, label: string) => (
+    <button
+      key={to}
+      type="button"
+      onClick={() => open(to)}
+      className="flex h-12 w-full items-center gap-3 px-5 text-left text-body text-ink active:bg-hover"
+    >
+      <span className="flex w-5 justify-center text-ink3">{icon}</span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+    </button>
+  );
+  return (
+    <div className="fixed inset-0 z-40 flex flex-col justify-end bg-scrim">
+      <button
+        type="button"
+        aria-label="Close"
+        className="absolute inset-0 cursor-default"
+        onClick={onClose}
+      />
+      <div
+        role="dialog"
+        aria-label="More"
+        className="anim-sheet scroll-thin relative max-h-[80dvh] overflow-y-auto rounded-t-2xl bg-panel pb-[calc(64px+env(safe-area-inset-bottom))] pt-2"
+      >
+        <div className="mx-auto mb-1 h-1 w-9 rounded-full bg-line2" />
+        {item("/upcoming", <IconUpcoming size={18} />, "Upcoming")}
+        {item("/all", <IconAll size={18} />, "All items")}
+        {item("/notes", <IconNote size={18} />, "Notes")}
+        {item("/projects", <IconProjects size={18} />, "Projects")}
+        {types
+          .filter((t) => !isBuiltin(t))
+          .map((t) =>
+            item(
+              `/types/${t.key}`,
+              <span style={{ color: t.color }}>
+                <TypeGlyph icon={typeIcon(t)} size={18} />
+              </span>,
+              plural(t),
+            ),
+          )}
+        {projects
+          .filter((p) => p.status === "active")
+          .slice(0, 6)
+          .map((p) =>
+            item(`/projects/${p.id}`, <Dot color={p.color ?? "rgb(var(--ink3))"} />, p.name),
+          )}
+        <div className="my-1 border-t border-line" />
+        {item("/settings", <IconSettings size={18} />, "Settings")}
+        <button
+          type="button"
+          onClick={() => useUI.getState().setPalette("search")}
+          className="flex h-12 w-full items-center gap-3 px-5 text-left text-body text-ink active:bg-hover"
+        >
+          <span className="flex w-5 justify-center text-ink3">
+            <IconSearch size={18} />
+          </span>
+          Search
+        </button>
+        <button
+          type="button"
+          onClick={theme.toggle}
+          className="flex h-12 w-full items-center gap-3 px-5 text-left text-body text-ink active:bg-hover"
+        >
+          <span className="flex w-5 justify-center text-ink3">
+            {theme.theme === "dark" ? <IconSun size={18} /> : <IconMoon size={18} />}
+          </span>
+          {theme.theme === "dark" ? "Stone theme" : "Slate theme"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function TabBar() {
   const path = usePath();
   const go = useGo();
-  const queue = useQueue();
+  const waiting = useWaiting();
+  const [more, setMore] = useState(false);
   const tabs = [
     { to: "/", label: "Ask", icon: <span className="caret text-[18px]" /> },
     { to: "/today", label: "Today", icon: <IconToday size={20} /> },
     { to: "/inbox", label: "Inbox", icon: <IconInbox size={20} /> },
-    { to: "/review", label: "Review", icon: <IconReview size={20} />, count: queue.length },
-    { to: "/projects", label: "Projects", icon: <IconProjects size={20} /> },
+    { to: "/review", label: "Review", icon: <IconReview size={20} />, count: waiting },
   ];
+  const onTab = tabs.some((t) => (t.to === "/" ? path === "/" : path.startsWith(t.to)));
   return (
-    <nav
-      aria-label="Main"
-      className="flex shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]"
-    >
-      {tabs.map((t) => {
-        const active = t.to === "/" ? path === "/" : path.startsWith(t.to);
-        return (
-          <button
+    <>
+      {more && <MoreSheet onClose={() => setMore(false)} />}
+      <nav
+        aria-label="Main"
+        className="relative z-50 flex shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]"
+      >
+        {tabs.map((t) => (
+          <TabButton
             key={t.to}
-            type="button"
-            onClick={() => go(t.to)}
-            aria-current={active ? "page" : undefined}
-            className={`relative flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-micro ${
-              active ? "font-semibold text-ink" : "text-ink3"
-            }`}
-          >
-            <span className="flex h-5 items-center">{t.icon}</span>
-            {t.label}
-            {t.count ? (
-              <span className="absolute right-[calc(50%-20px)] top-1.5 rounded-full bg-accent px-1 text-[10px] font-semibold leading-[14px] text-on-accent">
-                {t.count}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
-    </nav>
+            to={t.to}
+            label={t.label}
+            icon={t.icon}
+            count={t.count}
+            active={!more && (t.to === "/" ? path === "/" : path.startsWith(t.to))}
+            onClick={() => {
+              setMore(false);
+              if (t.to === "/") useDesk.getState().setByHand(false);
+              go(t.to);
+            }}
+          />
+        ))}
+        <TabButton
+          to=""
+          label="More"
+          icon={
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden>
+              <circle cx="4.5" cy="10" r="1.6" />
+              <circle cx="10" cy="10" r="1.6" />
+              <circle cx="15.5" cy="10" r="1.6" />
+            </svg>
+          }
+          active={more || (!onTab && path !== "/")}
+          onClick={() => setMore(!more)}
+        />
+      </nav>
+    </>
+  );
+}
+
+function TabButton({
+  to,
+  label,
+  icon,
+  count,
+  active,
+  onClick,
+}: {
+  to: string;
+  label: string;
+  icon: React.ReactNode;
+  count?: number;
+  active: boolean;
+  onClick: () => void;
+}) {
+  const prefetch = usePrefetch(to);
+  return (
+    <button
+      type="button"
+      {...(to ? prefetch : {})}
+      onClick={onClick}
+      aria-current={active ? "page" : undefined}
+      className={`relative flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-micro ${
+        active ? "font-semibold text-ink" : "text-ink3"
+      }`}
+    >
+      <span className="flex h-5 items-center">{icon}</span>
+      {label}
+      {count ? (
+        <span className="absolute right-[calc(50%-22px)] top-1.5 rounded-full bg-accent px-1 text-[10px] font-semibold leading-[14px] text-on-accent">
+          {count}
+        </span>
+      ) : null}
+    </button>
   );
 }
 
 /**
- * The revamped app: the agent is home, and every list opens beside it as a side panel.
+ * The app: the agent is home, and every list opens beside it as a side panel.
  * Ctrl J hides the agent, and the same panels become the whole app, worked by hand.
+ * On a phone each view is the whole screen, with a tab bar along the bottom.
  */
 export function Workspace() {
   const phone = useIsPhone();
   const path = usePath();
   const go = useGo();
   const me = useMe();
+  const qc = useQueryClient();
   const byHand = useDesk((s) => s.byHand);
   const detailId = useUI((s) => s.detailId);
   const { apply, dismiss } = useProposalActions();
@@ -469,26 +660,27 @@ export function Workspace() {
     const desk = useDesk.getState();
     const { path, go, apply, dismiss } = state.current;
     const free = () => !anyLayerOpen();
-    const reviewing = () => free() && path === "/review" && ui.detailId === null;
+    const reviewing = () =>
+      free() && (path === "/review" || path === "/pending") && ui.detailId === null;
     const step = (delta: number) => () => {
-      const n = reviewOrder().length;
+      const n = reviewOrder(qc).length;
       desk.setReviewCursor(Math.max(0, Math.min(n - 1, desk.reviewCursor + delta)));
     };
     const focused = () => {
-      const order = reviewOrder();
+      const order = reviewOrder(qc);
       return order[Math.min(desk.reviewCursor, order.length - 1)];
     };
     const bindings: Binding[] = [
-      { keys: "mod+j", allowInInput: true, run: () => desk.setByHand(!desk.byHand) },
-      { keys: "g h", when: free, run: () => go("/") },
-      { keys: "g n", when: free, run: () => go("/notes") },
-      { keys: "g r", when: free, run: () => go("/review") },
       {
         keys: "c",
-        when: () => free() && !ui.inlineQuickAdd && !desk.byHand,
+        when: () => free() && path === "/" && !desk.byHand,
         run: () => composer.focus(),
       },
-      { keys: "r", when: () => free() && !desk.byHand, run: () => composer.record() },
+      {
+        keys: "r",
+        when: () => free() && path === "/" && !desk.byHand,
+        run: () => composer.record(),
+      },
       { keys: "j", when: reviewing, run: step(1) },
       { keys: "k", when: reviewing, run: step(-1) },
       { keys: "arrowdown", when: reviewing, run: step(1) },
@@ -496,12 +688,12 @@ export function Workspace() {
       {
         keys: "a",
         when: () => reviewing() && Boolean(focused()),
-        run: () => apply(focused(), true),
+        run: () => apply(focused()),
       },
       {
         keys: "x",
         when: () => reviewing() && Boolean(focused()),
-        run: () => dismiss(focused(), true),
+        run: () => dismiss(focused()),
       },
       {
         keys: "escape",
@@ -521,6 +713,14 @@ export function Workspace() {
     useUI.getState().select(null);
   }, [path]);
 
+  // Keep the review cursor on a card that exists as cards are answered.
+  const pending = usePendingChanges().data;
+  useEffect(() => {
+    const n = queueOrder(pending ?? [], []).length;
+    const desk = useDesk.getState();
+    if (desk.reviewCursor > Math.max(0, n - 1)) desk.setReviewCursor(Math.max(0, n - 1));
+  }, [pending]);
+
   if (me.isLoading) return <div className="h-full bg-bg" />;
   if (me.isError) {
     return (
@@ -538,18 +738,20 @@ export function Workspace() {
   const settings = path.startsWith("/settings");
   // By hand there is always a list open; Today stands in for home.
   const panel = panelOf(path) ?? (byHand && !settings ? panelOf("/today") : null);
-  const showAgent = !settings && !byHand && !(phone && (panel || detailId !== null));
+  const showAgent = !settings && !(byHand && !phone) && !(phone && panel);
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-bg desk:flex-row">
+    <div className="flex h-full flex-col overflow-hidden bg-bg pt-[env(safe-area-inset-top)] desk:flex-row">
       {!phone && <Rail />}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1">
           {settings ? (
-            <SettingsScreen path={path} />
+            <Suspense fallback={<div className="flex-1 bg-panel" />}>
+              <SettingsScreen path={path} />
+            </Suspense>
           ) : (
             <>
-              {showAgent && <AgentColumn beside={Boolean(panel)} />}
+              {showAgent && <AgentColumn beside={Boolean(panel)} phone={phone} />}
               {panel && (
                 <section
                   key="panel"
@@ -561,17 +763,18 @@ export function Workspace() {
                   }`}
                 >
                   {panel.node}
-                  {detailId !== null && (
-                    <TaskDetail id={detailId} phone={phone} backTo={panel.title} />
+                  {detailId !== null && !phone && (
+                    <TaskDetail id={detailId} phone={false} backTo={panel.title} />
                   )}
                 </section>
               )}
-              {!panel && detailId !== null && <TaskDetail id={detailId} phone={phone} />}
+              {!panel && detailId !== null && !phone && <TaskDetail id={detailId} phone={false} />}
             </>
           )}
         </div>
         {!phone && <Hints path={path} />}
       </div>
+      {phone && detailId !== null && <TaskDetail id={detailId} phone />}
       {phone && <TabBar />}
       <QuickAddModal />
       <Palette />

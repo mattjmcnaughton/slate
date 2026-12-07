@@ -6,17 +6,20 @@ The module-level ``app`` (for uvicorn) builds one from environment settings.
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 from contextlib import asynccontextmanager
+from typing import Any
 
+import structlog
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from slate.config import Settings
 from slate.container import Container, build_container
 from slate.logging import configure_logging
-from slate.mcp_server import MountMCP, create_mcp_app
 from slate.routers import agent, api, auth, health
-from slate.services.agent import AgentTurns
+from slate.services import agent as agent_service
 from slate.web.serve import mount_frontend
 
 DESCRIPTION = """\
@@ -39,15 +42,98 @@ runs them at once. Deletes always wait for you.
 """
 
 
+log = structlog.get_logger(__name__)
+
+
+class LazyMCP:
+    """Builds the MCP app on the first /mcp request and runs its session manager
+    until the application's lifespan ends.
+
+    fastmcp and mcp take seconds of CPU to import on the Box, longer than a deploy
+    waits for the port, so startup does not load them. (As in accanto.)
+    """
+
+    def __init__(self, container: Container) -> None:
+        self.container = container
+        self._ready: asyncio.Future | None = None
+        self._runner: asyncio.Task | None = None
+        self._stop: asyncio.Event | None = None
+
+    @asynccontextmanager
+    async def serving(self):  # noqa: ANN201
+        self._stop = asyncio.Event()
+        try:
+            yield
+        finally:
+            self._stop.set()
+            if self._runner is not None:
+                await self._runner
+            self._ready = self._runner = self._stop = None
+
+    async def app(self) -> Any:
+        if self._stop is None:
+            raise RuntimeError("The MCP app runs only within the app lifespan.")
+        if self._ready is None:
+            self._ready = asyncio.get_running_loop().create_future()
+            self._runner = asyncio.create_task(
+                self._run(self._ready, self._stop), context=contextvars.Context()
+            )
+        # Shielded: a cancelled first request must not fail the requests after it.
+        return await asyncio.shield(self._ready)
+
+    async def _run(self, ready: asyncio.Future, stop: asyncio.Event) -> None:
+        try:
+            from slate.mcp_server import create_mcp_app
+
+            mcp = create_mcp_app(self.container)
+            async with mcp.router.lifespan_context(mcp):
+                ready.set_result(mcp)
+                await stop.wait()
+        except Exception as error:
+            if ready.done():
+                raise
+            ready.set_exception(error)
+        finally:
+            if not ready.done():
+                ready.cancel()
+
+
+class MountMCP:
+    """Sends exactly /mcp to the MCP app ahead of routing (a Mount redirects bare /mcp)."""
+
+    def __init__(self, app: Any, mcp: LazyMCP) -> None:
+        self.app, self.mcp = app, mcp
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http" and scope["path"].rstrip("/") == "/mcp":
+            await (await self.mcp.app())(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+async def _warm_agent() -> None:
+    try:
+        await asyncio.to_thread(agent_service.warm)
+    except Exception as e:  # warming is best effort; a reply imports it anyway
+        log.warning("agent_warm_failed", error=type(e).__name__)
+
+
 def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
-    mcp = create_mcp_app(container)
+    from slate.services.background import BackgroundRunner
+
+    mcp = LazyMCP(container)
+    runner = BackgroundRunner(container)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         for step in container.startup:
             await step(container)
-        async with mcp.router.lifespan_context(mcp):
+        warming = asyncio.create_task(_warm_agent())
+        runner.start()
+        async with mcp.serving():
             yield
+        warming.cancel()
+        await runner.stop()
         for step in container.shutdown:
             await step()
 
@@ -58,7 +144,21 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.container = container
-    app.state.agent_turns = AgentTurns(container)
+    app.state.agent_turns = agent_service.AgentTurns(container)
+    app.state.background = runner
+
+    @app.middleware("http")
+    async def wake_background_agents(request: Request, call_next):  # noqa: ANN001, ANN202
+        # Background agents run shortly after the owner's items change, never on a timer.
+        response = await call_next(request)
+        if (
+            request.method in ("POST", "PATCH", "DELETE")
+            and response.status_code < 400
+            and (request.url.path.startswith("/api/") or request.url.path == "/mcp")
+            and not request.url.path.startswith(("/api/agents", "/api/pending-changes"))
+        ):
+            runner.wake()
+        return response
 
     @app.middleware("http")
     async def same_origin_writes(request: Request, call_next):  # noqa: ANN001, ANN202

@@ -12,7 +12,7 @@ const withSlate: Decorator = (Story, ctx) => {
   const params = ctx.parameters.slate ?? {};
   // Screens fill the frame like the app does; components sit on the page background.
   return (
-    <div className={params.route || params.design ? "h-screen" : "min-h-screen bg-bg p-6 text-ink"}>
+    <div className={params.route ? "h-screen" : "min-h-screen bg-bg p-6 text-ink"}>
       <StoryApp key={ctx.id} params={params}>
         {params.route ? null : <Story />}
       </StoryApp>

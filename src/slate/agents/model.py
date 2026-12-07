@@ -12,21 +12,14 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import AsyncIterator, Sequence
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from pydantic_ai.messages import (
-    BinaryContent,
-    ModelMessage,
-    ModelRequest,
-    ToolReturnPart,
-    UserPromptPart,
-)
-from pydantic_ai.models import Model
-from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
-from pydantic_ai.models.openai import OpenAIResponsesModel, OpenAIResponsesModelSettings
-from pydantic_ai.models.openrouter import OpenRouterModel, OpenRouterModelSettings
-from pydantic_ai.providers.openai import OpenAIProvider
-from pydantic_ai.providers.openrouter import OpenRouterProvider
+# pydantic-ai is imported inside the functions that use it, so startup stays fast.
+if TYPE_CHECKING:
+    from pydantic_ai.messages import ModelMessage, ToolReturnPart
+    from pydantic_ai.models import Model
+    from pydantic_ai.models.function import AgentInfo, DeltaToolCalls, FunctionModel
 
 STUB = "stub"
 OPENROUTER = "openrouter"
@@ -35,10 +28,10 @@ _KEY_NAMES = {OPENROUTER: "OPENROUTER_API_KEY", OPENAI: "OPENAI_API_KEY"}
 # Zero-data-retention endpoints only. A provider 5xx is retried, then OpenRouter
 # falls back to the next model (also ZDR-routed) instead of failing the turn.
 FALLBACK = "anthropic/claude-haiku-5.5"
-ZDR = OpenRouterModelSettings(
-    openrouter_provider={"zdr": True, "data_collection": "deny"},
-    max_retries=2,
-)
+ZDR: dict[str, Any] = {
+    "openrouter_provider": {"zdr": True, "data_collection": "deny"},
+    "max_retries": 2,
+}
 _cache: dict[tuple[str, str, str], Model] = {}
 
 
@@ -67,12 +60,21 @@ def resolve_model(provider: str, model_id: str, api_key: str, public_url: str = 
     model = _cache.get(key)
     if model is None:
         if provider == OPENAI:
+            from pydantic_ai.models.openai import (
+                OpenAIResponsesModel,
+                OpenAIResponsesModelSettings,
+            )
+            from pydantic_ai.providers.openai import OpenAIProvider
+
             model = OpenAIResponsesModel(
                 _openai_id(model_id),
                 provider=OpenAIProvider(api_key=api_key),
                 settings=OpenAIResponsesModelSettings(openai_store=False, max_retries=2),
             )
         else:
+            from pydantic_ai.models.openrouter import OpenRouterModel, OpenRouterModelSettings
+            from pydantic_ai.providers.openrouter import OpenRouterProvider
+
             settings = OpenRouterModelSettings(**ZDR)
             if model_id != FALLBACK:
                 settings["openrouter_models"] = [FALLBACK]
@@ -106,6 +108,8 @@ def provider_label(provider: str, model_id: str) -> str:
 
 
 def _prompt(messages: Sequence[ModelMessage]) -> tuple[str, bool]:
+    from pydantic_ai.messages import BinaryContent, UserPromptPart
+
     for message in reversed(messages):
         for part in getattr(message, "parts", []):
             if isinstance(part, UserPromptPart):
@@ -117,6 +121,8 @@ def _prompt(messages: Sequence[ModelMessage]) -> tuple[str, bool]:
 
 
 def _returns(messages: Sequence[ModelMessage]) -> list[ToolReturnPart]:
+    from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
+
     parts = [p for m in messages if isinstance(m, ModelRequest) for p in m.parts]
     start = max((i for i, p in enumerate(parts) if isinstance(p, UserPromptPart)), default=-1)
     return [p for p in parts[start + 1 :] if isinstance(p, ToolReturnPart)]
@@ -133,6 +139,8 @@ def _content(part: ToolReturnPart) -> dict:
 
 
 def _call(name: str, args: dict) -> DeltaToolCalls:
+    from pydantic_ai.models.function import DeltaToolCall
+
     return {0: DeltaToolCall(name=name, json_args=json.dumps(args), tool_call_id=f"stub-{name}")}
 
 
@@ -192,4 +200,6 @@ async def _stub(
 
 
 def stub_model() -> FunctionModel:
+    from pydantic_ai.models.function import FunctionModel
+
     return FunctionModel(stream_function=_stub, model_name="stub")

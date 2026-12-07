@@ -298,3 +298,11 @@ def test_item_types_shape_tasks_and_notes(client):
     assert client.delete("/api/item-types/task").status_code == 409
     client.patch(f"/api/tasks/{stretch['id']}", json={"kind": "task"})
     assert client.delete("/api/item-types/habit").status_code == 204
+
+
+def test_labels_can_be_changed_on_an_existing_task(client):
+    _sign_in(client)
+    errand = client.post("/api/labels", json={"name": "errand"}).json()
+    task = client.post("/api/tasks", json={"title": "Buy tiles"}).json()
+    r = client.patch(f"/api/tasks/{task['id']}", json={"label_ids": [errand["id"]]})
+    assert r.status_code == 200 and r.json()["label_ids"] == [errand["id"]]

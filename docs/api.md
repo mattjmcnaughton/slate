@@ -62,6 +62,7 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | GET | `/api/agent/conversation` | Your conversation with the assistant |
 | DELETE | `/api/agent/conversation` | Clear your conversation: Pending changes it drafted stay listed. |
 | POST | `/api/agent/messages` | Send a message to the assistant: Multipart form: ``content`` (text), optional ``screen`` (what the owner is looking at), and up to 4 ``images`` (JPEG, PNG, or WebP, 5 MB each). Images are re-encoded in memory for this turn and never stored. |
+| POST | `/api/agent/transcribe` | Turn a voice memo into text: Multipart field ``audio`` (webm, ogg, mp4, or wav). The audio is sent to the configured provider's speech-to-text model and never stored. |
 
 ## Auth
 
@@ -70,6 +71,14 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | GET | `/auth/signin` | Signin |
 | GET | `/auth/callback` | Callback |
 | POST | `/auth/signout` | Signout: End Slate's session and the provider's, so the next sign-in can pick an account. |
+
+## Background agents
+
+| Method | Path | Summary |
+| --- | --- | --- |
+| GET | `/api/agents` | Background agents and their modes |
+| PATCH | `/api/agents/{key}` | Change a background agent's mode |
+| POST | `/api/agents/{key}/run` | Run a background agent now |
 
 ## Comments
 
@@ -110,6 +119,7 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | GET | `/api/pending-changes` | List Pending changes: Changes drafted by the assistant or MCP clients. Newest last. |
 | POST | `/api/pending-changes/{pending_id}/apply` | Apply a Pending change: Runs the drafted write once. Applying again returns the same result. |
 | POST | `/api/pending-changes/{pending_id}/dismiss` | Dismiss a Pending change |
+| POST | `/api/pending-changes/{pending_id}/undo` | Undo a change a background agent applied |
 
 ## Projects
 

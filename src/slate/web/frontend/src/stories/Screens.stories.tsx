@@ -27,8 +27,11 @@ export const AllTasks = screen({ route: "/all" });
 export const Projects = screen({ route: "/projects" });
 export const ProjectsEmpty = screen({ route: "/projects", scenario: "empty" });
 export const ProjectList = screen({ route: `/projects/${pid(1)}` });
-export const ProjectBoard = screen({ route: `/projects/${pid(1)}?view=board` });
-export const ProjectBoardDark = screen({ route: `/projects/${pid(1)}?view=board` }, true);
+export const ProjectBoard = screen({ route: `/projects/${pid(1)}`, desk: { board: true } });
+export const ProjectBoardDark = screen(
+  { route: `/projects/${pid(1)}`, desk: { board: true } },
+  true,
+);
 export const Area = screen({ route: `/areas/${aid(1)}` });
 export const PendingChanges = screen({ route: "/pending" });
 export const PendingChangesDark = screen({ route: "/pending" }, true);

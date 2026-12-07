@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     openai_api_key: str = ""
     agent_daily_message_cap: int = 200
+    agent_background_daily_cap: int = 40
+    # Speech-to-text model for voice memos, through the same provider and key.
+    agent_transcribe_model: str = "openai/gpt-4o-mini-transcribe"
 
     @property
     def allowed_user_ids(self) -> frozenset[str]:

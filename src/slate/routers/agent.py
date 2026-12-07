@@ -21,8 +21,15 @@ from slate.deps import BrowserUserDep, ContainerDep, UserDep
 from slate.domain import AgentMode, PendingStatus
 from slate.repositories.base import NotFoundError
 from slate.services import images as image_service
-from slate.services.agent import AgentError, AgentTurns, pending_json
-from slate.services.tools import ToolContext, ToolError, apply_pending, dismiss_pending
+from slate.services.agent import AgentError, AgentTurns
+from slate.services.tools import (
+    ToolContext,
+    ToolError,
+    apply_pending,
+    dismiss_pending,
+    pending_json,
+    undo_applied,
+)
 
 router = APIRouter(prefix="/api")
 
@@ -52,9 +59,23 @@ class AgentSettingsPatch(BaseModel):
 class PendingChangeOut(BaseModel):
     id: UUID
     tool: str = Field(description="The catalog tool that will run, such as save_tasks.")
-    origin: Literal["agent", "mcp"]
+    origin: str = Field(
+        description="agent (the sidebar), mcp, or a background agent's key (duplicates, triage)."
+    )
     status: PendingStatus
     summary: str
+    reason: str | None = Field(default=None, description="Why a background agent wants it.")
+    task_id: UUID | None = None
+    duplicate_id: UUID | None = Field(default=None, description="merge_tasks: the duplicate.")
+    changes: list[dict[str, Any]] = Field(
+        default=[], description="Fields it changes: [{field, from, to}]."
+    )
+    auto_applied: bool = Field(
+        default=False, description="A background agent applied it without asking."
+    )
+    undoable: bool = Field(
+        default=False, description="Applied by a background agent on its own; can be undone."
+    )
     input: dict[str, Any] = Field(description="The tool's arguments; editable before applying.")
     result: dict[str, Any] | None
     error: str | None
@@ -266,3 +287,124 @@ async def send_message(user: BrowserUserDep, request: Request) -> StreamingRespo
     except AgentError as e:
         raise HTTPException(e.status, {"code": e.code, "message": e.message}) from e
     return _Stream(turns.stream(turn), lambda: turns.release(turn))
+
+
+# --- background agents ----------------------------------------------------------------
+
+
+class BackgroundAgentOut(BaseModel):
+    key: str
+    name: str
+    does: str
+    runs: str
+    mode: Literal["propose", "auto", "autonomous"]
+    budget: dict[str, int] = Field(description="Model calls today: {used, cap}.")
+    last_run_at: str | None
+
+
+class BackgroundAgentPatch(BaseModel):
+    mode: Literal["propose", "auto", "autonomous"]
+
+
+@router.get(
+    "/agents",
+    tags=["background agents"],
+    response_model=list[BackgroundAgentOut],
+    responses=ERRORS,
+    summary="Background agents and their modes",
+)
+async def list_background_agents(user: BrowserUserDep, container: ContainerDep) -> list[dict]:
+    from slate.services import background
+
+    return await background.list_agents(container, user.workspace_id)
+
+
+@router.patch(
+    "/agents/{key}",
+    tags=["background agents"],
+    response_model=BackgroundAgentOut,
+    responses={**ERRORS, 404: {"description": "No such agent"}},
+    summary="Change a background agent's mode",
+)
+async def patch_background_agent(
+    key: str, body: BackgroundAgentPatch, user: BrowserUserDep, container: ContainerDep
+) -> dict:
+    from slate.services import background
+
+    try:
+        await background.set_mode(container, user.workspace_id, key, body.mode)
+    except KeyError as e:
+        raise HTTPException(404, "No such agent") from e
+    agents = await background.list_agents(container, user.workspace_id)
+    return next(a for a in agents if a["key"] == key)
+
+
+@router.post(
+    "/agents/{key}/run",
+    tags=["background agents"],
+    responses={**ERRORS, 404: {"description": "No such agent"}},
+    summary="Run a background agent now",
+)
+async def run_background_agent(
+    key: str, user: BrowserUserDep, container: ContainerDep
+) -> dict[str, int]:
+    from slate.services import background
+
+    if key not in background.AGENTS:
+        raise HTTPException(404, "No such agent")
+    return await background.run_agent(container, user.workspace_id, key)
+
+
+@router.post(
+    "/pending-changes/{pending_id}/undo",
+    tags=["pending changes"],
+    response_model=PendingChangeOut,
+    responses={**ERRORS, 404: {"description": "No such Pending change"}},
+    summary="Undo a change a background agent applied",
+)
+async def undo_pending_change(
+    pending_id: UUID, user: BrowserUserDep, container: ContainerDep
+) -> dict:
+    try:
+        return pending_json(await undo_applied(_ctx(container, user), pending_id))
+    except NotFoundError as e:
+        raise HTTPException(404, "Pending change not found") from e
+    except ToolError as e:
+        raise HTTPException(409 if e.code == "conflict" else 422, e.message) from e
+
+
+MAX_AUDIO_BYTES = 10 * 1024 * 1024
+
+
+@router.post(
+    "/agent/transcribe",
+    tags=["assistant"],
+    responses={
+        **ERRORS,
+        413: {"description": "The recording is too long"},
+        502: {"description": "The speech-to-text model did not answer"},
+        503: {"description": "The assistant is not configured"},
+    },
+    summary="Turn a voice memo into text",
+)
+async def transcribe(user: BrowserUserDep, request: Request, container: ContainerDep) -> dict:
+    """Multipart field ``audio`` (webm, ogg, mp4, or wav). The audio is sent to the
+    configured provider's speech-to-text model and never stored."""
+    from slate.services import speech
+
+    form = await request.form(max_files=1, max_fields=2, max_part_size=MAX_AUDIO_BYTES + 1024)
+    audio = form.get("audio")
+    if audio is None or isinstance(audio, str):
+        raise HTTPException(422, "Send the recording as the audio field")
+    data = await audio.read(MAX_AUDIO_BYTES + 1)
+    if len(data) > MAX_AUDIO_BYTES:
+        raise HTTPException(413, "That recording is too long")
+    if not data:
+        raise HTTPException(422, "The recording is empty")
+    try:
+        text = await speech.transcribe(container, data, audio.content_type or "audio/webm")
+    except speech.SpeechUnavailableError as e:
+        raise HTTPException(503, str(e)) from e
+    except speech.SpeechFailedError as e:
+        raise HTTPException(502, str(e)) from e
+    return {"text": text}

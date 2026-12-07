@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Task } from "../lib/api";
 import { type Lookups, useToggleComplete } from "../lib/queries";
 import { useUI } from "../stores/ui";
-import { type ItemType, TypeMark } from "./ItemType";
+import { type ItemType, TypeGlyph, TypeMark, isBuiltin, typeIcon } from "./ItemType";
 import { Counts, DueChip, LabelChips, Where } from "./TaskMeta";
 import { IconCalendar, IconCheck, IconRepeat, PriorityIcon, StatusIcon } from "./icons";
 
@@ -61,7 +61,7 @@ export function TaskRow({ task, today, lookups, hideWhere, hideDue, type, compac
   };
   const onTouchEnd = () => {
     const moved = dxRef.current;
-    if (moved >= SWIPE) toggle(task.id);
+    if (moved >= SWIPE && type?.actionable !== false) toggle(task.id);
     if (moved <= -SWIPE) useUI.getState().openMenu({ kind: "due", taskIds: [task.id] });
     start.current = null;
     setDx(0);
@@ -118,22 +118,31 @@ export function TaskRow({ task, today, lookups, hideWhere, hideDue, type, compac
             <PriorityIcon priority={task.priority} />
           </span>
         )}
-        <button
-          type="button"
-          aria-label={closed ? `Reopen ${task.title}` : `Complete ${task.title}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            toggle(task.id);
-          }}
-          className="-m-1.5 rounded-full p-1.5 hover:bg-line/60"
-        >
-          <span className="block desk:hidden">
-            <StatusIcon status={task.status} size={18} />
+        {type && !type.actionable ? (
+          <span
+            className="flex w-[18px] justify-center desk:w-[14px]"
+            style={{ color: type.color }}
+          >
+            <TypeGlyph icon={typeIcon(type)} size={15} />
           </span>
-          <span className="hidden desk:block">
-            <StatusIcon status={task.status} />
-          </span>
-        </button>
+        ) : (
+          <button
+            type="button"
+            aria-label={closed ? `Reopen ${task.title}` : `Complete ${task.title}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggle(task.id);
+            }}
+            className="-m-1.5 rounded-full p-1.5 hover:bg-line/60"
+          >
+            <span className="block desk:hidden">
+              <StatusIcon status={task.status} size={18} />
+            </span>
+            <span className="hidden desk:block">
+              <StatusIcon status={task.status} />
+            </span>
+          </button>
+        )}
         <span
           className={`min-w-0 flex-1 truncate text-body desk:text-ui ${
             closed ? "text-ink3 line-through decoration-ink3/50" : "text-ink"
@@ -148,7 +157,7 @@ export function TaskRow({ task, today, lookups, hideWhere, hideDue, type, compac
               <LabelChips ids={task.label_ids} lookups={lookups} />
             </span>
           )}
-          {type && !type.builtin && <TypeMark type={type} label={!compact} />}
+          {type && !isBuiltin(type) && <TypeMark type={type} label={!compact} />}
           {!hideWhere && (
             <span className="hidden desk:inline-flex">
               <Where task={task} lookups={lookups} />

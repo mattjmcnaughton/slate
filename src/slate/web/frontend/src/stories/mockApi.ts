@@ -3,14 +3,17 @@
 // dated relative to today. Writes (complete, edit, quick add) change the
 // in-memory data, so stories stay interactive until the story reloads.
 
-import type { ItemType } from "../components/ItemType";
 import type {
   Activity,
   Agenda,
   AgentMessage,
+  AgentSettings,
   ApiKey,
   Area,
+  BackgroundAgent,
   Comment,
+  FieldChange,
+  ItemTypeOut,
   Label,
   ParseResult,
   PendingChange,
@@ -20,8 +23,7 @@ import type {
   TaskStatus,
   Token,
 } from "../lib/api";
-import { addDays, diffDays, formatShort, weekday } from "../lib/dates";
-import type { AgentAction, BackgroundAgent, Exchange, Note, Proposal } from "./design/model";
+import { addDays, diffDays, weekday } from "../lib/dates";
 
 /** demo: seeded data; empty: a new account; loading: reads never answer; error: the server is down. */
 export type Scenario = "demo" | "empty" | "loading" | "error";
@@ -35,6 +37,8 @@ interface Db {
   activity: Activity[];
   pending: PendingChange[];
   conversation: AgentMessage[];
+  itemTypes: ItemTypeOut[];
+  agents: BackgroundAgent[];
   apiKeys: ApiKey[];
   seq: number;
 }
@@ -71,6 +75,7 @@ function task(id: number, title: string, extra: Partial<Task> = {}): Task {
     key: `SLT-${id}`,
     title,
     description: "",
+    kind: "task",
     status: "todo",
     priority: 0,
     project_id: null,
@@ -90,6 +95,18 @@ function task(id: number, title: string, extra: Partial<Task> = {}): Task {
     updated_at: ago(id),
     ...extra,
   };
+}
+
+const NOTES = [
+  "Whichever tile wins, the grout is a **warm gray**. The sample chip is taped inside the cabinet door.",
+  "Things people asked for in the retro:\n\n- One full day with no slides\n- Pair people across teams for the afternoon\n- End by 4 so nobody misses pickup\n\nPriya has the venue shortlist.",
+  "The shutoff valve under the sink is seized. He would replace it with the faucet, about an hour more. Quote is good until January.",
+  "Week 3: 9 miles, easy until mile 7. Fuel earlier next time.",
+  "- The Power Broker (Sam)\n- A Pattern Language (Priya, twice)\n- Piranesi",
+];
+
+function note(id: number, title: string, description: string, extra: Partial<Task> = {}): Task {
+  return task(id, title, { kind: "note", description, ...extra });
 }
 
 function project(id: number, name: string, area: number, extra: Partial<Project>): Project {
@@ -135,11 +152,13 @@ function demo(): Db {
       recurrence: rec("FREQ=WEEKLY;BYDAY=TU", "every tue"),
     }),
     task(7, "Water the ferns", {
+      kind: "habit",
       area_id: aid(1),
       due_date: d(1),
       recurrence: rec("FREQ=DAILY;INTERVAL=3", "every! 3 days"),
     }),
     task(8, "Stretch", {
+      kind: "habit",
       area_id: aid(2),
       due_date: d(0),
       due_time: "07:00:00",
@@ -195,11 +214,13 @@ function demo(): Db {
     task(19, "Register for the race", { project_id: pid(2), priority: 1, due_date: d(5) }),
     task(20, "Find a training plan", { project_id: pid(2), status: "in_progress" }),
     task(21, "Long run", {
+      kind: "practice",
       project_id: pid(2),
       due_date: nextWeekday(0),
       recurrence: rec("FREQ=WEEKLY;BYDAY=SU", "every sun"),
     }),
     task(22, "Easy run", {
+      kind: "practice",
       project_id: pid(2),
       due_date: nextWeekday(2),
       recurrence: rec("FREQ=WEEKLY;BYDAY=TU", "every tue"),
@@ -249,6 +270,7 @@ function demo(): Db {
     task(38, "Renew passport", { created_at: ago(5) }),
     task(39, "Ask Priya about the offsite budget", { created_at: ago(6) }),
     task(40, "Piano: scales, then Clair de lune", {
+      kind: "practice",
       area_id: aid(2),
       due_date: d(0),
       due_time: "20:00:00",
@@ -269,6 +291,15 @@ function demo(): Db {
     }),
     // Filed by Triage on its own (see the review queue's activity).
     task(41, "Pick up dry cleaning", { area_id: aid(1), label_ids: [lid(1)], created_at: ago(1) }),
+    // Notes: items with no status or date. Their body is the description.
+    note(45, "Grout: warm gray", NOTES[0], { project_id: pid(1), updated_at: ago(1.2) }),
+    note(46, "Offsite ideas", NOTES[1], { project_id: pid(3), updated_at: ago(20) }),
+    note(47, "What the plumber said", NOTES[2], { project_id: pid(1), updated_at: ago(50) }),
+    note(48, "Half marathon: how the long runs felt", NOTES[3], {
+      project_id: pid(2),
+      updated_at: ago(70),
+    }),
+    note(49, "Books people keep recommending", NOTES[4], { updated_at: ago(140) }),
   ];
   const comments: Comment[] = [
     [9, "Check Upcoming, then each active project's board.", 30],
@@ -345,6 +376,8 @@ function demo(): Db {
     comments,
     activity,
     ...assistantData(),
+    itemTypes: ITEM_TYPES.map((t) => ({ ...t })),
+    agents: AGENTS.map((a) => ({ ...a, budget: { ...a.budget } })),
     seq: 1000,
   };
 }
@@ -359,6 +392,12 @@ function assistantData() {
     status: PendingChange["status"] = "pending",
     origin: PendingChange["origin"] = "agent",
   ): PendingChange => ({
+    reason: null,
+    task_id: null,
+    duplicate_id: null,
+    changes: [],
+    undoable: status === "applied",
+    auto_applied: false,
     id: uuid(7, n),
     tool,
     origin,
@@ -422,7 +461,95 @@ function assistantData() {
       revoked_at: null,
     },
   ];
-  return { pending, conversation, apiKeys };
+  const bg = (
+    n: number,
+    origin: string,
+    fields: Partial<PendingChange> & { summary: string; reason: string },
+  ): PendingChange => ({
+    ...change(n, "update_task", fields.summary, {}, "pending", origin),
+    ...fields,
+  });
+  const fc = (field: string, from: string | null, to: string | null): FieldChange => ({
+    field,
+    from,
+    to,
+  });
+  const background: PendingChange[] = [
+    bg(10, "duplicates", {
+      tool: "merge_tasks",
+      summary: "Merge “Buy paint” into “Buy paint and rollers”",
+      task_id: tid(13),
+      duplicate_id: tid(36),
+      changes: [],
+      undoable: false,
+      reason:
+        "Both are about paint for the kitchen. “Buy paint” came from a voice memo twenty minutes ago, and the older task already has the errand label and a date.",
+      created_at: ago(0.4),
+    }),
+    bg(11, "duplicates", {
+      tool: "merge_tasks",
+      summary: "Merge “Dentist: move the appointment” into “Call the dentist to reschedule”",
+      task_id: tid(1),
+      duplicate_id: tid(37),
+      changes: [],
+      undoable: false,
+      reason: "Same call, worded differently. The older one is due today and marked High.",
+      created_at: ago(3),
+    }),
+    bg(12, "triage", {
+      summary: "File “Ask Priya about the offsite budget”",
+      task_id: tid(39),
+      input: { ref: "SLT-39", project_id: pid(3), label_ids: [lid(2)], priority: 2 },
+      changes: [
+        fc("Project", "Inbox", "Q1 planning"),
+        fc("Label", null, "calls"),
+        fc("Priority", null, "High"),
+      ],
+      undoable: false,
+      reason:
+        "The offsite agenda lives in Q1 planning and is due next week, so this needs an answer this week. Your rules batch calls on weekday afternoons.",
+    }),
+    bg(13, "triage", {
+      summary: "Make “Look into a standing desk” a note",
+      task_id: tid(3),
+      input: { ref: "SLT-3", kind: "note" },
+      changes: [fc("Type", "task", "note")],
+      undoable: false,
+      reason:
+        "“Look into” has no end, and your rules say things you only need to remember are notes. I kept the $500 budget in the note.",
+    }),
+    bg(14, "triage", {
+      status: "applied",
+      auto_applied: true,
+      summary: "Filed “Pick up dry cleaning” under Home and labeled it errand",
+      task_id: tid(41),
+      changes: [fc("Area", "Inbox", "Home"), fc("Label", null, "errand")],
+      undoable: true,
+      reason: "Your rules send anything about the house to Home, and errands get the errand label.",
+      resolved_at: ago(1),
+    }),
+    bg(15, "triage", {
+      status: "applied",
+      auto_applied: true,
+      summary: "Labeled “Renew passport” errand",
+      task_id: tid(38),
+      changes: [fc("Label", null, "errand")],
+      undoable: true,
+      reason: "It needs a trip to the post office. I left the date alone: no deadline was given.",
+      resolved_at: ago(5),
+    }),
+    bg(16, "triage", {
+      status: "undone",
+      auto_applied: true,
+      summary: "Set “Headcount request” to High",
+      task_id: tid(25),
+      changes: [fc("Priority", "Medium", "High")],
+      undoable: false,
+      reason: "It is due this week, and your rules say High means this week.",
+      resolved_at: ago(26),
+    }),
+  ];
+  return { pending: [...pending, ...background], conversation, apiKeys };
 }
 
 const emptyDb = (): Db => ({
@@ -435,16 +562,27 @@ const emptyDb = (): Db => ({
   pending: [],
   conversation: [],
   apiKeys: [],
+  itemTypes: ITEM_TYPES.slice(0, 2).map((t) => ({ ...t })),
+  agents: AGENTS.map((a) => ({ ...a, budget: { used: 0, cap: a.budget.cap } })),
   seq: 1,
 });
 
 let scenario: Scenario = "demo";
-let db: Db = demo();
+// Filled at the end of the module, once the seed constants below exist.
+let db: Db;
+let agentSettings: AgentSettings;
 
 /** Reset the data for a story. */
 export function resetMockApi(s: Scenario) {
   scenario = s;
   db = s === "empty" ? emptyDb() : demo();
+  agentSettings = {
+    enabled: true,
+    mode: "suggest",
+    instructions: s === "empty" ? "" : howIWork,
+    provider: "OpenRouter (zero data retention)",
+    daily_message_cap: 200,
+  };
 }
 
 const closed = (s: TaskStatus) => s === "done" || s === "canceled";
@@ -486,7 +624,9 @@ function listTasks(q: URLSearchParams): Task[] {
   const statuses = q.getAll("status");
   const priorities = q.getAll("priority").map(Number);
   const parent = str("parent_id");
+  const kinds = q.getAll("kind");
   let list = db.tasks.filter((t) => {
+    if (kinds.length && !kinds.includes(t.kind)) return false;
     if (str("project_id") !== undefined && t.project_id !== str("project_id")) return false;
     if (str("area_id") !== undefined) {
       const area = t.project_id
@@ -782,15 +922,9 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
     case "GET tasks/:ref/activity":
       return db.activity.filter((a) => a.task_id === findTask(ref).id);
     case "GET agent/settings":
-      return {
-        enabled: true,
-        mode: "suggest",
-        instructions: "",
-        provider: "anthropic",
-        daily_message_cap: 200,
-      };
+      return agentSettings;
     case "PATCH agent/settings":
-      return { enabled: true, mode: "suggest", instructions: "", provider: "anthropic", ...body };
+      return Object.assign(agentSettings, body);
     case "GET agent/conversation":
       return db.conversation;
     case "DELETE agent/conversation":
@@ -801,15 +935,60 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
       return db.pending.filter((p) => status === "all" || p.status === status);
     }
     case "POST pending-changes/:ref/apply":
+    case "POST pending-changes/:ref/undo":
     case "POST pending-changes/:ref/dismiss": {
       const change = db.pending.find((p) => p.id === ref);
       if (!change) throw new Reply(404, { detail: "Pending change not found" });
+      if (sub === "apply" && change.tool === "merge_tasks" && change.duplicate_id) {
+        db.tasks = db.tasks.filter((t) => t.id !== change.duplicate_id);
+      } else if (sub === "apply" && change.task_id && change.input.ref) {
+        const { ref: _r, ...fields } = change.input;
+        save(findTask(change.task_id), fields as Partial<Task>);
+      }
       Object.assign(change, {
-        status: sub === "apply" ? "applied" : "dismissed",
+        status: sub === "apply" ? "applied" : sub === "undo" ? "undone" : "dismissed",
+        undoable: false,
         resolved_at: new Date().toISOString(),
       });
       return change;
     }
+    case "GET item-types":
+      return db.itemTypes;
+    case "POST item-types": {
+      const t = {
+        id: uuid(9, ++db.seq),
+        actionable: true,
+        position: db.itemTypes.length,
+        description: "",
+        color: "#6b7280",
+        ...body,
+      } as ItemTypeOut;
+      if (db.itemTypes.some((x) => x.key === t.key)) throw new Reply(409, { detail: "exists" });
+      db.itemTypes.push(t);
+      return t;
+    }
+    case "PATCH item-types/:ref": {
+      const t = db.itemTypes.find((x) => x.key === ref);
+      if (!t) throw new Reply(404, { detail: "item type not found" });
+      return Object.assign(t, body);
+    }
+    case "DELETE item-types/:ref":
+      if (db.tasks.some((t) => t.kind === ref)) {
+        throw new Reply(409, { detail: "Still used; move those items first" });
+      }
+      db.itemTypes = db.itemTypes.filter((x) => x.key !== ref);
+      return undefined;
+    case "GET agents":
+      return db.agents;
+    case "PATCH agents/:ref": {
+      const a = db.agents.find((x) => x.key === ref);
+      if (!a) throw new Reply(404, { detail: "agent not found" });
+      return Object.assign(a, body);
+    }
+    case "POST agents/:ref/run":
+      return { proposed: 0, applied: 0 };
+    case "POST agent/transcribe":
+      return { text: "Pick up the tile samples Saturday and call the plumber about the faucet" };
     case "GET api-keys":
       return db.apiKeys;
     case "POST api-keys": {
@@ -849,7 +1028,11 @@ export function installMockApi() {
     const method = (init?.method ?? "GET").toUpperCase();
     if (scenario === "error") return json(503, { detail: "Service unavailable" });
     if (scenario === "loading" && url.pathname !== "/api/me") return new Promise(() => {});
-    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+    if (method === "POST" && url.pathname === "/api/agent/messages") {
+      const form = init?.body instanceof FormData ? init.body : null;
+      return agentStream(String(form?.get("content") ?? ""));
+    }
     // A short delay, like a fast network, so loading states flash as they do in the app.
     await new Promise((r) => setTimeout(r, 60));
     try {
@@ -861,124 +1044,70 @@ export function installMockApi() {
   };
 }
 
-// --- the revamp: types, notes, agents, and their proposals -----------------------------
-// No API serves these yet (plan steps 3 to 6). Stories read them straight from here.
+// --- item types and background agents -------------------------------------------------
 
-export const itemTypes: ItemType[] = [
+const typeId = (n: number) => uuid(9, n);
+
+export const ITEM_TYPES: ItemTypeOut[] = [
   {
-    id: "task",
-    name: "task",
-    plural: "Tasks",
-    icon: "check",
-    color: "ink2",
+    id: typeId(1),
+    key: "task",
+    name: "Task",
     description: "Something to do, with an end. Starts with a verb.",
-    fields: ["status", "due", "repeat", "priority"],
-    builtin: true,
+    color: "#2f6fde",
+    actionable: true,
+    position: 0,
   },
   {
-    id: "note",
-    name: "note",
-    plural: "Notes",
-    icon: "note",
-    color: "blue",
+    id: typeId(2),
+    key: "note",
+    name: "Note",
     description:
       "Something to remember, not to do: decisions, ideas, things people said. Never has a date.",
-    fields: [],
-    builtin: true,
+    color: "#b7791f",
+    actionable: false,
+    position: 1,
   },
   {
-    id: "habit",
-    name: "habit",
-    plural: "Habits",
-    icon: "flame",
-    color: "teal",
+    id: typeId(3),
+    key: "habit",
+    name: "Habit",
     description:
       "Small things I want to do most days, like stretching. Missing one is fine; never mark these overdue.",
-    fields: ["status", "due", "repeat"],
+    color: "#1f7880",
+    actionable: true,
+    position: 2,
   },
   {
-    id: "practice",
-    name: "practice",
-    plural: "Practice",
-    icon: "music",
-    color: "plum",
+    id: typeId(4),
+    key: "practice",
+    name: "Practice",
     description:
       "Deliberate practice with a session plan, such as piano or long runs. Keep what I worked on in the description.",
-    fields: ["status", "due", "repeat"],
+    color: "#7a4bb0",
+    actionable: true,
+    position: 3,
   },
 ];
 
-const TYPE_OF: Record<string, string> = {
-  [tid(8)]: "habit",
-  [tid(7)]: "habit",
-  [tid(40)]: "practice",
-  [tid(21)]: "practice",
-  [tid(22)]: "practice",
-};
-
-/** The type of a mock task; tasks are plain tasks unless listed above. */
-export function typeOfTask(task: Pick<Task, "id">): ItemType {
-  const id = TYPE_OF[task.id] ?? "task";
-  return itemTypes.find((t) => t.id === id) ?? itemTypes[0];
-}
-
-const nid = (n: number) => uuid(9, n);
-
-export const notes: Note[] = [
+export const AGENTS: BackgroundAgent[] = [
   {
-    id: nid(1),
-    key: "SLT-45",
-    title: "Grout: warm gray",
-    body: "Whichever tile wins, the grout is a **warm gray**. The sample chip is taped inside the cabinet door.",
-    project_id: pid(1),
-    area_id: null,
-    linked_task_ids: [tid(10), tid(43)],
-    source: "voice",
-    updated_at: ago(1.2),
+    key: "duplicates",
+    name: "Duplicate detection",
+    does: "Checks each new item against the ones you already have.",
+    runs: "When an item is added",
+    mode: "propose",
+    budget: { used: 6, cap: 40 },
+    last_run_at: ago(0.4),
   },
   {
-    id: nid(2),
-    key: "SLT-46",
-    title: "Offsite ideas",
-    body: "Things people asked for in the retro:\n\n- One full day with no slides\n- Pair people across teams for the afternoon\n- End by 4 so nobody misses pickup\n\nPriya has the venue shortlist.",
-    project_id: pid(3),
-    area_id: null,
-    linked_task_ids: [tid(26)],
-    source: "typed",
-    updated_at: ago(20),
-  },
-  {
-    id: nid(3),
-    key: "SLT-47",
-    title: "What the plumber said",
-    body: "The shutoff valve under the sink is seized. He would replace it with the faucet, about an hour more. Quote is good until January.",
-    project_id: pid(1),
-    area_id: null,
-    linked_task_ids: [tid(15), tid(44)],
-    source: "voice",
-    updated_at: ago(50),
-  },
-  {
-    id: nid(4),
-    key: "SLT-48",
-    title: "Half marathon: how the long runs felt",
-    body: "Week 3: 9 miles, easy until mile 7. Fuel earlier next time.",
-    project_id: pid(2),
-    area_id: null,
-    linked_task_ids: [tid(21)],
-    source: "typed",
-    updated_at: ago(70),
-  },
-  {
-    id: nid(5),
-    key: "SLT-49",
-    title: "Books people keep recommending",
-    body: "- The Power Broker (Sam)\n- A Pattern Language (Priya, twice)\n- Piranesi",
-    project_id: null,
-    area_id: null,
-    linked_task_ids: [],
-    source: "image",
-    updated_at: ago(140),
+    key: "triage",
+    name: "Triage",
+    does: "Files new Inbox items by the rules in How I work.",
+    runs: "When an item is added, and every night at 2am",
+    mode: "auto",
+    budget: { used: 11, cap: 40 },
+    last_run_at: ago(1),
   },
 ];
 
@@ -999,171 +1128,39 @@ export const howIWork = `## Where things go
 - Only give something a due date when there is a real deadline.
 - Urgent means today. High means this week. Leave the rest alone.
 
-## Status
-
-- New items start in Todo. Backlog is for someday.
-- When something has sat in Todo for three weeks, propose moving it to Backlog.
-
 ## Titles
 
 - Start with a verb: "Call the dentist", not "Dentist".`;
 
-export const agents: BackgroundAgent[] = [
-  {
-    id: "duplicates",
-    name: "Duplicate detection",
-    does: "Checks each new item against the ones you already have.",
-    runs: "When an item is added",
-    mode: "propose",
-    budget: { used: 6, cap: 40 },
-    last_run_at: ago(0.4),
-  },
-  {
-    id: "triage",
-    name: "Triage",
-    does: "Files new Inbox items by the rules in How I work.",
-    runs: "When an item is added, and every night at 2am",
-    mode: "auto",
-    budget: { used: 11, cap: 40 },
-    last_run_at: ago(1),
-  },
-];
+/** Story setup for the parts of the workspace that live in the mock data. */
+export function tuneMockApi(opts: { conversation?: boolean; quiet?: boolean }) {
+  if (opts.conversation === false) db.conversation = [];
+  if (opts.quiet) db.pending = db.pending.filter((p) => p.origin === "agent" || p.origin === "mcp");
+}
 
-export const proposals: Proposal[] = [
-  {
-    id: uuid(10, 1),
-    agent_id: "duplicates",
-    kind: "merge",
-    task_id: tid(13),
-    duplicate_id: tid(36),
-    changes: [],
-    reason:
-      "Both are about paint for the kitchen. “Buy paint” came from a voice memo twenty minutes ago, and the older task already has the errand label and a date.",
-    created_at: ago(0.4),
-  },
-  {
-    id: uuid(10, 2),
-    agent_id: "duplicates",
-    kind: "merge",
-    task_id: tid(1),
-    duplicate_id: tid(37),
-    changes: [],
-    reason: "Same call, worded differently. The older one is due today and marked High.",
-    created_at: ago(3),
-  },
-  {
-    id: uuid(10, 3),
-    agent_id: "triage",
-    kind: "update",
-    task_id: tid(39),
-    changes: [
-      { field: "Project", from: "Inbox", to: "Q1 planning" },
-      { field: "Label", from: null, to: "calls" },
-      { field: "Priority", from: null, to: "High" },
-    ],
-    patch: { project_id: pid(3), label_ids: [lid(2)], priority: 2 },
-    reason:
-      "The offsite agenda lives in Q1 planning and is due next week, so this needs an answer this week. Your rules batch calls on weekday afternoons.",
-    created_at: ago(1),
-  },
-  {
-    id: uuid(10, 4),
-    agent_id: "triage",
-    kind: "update",
-    task_id: tid(3),
-    changes: [{ field: "Type", from: "task", to: "note" }],
-    reason:
-      "“Look into” has no end, and your rules say things you only need to remember are notes. I kept the $500 budget in the note.",
-    created_at: ago(1),
-  },
-];
-
-export const agentActions: AgentAction[] = [
-  {
-    id: uuid(11, 1),
-    agent_id: "triage",
-    task_id: tid(41),
-    summary: "Filed “Pick up dry cleaning” under Home and labeled it errand",
-    changes: [
-      { field: "Area", from: "Inbox", to: "Home" },
-      { field: "Label", from: null, to: "errand" },
-    ],
-    reason: "Your rules send anything about the house to Home, and errands get the errand label.",
-    applied_at: ago(1),
-    undone: false,
-  },
-  {
-    id: uuid(11, 2),
-    agent_id: "triage",
-    task_id: tid(38),
-    summary: "Labeled “Renew passport” errand",
-    changes: [{ field: "Label", from: null, to: "errand" }],
-    reason: "It needs a trip to the post office. I left the date alone: no deadline was given.",
-    applied_at: ago(5),
-    undone: false,
-  },
-  {
-    id: uuid(11, 3),
-    agent_id: "triage",
-    task_id: tid(25),
-    summary: "Set “Headcount request” to High",
-    changes: [{ field: "Priority", from: "Medium", to: "High" }],
-    reason: "It is due this week, and your rules say High means this week.",
-    applied_at: ago(26),
-    undone: true,
-  },
-];
-
-/** The home conversation: a voice memo the agent acted on, then a question it answered with proposals. */
-export const homeConversation: Exchange[] = [
-  {
-    id: "x1",
-    owner: {
-      text: "Okay, kitchen. Pick up the tile samples Saturday, call the plumber about the faucet, and remember the grout should be warm gray whichever tile we pick.",
-      voice_seconds: 14,
+/** A canned agent reply as server-sent events, so the home screen streams in stories. */
+function agentStream(content: string): Response {
+  const words =
+    `This is Storybook, so no model read “${content.slice(0, 40)}”. In the app the reply streams here, and you can keep editing by hand while it does.`.split(
+      " ",
+    );
+  const enc = new TextEncoder();
+  const frame = (event: string, data: unknown) =>
+    enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  const body = new ReadableStream({
+    async start(c) {
+      c.enqueue(frame("tool", { name: "get_overview", status: "started" }));
+      await new Promise((r) => setTimeout(r, 200));
+      c.enqueue(frame("tool", { name: "get_overview", status: "done" }));
+      for (let i = 0; i < words.length; i += 2) {
+        await new Promise((r) => setTimeout(r, 60));
+        c.enqueue(frame("delta", { text: `${words.slice(i, i + 2).join(" ")} ` }));
+      }
+      c.enqueue(frame("done", { message_id: "m", pending_change_ids: [] }));
+      c.close();
     },
-    steps: ["Transcribed 14 seconds", "Read Kitchen refresh"],
-    reply:
-      "Added two tasks to **Kitchen refresh**, and kept the grout decision as a note so it is there when you order.",
-    cards: [
-      {
-        kind: "items",
-        title: "Added to Kitchen refresh",
-        task_ids: [tid(43), tid(44)],
-        note_ids: [nid(1)],
-      },
-    ],
-  },
-  {
-    id: "x2",
-    owner: { text: "What's overdue, and what should I push to the weekend?" },
-    steps: ["Read Today and Upcoming"],
-    reply:
-      "Two things are overdue: **Return library books** and **Buy paint and rollers**. The library is next to the tile shop, so that fits Saturday. The paint has to be here before you paint on Sunday, so I would do it tomorrow.",
-    cards: [{ kind: "proposals", proposal_ids: [uuid(10, 5), uuid(10, 6)] }],
-  },
-];
+  });
+  return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+}
 
-/** The proposals the chat agent made in the conversation above. */
-export const chatProposals: Proposal[] = [
-  {
-    id: uuid(10, 5),
-    agent_id: "chat",
-    kind: "update",
-    task_id: tid(2),
-    changes: [{ field: "Due", from: formatShort(d(-2), today), to: "Sat" }],
-    patch: { due_date: nextWeekday(6) },
-    reason: "The library is next to the tile shop.",
-    created_at: ago(0.1),
-  },
-  {
-    id: uuid(10, 6),
-    agent_id: "chat",
-    kind: "update",
-    task_id: tid(13),
-    changes: [{ field: "Due", from: "Yesterday", to: "Tomorrow" }],
-    patch: { due_date: d(1) },
-    reason: "It has to be here before you paint on Sunday.",
-    created_at: ago(0.1),
-  },
-];
+resetMockApi("demo");

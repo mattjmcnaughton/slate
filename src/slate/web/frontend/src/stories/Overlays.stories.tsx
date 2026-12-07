@@ -59,5 +59,3 @@ export const Toasts = overlay({
     ],
   },
 });
-export const Assistant = overlay({ ui: { assistant: true } });
-export const AssistantDark = overlay({ ui: { assistant: true } }, true);
