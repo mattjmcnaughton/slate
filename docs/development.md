@@ -102,3 +102,13 @@ process (refused on a public HTTPS origin). Turn the assistant on in Settings.
 MCP is at `http://localhost:8000/mcp` with an MCP key; see
 [technical/mcp-clients.md](technical/mcp-clients.md). After changing routes, run
 `uv run python scripts/api_docs.py` to regenerate `docs/api.md`.
+
+## Deploying to the Box
+
+`amp boxes deploy` (target saved in `.amp/box-deploy.json`) builds with
+`scripts/box-build.sh` and waits only seconds for the port. Migrations run at
+startup, before the port opens, so a release with new migrations against a cold
+Neon database can miss that wait. The deploy then rolls back to the previous release,
+which cannot start on the already-migrated schema. If that happens, deploy again:
+the migrations are done, so the second start is fast.
+

@@ -3,6 +3,7 @@
     "default": {
       "on": "mattjmcnaughton/apps",
       "name": "slate",
+      "branch": "main",
       "domain": "slate.mattjmcnaughton.com"
     }
   }
