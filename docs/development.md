@@ -97,7 +97,7 @@ AI is bring-your-own-key (`services/model_keys.py`): each user saves an OpenRout
 key, or a key and base URL for any OpenAI-compatible API, in Settings → Agents. The
 key is checked with the provider, then stored Fernet-encrypted under
 `MODEL_KEY_ENCRYPTION_KEY`; the server has no key of its own. The chat agent and
-voice memos use the signed-in user's key, and background triage uses the workspace
+voice memos use the signed-in user's key, and the background agents use the workspace
 owner's. Without a key they are off and point to Settings. For local work without
 a key, run `AGENT_MODEL=stub just dev-be` for a deterministic model that never
 leaves the process (refused on a public HTTPS origin). Turn the assistant on in Settings.

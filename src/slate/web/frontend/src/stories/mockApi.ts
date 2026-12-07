@@ -98,6 +98,19 @@ function task(id: number, title: string, extra: Partial<Task> = {}): Task {
   };
 }
 
+const PODCAST_DUMP =
+  "what if we did a podcast about small renovations like the kitchen one, each episode one room and what it cost, could interview the tile guy?? also maybe a newsletter instead, less work. need a name. Priya said she'd listen";
+const PODCAST_NOTE = `A podcast about small renovations, one room per episode.
+
+## Ideas
+- Each episode covers one room and what it cost, starting with the kitchen
+- Interview the tile guy
+- A newsletter instead: less work
+
+## Open questions
+- What to call it
+- Podcast or newsletter? Priya said she'd listen.`;
+
 const NOTES = [
   "Whichever tile wins, the grout is a **warm gray**. The sample chip is taped inside the cabinet door.",
   "Things people asked for in the retro:\n\n- One full day with no slides\n- Pair people across teams for the afternoon\n- End by 4 so nobody misses pickup\n\nPriya has the venue shortlist.",
@@ -271,6 +284,7 @@ function demo(): Db {
     task(38, "Renew passport", { created_at: ago(5) }),
     task(39, "Ask Priya about the offsite budget", { created_at: ago(6) }),
     task(50, "Order compost for the raised beds", { created_at: ago(30 * 24) }),
+    task(51, "podcast idea", { created_at: ago(2.5), description: PODCAST_DUMP }),
     task(40, "Piano: scales, then Clair de lune", {
       kind: "practice",
       area_id: aid(2),
@@ -549,6 +563,19 @@ function assistantData() {
       undoable: false,
       reason: "It is due this week, and your rules say High means this week.",
       resolved_at: ago(26),
+    }),
+    bg(18, "cleanup", {
+      summary: "Clean up SLT-51: Podcast about small renovations",
+      task_id: tid(51),
+      input: { tasks: [{ ref: "SLT-51", kind: "note" }] },
+      changes: [
+        fc("title", "podcast idea", "Podcast about small renovations"),
+        fc("description", PODCAST_DUMP, PODCAST_NOTE),
+        fc("kind", "Task", "Note"),
+      ],
+      undoable: false,
+      reason: "A run-on brain dump with three separate ideas and an open question.",
+      created_at: ago(2),
     }),
     bg(17, "categorize", {
       summary: "Move SLT-50 to Garden beds: Order compost for the raised beds",
@@ -1174,6 +1201,8 @@ export const AGENTS: BackgroundAgent[] = [
     does: "Checks each new item against the ones you already have.",
     runs: "When an item is added",
     mode: "propose",
+    trigger: "save",
+    hour: 8,
     budget: { used: 6, cap: 40 },
     last_run_at: ago(0.4),
   },
@@ -1181,8 +1210,10 @@ export const AGENTS: BackgroundAgent[] = [
     key: "triage",
     name: "Triage",
     does: "Files new Inbox items by the rules in How I work.",
-    runs: "When an item is added, and every night at 2am",
+    runs: "After you add items to the Inbox",
     mode: "auto",
+    trigger: "save",
+    hour: 8,
     budget: { used: 11, cap: 40 },
     last_run_at: ago(1),
   },
@@ -1192,8 +1223,21 @@ export const AGENTS: BackgroundAgent[] = [
     does: "Moves items without a project into the project they clearly belong in, judged by your projects' names and descriptions.",
     runs: "After you add items or change projects",
     mode: "propose",
+    trigger: "save",
+    hour: 8,
     budget: { used: 2, cap: 40 },
     last_run_at: ago(0.2),
+  },
+  {
+    key: "cleanup",
+    name: "Clean up",
+    does: "Turns items written as unstructured free text into structured notes: a clear title, a summary, and the points grouped under headings.",
+    runs: "Daily at 7 AM",
+    mode: "propose",
+    trigger: "schedule",
+    hour: 7,
+    budget: { used: 1, cap: 40 },
+    last_run_at: ago(2),
   },
 ];
 

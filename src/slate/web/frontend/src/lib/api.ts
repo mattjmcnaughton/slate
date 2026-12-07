@@ -324,7 +324,7 @@ export interface ModelKeyIn {
 export type PendingStatus = "pending" | "applied" | "dismissed" | "failed" | "undone";
 
 /** Background agents; "agent" is the chat agent and "mcp" an MCP client. */
-export type BackgroundAgentKey = "duplicates" | "triage" | "categorize";
+export type BackgroundAgentKey = "duplicates" | "triage" | "categorize" | "cleanup";
 export type PendingOrigin = "agent" | "mcp" | BackgroundAgentKey;
 
 /** One field a change sets, as before and after. */
@@ -363,14 +363,23 @@ export interface PendingChange {
 /** Propose: waits for you. Auto-apply: applies what is easy to undo. Autonomous: applies everything. */
 export type BackgroundMode = "propose" | "auto" | "autonomous";
 
+export type BackgroundTrigger = "save" | "schedule";
+
+/** What can change about a background agent: its mode, and when it runs. */
+export type BackgroundAgentPatch = Partial<Pick<BackgroundAgent, "mode" | "trigger" | "hour">>;
+
 export interface BackgroundAgent {
   key: BackgroundAgentKey | string;
   name: string;
   /** One sentence: what it does. */
   does: string;
-  /** When it runs. */
+  /** When it runs, in words. */
   runs: string;
   mode: BackgroundMode;
+  /** save: shortly after you change items. schedule: once a day at `hour`. */
+  trigger: BackgroundTrigger;
+  /** Hour of the day (0-23) in your time zone, for the schedule. */
+  hour: number;
   /** Model calls today, within the daily cap. */
   budget: { used: number; cap: number };
   last_run_at: string | null;
@@ -536,7 +545,7 @@ export const api = {
   removeModelKey: () => request<ModelKeyView>("DELETE", "/api/model-key"),
 
   agents: () => get<BackgroundAgent[]>("/api/agents"),
-  patchAgent: (key: string, body: { mode: BackgroundMode }) =>
+  patchAgent: (key: string, body: BackgroundAgentPatch) =>
     patch<BackgroundAgent>(`/api/agents/${ref(key)}`, body),
   runAgent: (key: string) =>
     post<{ proposed: number; applied: number }>(`/api/agents/${ref(key)}/run`),

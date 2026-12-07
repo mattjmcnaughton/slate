@@ -1,6 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { type ApiKeyCreated, type ApiKeyKind, type ItemTypeOut, api } from "../lib/api";
+import {
+  type ApiKeyCreated,
+  type ApiKeyKind,
+  type BackgroundAgent,
+  type BackgroundAgentPatch,
+  type ItemTypeOut,
+  api,
+} from "../lib/api";
 import { formatRelative, formatShort } from "../lib/dates";
 import { later } from "../lib/later";
 import { useGo } from "../lib/nav";
@@ -500,6 +507,56 @@ function Budget({ used, cap }: { used: number; cap: number }) {
   );
 }
 
+const HOURS = [...Array(24).keys()];
+const hourLabel = (h: number) => (h === 12 ? "noon" : `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`);
+
+/** When a background agent runs: shortly after you save, or once a day at an hour. */
+function RunsWhen({
+  agent: a,
+  onChange,
+}: {
+  agent: BackgroundAgent;
+  onChange: (body: BackgroundAgentPatch) => void;
+}) {
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-ui text-ink2">
+      <div className="seg" role="group" aria-label={`When ${a.name} runs`}>
+        <button
+          type="button"
+          aria-pressed={a.trigger === "save"}
+          onClick={() => onChange({ trigger: "save" })}
+        >
+          On save
+        </button>
+        <button
+          type="button"
+          aria-pressed={a.trigger === "schedule"}
+          onClick={() => onChange({ trigger: "schedule" })}
+        >
+          Daily
+        </button>
+      </div>
+      {a.trigger === "schedule" ? (
+        <select
+          aria-label={`${a.name} runs daily at`}
+          value={a.hour}
+          onChange={(e) => onChange({ hour: Number(e.target.value) })}
+          className="field h-10 w-auto desk:h-8"
+        >
+          {HOURS.map((h) => (
+            <option key={h} value={h}>
+              at {hourLabel(h)}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      <span className="text-meta text-ink3">
+        {a.trigger === "schedule" ? "Your time zone, set in General." : a.runs}
+      </span>
+    </div>
+  );
+}
+
 function AgentsTab() {
   const s = useAgentSettings().data;
   const patchChat = usePatchAgentSettings();
@@ -600,8 +657,8 @@ function AgentsTab() {
             <p className="mt-2.5 min-h-[40px] max-w-[62ch] font-serif text-body leading-[22px] text-ink2">
               {modeDoes(a.mode)}
             </p>
+            <RunsWhen agent={a} onChange={(body) => patchAgent.mutate({ key: a.key, ...body })} />
             <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-meta text-ink3">
-              <span>{a.runs}</span>
               {a.budget.cap > 0 ? (
                 <Budget used={a.budget.used} cap={a.budget.cap} />
               ) : (
@@ -621,13 +678,13 @@ function AgentsTab() {
         ))}
         {s?.has_model_key === false && agents.data && agents.data.length > 0 && (
           <p className="pt-4 text-meta text-ink3">
-            Background agents use your AI key. Triage won't run until you add one.
+            Background agents use your AI key. Only duplicate detection runs until you add one.
           </p>
         )}
         {agents.data && agents.data.length === 0 && (
           <p className="py-5 text-ui text-ink3">
-            Background agents (duplicate detection, triage, categorize) are not available on this
-            server yet.
+            Background agents (duplicate detection, triage, categorize, clean up) are not available
+            on this server yet.
           </p>
         )}
       </div>

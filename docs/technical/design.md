@@ -177,19 +177,41 @@ Check it with `curl -s https://slate.mattjmcnaughton.com/readyz` and confirm
 
 ## Background agents
 
-`services/background.py`. Two agents run per workspace shortly after the owner's
-writes (debounced, `background_debounce`), never on a timer, so idle Neon can sleep:
+`services/background.py`. Each agent runs per workspace on the trigger the owner
+picks for it in Settings → Agents:
+
+- `save` (the default): shortly after the owner's writes (debounced,
+  `background_debounce`).
+- `schedule`: once a day at an hour in the workspace time zone. The runner keeps
+  the schedule in memory (loaded once at startup, refreshed when the owner changes
+  an agent) and sleeps until the next due run, so nothing reads the database
+  between runs and idle Neon can sleep. A run missed while Slate was down happens
+  at the next startup. An in-process timer was chosen over polling the database,
+  which would keep Neon awake, and over an outside cron calling an endpoint, which
+  needs another secret and service for one process that is always up.
+
+The agents:
 
 - `duplicates`: no model call. Titles that say the same thing (case, punctuation,
   and filler words ignored) become a `merge_tasks` change: the newer item is
   canceled, its labels move to the older one, and both get a linking comment.
 - `triage`: one model call per run for new Inbox items, given the owner's AGENT.md
   ("How I work") and the item type descriptions. Changes type, project, labels,
-  priority, or date. Capped at `AGENT_BACKGROUND_DAILY_CAP` calls per workspace per
-  day; runs on the workspace owner's own AI key and is off until they save one.
+  priority, or date.
+- `categorize`: one model call per run; moves project-less items, old ones too,
+  into the project they clearly belong in.
+- `cleanup`: one model call per run for items whose title and description run to
+  at least 15 words, worked through in the order they were last saved. Rewrites
+  unstructured free text as a structured note (title, Markdown body, and a
+  non-actionable type such as note), keeping every point and adding none. An item
+  it proposed or rewrote comes up again only after the owner saves it.
 
-Modes per agent (workspace `background_agents` JSON): `propose` (Pending changes),
-`auto` (applies everything except merges), `autonomous` (applies everything).
+Model agents are capped at `AGENT_BACKGROUND_DAILY_CAP` calls per workspace per
+day each, run on the workspace owner's own AI key, and are off until they save one.
+
+Modes per agent (workspace `background_agents` JSON, with `trigger` and `hour`):
+`propose` (Pending changes, the default), `auto` (applies everything except merges
+and cleanup rewrites), `autonomous` (applies everything).
 A change an agent applies itself is stored as an applied Pending change with its
 reason, before/after `changes`, and an `undo` recipe; `POST
 /api/pending-changes/{id}/undo` runs it once (status `undone`).
