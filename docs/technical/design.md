@@ -169,7 +169,7 @@ because Boxes do not guarantee a Python runtime. `.box/run.sh` sets
 | Database | Neon project `slate` (`dark-meadow-34017316`), database `slate`, role `slate_owner`. The app runs migrations at startup. |
 | Sign-in | Auth0 application `slate`, callbacks `https://slate.mattjmcnaughton.com/auth/callback` and `https://slate--mattjmcnaughton.onamp.dev/auth/callback`. |
 | Plain env (`.amp/box.yaml`) | `SLATE_AUTH=oidc`, `OIDC_ISSUER` (exactly as discovery reports it, with the trailing `/`), `SLATE_PUBLIC_URL`. |
-| Secrets | `OPENROUTER_API_KEY` (the assistant; key `box-slate`) or `OPENAI_API_KEY` with `AGENT_PROVIDER=openai`, `DATABASE_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `APP_SESSION_SECRET` (32+ chars), `SLATE_ALLOWED_USER_IDS` and `SLATE_ALLOWED_EMAILS` (comma-separated). Stored as `KEY='value'` lines in `secrets.env` in the deployment's data directory (copied with `amp boxes cp`, mode 600), which `.box/run.sh` loads; Amp deployment secrets work too. |
+| Secrets | `MODEL_KEY_ENCRYPTION_KEY` (Fernet key for users' own AI keys; the server holds no AI key), `DATABASE_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `APP_SESSION_SECRET` (32+ chars), `SLATE_ALLOWED_USER_IDS` and `SLATE_ALLOWED_EMAILS` (comma-separated). Stored as `KEY='value'` lines in `secrets.env` in the deployment's data directory (copied with `amp boxes cp`, mode 600), which `.box/run.sh` loads; Amp deployment secrets work too. |
 
 Deploy pushed code with `amp boxes deploy --domain slate.mattjmcnaughton.com`.
 Check it with `curl -s https://slate.mattjmcnaughton.com/readyz` and confirm
@@ -186,7 +186,7 @@ writes (debounced, `background_debounce`), never on a timer, so idle Neon can sl
 - `triage`: one model call per run for new Inbox items, given the owner's AGENT.md
   ("How I work") and the item type descriptions. Changes type, project, labels,
   priority, or date. Capped at `AGENT_BACKGROUND_DAILY_CAP` calls per workspace per
-  day; off while `AGENT_MODEL` is `stub` or unset.
+  day; runs on the workspace owner's own AI key and is off until they save one.
 
 Modes per agent (workspace `background_agents` JSON): `propose` (Pending changes),
 `auto` (applies everything except merges), `autonomous` (applies everything).
@@ -195,5 +195,5 @@ reason, before/after `changes`, and an `undo` recipe; `POST
 /api/pending-changes/{id}/undo` runs it once (status `undone`).
 
 Voice memos: `POST /api/agent/transcribe` sends the audio to
-`AGENT_TRANSCRIBE_MODEL` through the assistant's provider and key and returns text;
+the user's speech-to-text model on their own key and returns text;
 the audio is never stored.

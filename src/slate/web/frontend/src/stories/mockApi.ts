@@ -15,6 +15,7 @@ import type {
   FieldChange,
   ItemTypeOut,
   Label,
+  ModelKeyView,
   ParseResult,
   PendingChange,
   Project,
@@ -571,6 +572,40 @@ let scenario: Scenario = "demo";
 // Filled at the end of the module, once the seed constants below exist.
 let db: Db;
 let agentSettings: AgentSettings;
+let modelKey: ModelKeyView;
+
+const NO_KEY: ModelKeyView = {
+  available: true,
+  provider: null,
+  base_url: null,
+  model: null,
+  transcribe_model: null,
+  hint: null,
+};
+const SAVED_KEY: ModelKeyView = {
+  available: true,
+  provider: "openrouter",
+  base_url: null,
+  model: "openai/gpt-6-luna",
+  transcribe_model: "openai/gpt-4o-mini-transcribe",
+  hint: "8f2c",
+};
+
+function keyLabel(k: ModelKeyView): string {
+  if (!k.provider) return "No key";
+  return `${k.provider === "openrouter" ? "OpenRouter" : "OpenAI-compatible"} key …${k.hint}`;
+}
+
+function setModelKey(k: ModelKeyView) {
+  modelKey = k;
+  agentSettings.has_model_key = k.provider !== null;
+  agentSettings.provider = keyLabel(k);
+}
+
+const keyRequired = () =>
+  new Reply(409, {
+    detail: { code: "model_key_required", message: "Add your AI key in Settings → Agents." },
+  });
 
 /** Reset the data for a story. */
 export function resetMockApi(s: Scenario) {
@@ -583,6 +618,7 @@ export function resetMockApi(s: Scenario) {
     provider: "OpenRouter (zero data retention)",
     daily_message_cap: 200,
   };
+  setModelKey(SAVED_KEY);
 }
 
 const closed = (s: TaskStatus) => s === "done" || s === "canceled";
@@ -987,7 +1023,37 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
     }
     case "POST agents/:ref/run":
       return { proposed: 0, applied: 0 };
+    case "GET model-key":
+      return modelKey;
+    case "PUT model-key": {
+      if (!modelKey.available) {
+        throw new Reply(503, {
+          detail: { code: "model_keys_unconfigured", message: "AI keys aren't available here." },
+        });
+      }
+      const key = String(body.key ?? "");
+      if (key.length < 8 || key.includes("bad")) {
+        throw new Reply(422, {
+          detail: { code: "model_key_rejected", message: "The provider rejected this key." },
+        });
+      }
+      const compatible = body.provider === "openai_compatible";
+      setModelKey({
+        available: true,
+        provider: compatible ? "openai_compatible" : "openrouter",
+        base_url: compatible ? String(body.base_url) : null,
+        model: (body.model as string) || (compatible ? null : SAVED_KEY.model),
+        transcribe_model:
+          (body.transcribe_model as string) || (compatible ? null : SAVED_KEY.transcribe_model),
+        hint: key.slice(-4),
+      });
+      return modelKey;
+    }
+    case "DELETE model-key":
+      setModelKey({ ...NO_KEY, available: modelKey.available });
+      return modelKey;
     case "POST agent/transcribe":
+      if (!modelKey.provider) throw keyRequired();
       return { text: "Pick up the tile samples Saturday and call the plumber about the faucet" };
     case "GET api-keys":
       return db.apiKeys;
@@ -1030,6 +1096,7 @@ export function installMockApi() {
     if (scenario === "loading" && url.pathname !== "/api/me") return new Promise(() => {});
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
     if (method === "POST" && url.pathname === "/api/agent/messages") {
+      if (!modelKey.provider) return json(409, keyRequired().body);
       const form = init?.body instanceof FormData ? init.body : null;
       return agentStream(String(form?.get("content") ?? ""));
     }
@@ -1133,7 +1200,14 @@ export const howIWork = `## Where things go
 - Start with a verb: "Call the dentist", not "Dentist".`;
 
 /** Story setup for the parts of the workspace that live in the mock data. */
-export function tuneMockApi(opts: { conversation?: boolean; quiet?: boolean }) {
+export function tuneMockApi(opts: {
+  conversation?: boolean;
+  quiet?: boolean;
+  /** saved (default): an OpenRouter key. none: no key yet. unavailable: the server cannot store keys. */
+  modelKey?: "saved" | "none" | "unavailable";
+}) {
+  if (opts.modelKey === "none") setModelKey(NO_KEY);
+  if (opts.modelKey === "unavailable") setModelKey({ ...NO_KEY, available: false });
   if (opts.conversation === false) db.conversation = [];
   if (opts.quiet) db.pending = db.pending.filter((p) => p.origin === "agent" || p.origin === "mcp");
 }

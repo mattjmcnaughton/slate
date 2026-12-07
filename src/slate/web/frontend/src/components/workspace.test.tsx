@@ -109,3 +109,21 @@ describe("phone layout", () => {
     }
   });
 });
+
+describe("bring your own key", () => {
+  it("with the agent on but no AI key, home points to Settings and Enter files as typed", async () => {
+    render(
+      <StoryApp params={{ route: "/", desk: { conversation: "none", modelKey: "none" } }}>
+        {null}
+      </StoryApp>,
+    );
+    expect(await screen.findByText(/Add your AI key to talk to the agent/)).toBeTruthy();
+    const box = screen.getByRole("textbox", { name: "Capture a thought or ask Slate" });
+    fireEvent.change(box, { target: { value: "Buy stamps" } });
+    // Send becomes Add: nothing goes to the agent, which would answer 409 model_key_required.
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() =>
+      expect(useUI.getState().toasts.some((t) => /^Added SLT-/.test(t.message))).toBe(true),
+    );
+  });
+});

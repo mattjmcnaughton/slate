@@ -1,7 +1,8 @@
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { type AppliedEvent, plain, sendMessage } from "../lib/agentStream";
-import { type AgentMessage, type PendingChange, api } from "../lib/api";
+import { type AgentMessage, ApiError, type PendingChange, api } from "../lib/api";
+import { useGo } from "../lib/nav";
 import {
   qk,
   refreshAfterAgent,
@@ -118,10 +119,31 @@ export async function sendToAgent(
       } else if (ev.type === "error") update((x) => ({ ...x, error: ev.message }));
     });
   } catch (err) {
-    update((x) => ({ ...x, error: err instanceof Error ? err.message : String(err) }));
+    update((x) => ({
+      ...x,
+      error: err instanceof Error ? err.message : String(err),
+      errorCode: err instanceof ApiError ? err.code : undefined,
+    }));
+    // The key was removed or never added: refresh what the home screen knows.
+    if (err instanceof ApiError && err.code === "model_key_required") {
+      qc.invalidateQueries({ queryKey: qk.agentSettings });
+    }
   } finally {
     update((x) => ({ ...x, streaming: false }));
   }
+}
+
+function KeyLink() {
+  const go = useGo();
+  return (
+    <button
+      type="button"
+      onClick={() => go("/settings/agents")}
+      className="ml-1 font-medium text-ink underline decoration-ink/30 underline-offset-2"
+    >
+      Add your AI key
+    </button>
+  );
 }
 
 /** What the agent changed on its own in a reply, as rows you can open. */
@@ -240,6 +262,7 @@ function ExchangeView({ x, byId }: { x: Exchange; byId: Map<string, PendingChang
           {x.error && (
             <div className="rounded-md border border-red/40 px-3 py-2 text-meta text-red">
               {x.error}
+              {x.errorCode === "model_key_required" && <KeyLink />}
             </div>
           )}
           {x.applied.map((a, i) => (

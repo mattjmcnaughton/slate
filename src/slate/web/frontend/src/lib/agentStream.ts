@@ -1,6 +1,6 @@
 // Sends one message to the assistant and reads its server-sent events.
 
-import { ApiError, type PendingChange } from "./api";
+import { type PendingChange, errorFrom } from "./api";
 
 export interface AppliedEvent {
   tool: string;
@@ -81,14 +81,7 @@ export async function sendMessage(
     signal,
   });
   if (!res.ok || !res.body) {
-    let message = `${res.status} ${res.statusText}`;
-    try {
-      const detail = (await res.json()).detail;
-      message = typeof detail === "string" ? detail : (detail?.message ?? message);
-    } catch {
-      // keep the status line
-    }
-    throw new ApiError(res.status, message);
+    throw await errorFrom(res);
   }
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";

@@ -7,11 +7,13 @@ import pytest
 from slate.services import background
 from slate.services.background import Suggestion, similar
 from tests.integration.test_api import _client, _container, _sign_in
+from tests.integration.test_model_keys import SECRET, provider, save_key
 
 
 def _app(**kw):
-    c = _client(_container(**kw))
+    c = _client(_container(model_key_secret=SECRET, **kw))
     c.__enter__()
+    c.app.state.model_key_transport = provider()  # ty: ignore[missing-attribute]
     _sign_in(c)
     return c
 
@@ -85,7 +87,7 @@ def fake_model(monkeypatch):
     calls: list[str] = []
 
     def install(make):
-        async def suggest(container, context):
+        async def suggest(config, context):
             calls.append(context)
             return make()
 
@@ -96,7 +98,8 @@ def fake_model(monkeypatch):
 
 
 def test_triage_files_inbox_items_by_how_i_work_and_undo_reverts(fake_model):
-    c = _app(agent_model="openai/gpt-6-luna", agent_api_key="sk-test")
+    c = _app()
+    assert save_key(c).status_code == 200
     c.patch("/api/agent/settings", json={"instructions": "Ideas are notes."})
     project = c.post("/api/projects", json={"name": "Kitchen"}).json()
     idea = _add(c, "What if the kitchen had open shelves")
@@ -128,8 +131,8 @@ def test_triage_files_inbox_items_by_how_i_work_and_undo_reverts(fake_model):
     assert triage["budget"]["used"] == 1
 
 
-def test_triage_waits_without_a_configured_model(fake_model):
-    c = _app(agent_model="stub")
+def test_triage_waits_without_the_owners_key(fake_model):
+    c = _app()
     _add(c, "Something new")
     calls = fake_model(list)
     assert c.post("/api/agents/triage/run").json() == {"proposed": 0, "applied": 0}
@@ -142,4 +145,4 @@ def test_voice_memos_turn_into_text_and_empty_ones_are_refused():
     assert c.post("/api/agent/transcribe", files=files).json() == {"text": "Buy oat milk tomorrow"}
     empty = {"audio": ("memo.webm", b"", "audio/webm")}
     assert c.post("/api/agent/transcribe", files=empty).status_code == 422
-    assert _app().post("/api/agent/transcribe", files=files).status_code == 503
+    assert _app().post("/api/agent/transcribe", files=files).status_code == 409

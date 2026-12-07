@@ -24,6 +24,7 @@ from slate.domain import (
     Comment,
     ItemType,
     Label,
+    ModelKey,
     PendingChange,
     PendingStatus,
     Project,
@@ -395,12 +396,34 @@ class MemoryApiKeyRepository:
         return copy.deepcopy(key)
 
 
+class MemoryModelKeyRepository:
+    def __init__(self, db: MemoryDatabase, clock: Clock) -> None:
+        self.rows: dict[UUID, ModelKey] = db.table("model_keys")  # by user id
+        self.clock = clock
+
+    async def get_for_user(self, user_id: UUID) -> ModelKey | None:
+        return copy.deepcopy(self.rows.get(user_id))
+
+    async def save(self, key: ModelKey) -> ModelKey:
+        k = copy.deepcopy(key)
+        now = self.clock.now()
+        old = self.rows.get(k.user_id)
+        k.id, k.created_at = (old.id, old.created_at) if old else (k.id, now)
+        k.updated_at = now
+        self.rows[k.user_id] = k
+        return copy.deepcopy(k)
+
+    async def delete_for_user(self, user_id: UUID) -> None:
+        self.rows.pop(user_id, None)
+
+
 class MemoryUnitOfWork:
     def __init__(self, db: MemoryDatabase, clock: Clock, workspace_id: UUID | None) -> None:
         self.workspace_id = workspace_id
         self.users = MemoryUserRepository(db, clock)
         self.workspaces = MemoryWorkspaceRepository(db, clock)
         self.api_keys = MemoryApiKeyRepository(db, clock)
+        self.model_keys = MemoryModelKeyRepository(db, clock)
         self.areas = MemoryAreaRepository(db, clock, workspace_id)
         self.projects = MemoryProjectRepository(db, clock, workspace_id)
         self.labels = MemoryLabelRepository(db, clock, workspace_id)

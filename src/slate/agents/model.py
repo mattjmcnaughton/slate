@@ -1,17 +1,23 @@
-"""Which model the sidebar assistant runs on.
+"""Which model an assistant turn or background run uses.
 
-``AGENT_PROVIDER`` picks where model calls go: ``openrouter`` (``AGENT_MODEL`` is an
-OpenRouter id, routed only to zero-data-retention endpoints) or ``openai`` (the OpenAI
-API directly, with response storage off; an ``openai/`` prefix on the id is dropped).
-``AGENT_MODEL=stub`` is a deterministic test model that never leaves the process, and
-is refused when Slate is served from a public HTTPS origin.
+Slate is BYOK: there is no server key. Each call runs on the user's own key
+(``services/model_keys.py``), described by a ``ModelConfig``:
+
+- ``openrouter``: an OpenRouter id, routed only to zero-data-retention endpoints.
+- ``openai_compatible``: any ``base_url`` that speaks the OpenAI chat completions API
+  (api.openai.com/v1, a local gateway, another vendor).
+
+``AGENT_MODEL=stub`` is a deterministic test model that needs no key and never
+leaves the process; it is refused when Slate is served from a public HTTPS origin.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import AsyncIterator, Sequence
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -23,8 +29,11 @@ if TYPE_CHECKING:
 
 STUB = "stub"
 OPENROUTER = "openrouter"
-OPENAI = "openai"
-_KEY_NAMES = {OPENROUTER: "OPENROUTER_API_KEY", OPENAI: "OPENAI_API_KEY"}
+OPENAI_COMPATIBLE = "openai_compatible"
+PROVIDERS = (OPENROUTER, OPENAI_COMPATIBLE)
+OPENROUTER_URL = "https://openrouter.ai/api/v1"
+DEFAULT_MODEL = "openai/gpt-6-luna"
+DEFAULT_TRANSCRIBE_MODEL = "openai/gpt-4o-mini-transcribe"
 # Zero-data-retention endpoints only. A provider 5xx is retried, then OpenRouter
 # falls back to the next model (also ZDR-routed) instead of failing the turn.
 FALLBACK = "anthropic/claude-haiku-5.5"
@@ -32,67 +41,74 @@ ZDR: dict[str, Any] = {
     "openrouter_provider": {"zdr": True, "data_collection": "deny"},
     "max_retries": 2,
 }
-_cache: dict[tuple[str, str, str], Model] = {}
+_cache: dict[tuple[str, str, str, str], Model] = {}
 
 
 class AgentUnavailableError(Exception):
     """The assistant cannot run with this configuration; the message is safe to show."""
 
 
-def _openai_id(model_id: str) -> str:
-    return model_id.removeprefix("openai/")
+@dataclass(frozen=True)
+class ModelConfig:
+    """One user's model settings and decrypted key. The key never leaves this object."""
+
+    provider: str
+    model: str
+    api_key: str = field(repr=False)
+    base_url: str | None = None
+    transcribe_model: str = ""
+
+    @property
+    def url(self) -> str:
+        return OPENROUTER_URL if self.provider == OPENROUTER else (self.base_url or "")
 
 
-def resolve_model(provider: str, model_id: str, api_key: str, public_url: str = "") -> Model:
-    model_id = model_id.strip()
-    if not model_id:
-        raise AgentUnavailableError("The assistant is not configured (AGENT_MODEL).")
-    if model_id == STUB:
-        origin = urlsplit(public_url)
-        if origin.scheme == "https" and origin.hostname not in ("localhost", "127.0.0.1"):
-            raise AgentUnavailableError("AGENT_MODEL=stub is for tests only.")
-        return stub_model()
-    if provider not in _KEY_NAMES:
-        raise AgentUnavailableError(f"Unknown AGENT_PROVIDER {provider!r}.")
-    if not api_key:
-        raise AgentUnavailableError(f"The assistant is not configured ({_KEY_NAMES[provider]}).")
-    key = (provider, model_id, api_key)
+def stub_allowed(public_url: str) -> bool:
+    origin = urlsplit(public_url)
+    return not (origin.scheme == "https" and origin.hostname not in ("localhost", "127.0.0.1"))
+
+
+def resolve_model(config: ModelConfig) -> Model:
+    if config.provider not in PROVIDERS or not config.model.strip() or not config.api_key:
+        raise AgentUnavailableError("Add your AI key in Settings → Agents.")
+    digest = hashlib.sha256(config.api_key.encode()).hexdigest()
+    key = (config.provider, config.url, config.model, digest)
     model = _cache.get(key)
     if model is None:
-        if provider == OPENAI:
-            from pydantic_ai.models.openai import (
-                OpenAIResponsesModel,
-                OpenAIResponsesModelSettings,
-            )
+        if config.provider == OPENAI_COMPATIBLE:
+            from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
             from pydantic_ai.providers.openai import OpenAIProvider
 
-            model = OpenAIResponsesModel(
-                _openai_id(model_id),
-                provider=OpenAIProvider(api_key=api_key),
-                settings=OpenAIResponsesModelSettings(openai_store=False, max_retries=2),
+            model = OpenAIChatModel(
+                config.model,
+                provider=OpenAIProvider(base_url=config.url, api_key=config.api_key),
+                settings=OpenAIChatModelSettings(max_retries=2),
             )
         else:
             from pydantic_ai.models.openrouter import OpenRouterModel, OpenRouterModelSettings
             from pydantic_ai.providers.openrouter import OpenRouterProvider
 
             settings = OpenRouterModelSettings(**ZDR)
-            if model_id != FALLBACK:
+            if config.model != FALLBACK:
                 settings["openrouter_models"] = [FALLBACK]
             model = OpenRouterModel(
-                model_id, provider=OpenRouterProvider(api_key=api_key), settings=settings
+                config.model,
+                provider=OpenRouterProvider(api_key=config.api_key),
+                settings=settings,
             )
         _cache[key] = model
     return model
 
 
-def provider_label(provider: str, model_id: str) -> str:
-    if model_id == STUB:
+def provider_label(config: ModelConfig | None, stub: bool = False) -> str:
+    if stub:
         return "Test model (nothing leaves Slate)"
-    if not model_id:
-        return "Not configured"
-    if provider == OPENAI:
-        return f"{_openai_id(model_id)} through the OpenAI API, with response storage off"
-    return f"{model_id} through OpenRouter, zero-data-retention endpoints only"
+    if config is None:
+        return "No key: add your own in Settings"
+    if config.provider == OPENAI_COMPATIBLE:
+        host = urlsplit(config.url).hostname or config.url
+        return f"{config.model} at {host}, on your key"
+    return f"{config.model} through OpenRouter on your key, zero-data-retention endpoints only"
 
 
 # --- the stub -------------------------------------------------------------------------

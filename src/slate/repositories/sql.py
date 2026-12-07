@@ -25,6 +25,7 @@ from slate.domain import (
     Comment,
     ItemType,
     Label,
+    ModelKey,
     PendingChange,
     PendingStatus,
     Project,
@@ -43,6 +44,7 @@ from slate.models import (
     CommentRow,
     ItemTypeRow,
     LabelRow,
+    ModelKeyRow,
     PendingChangeRow,
     ProjectRow,
     TaskLabelRow,
@@ -761,6 +763,50 @@ class SqlWorkspaceRepository:
         return self._entity(row)
 
 
+_MODEL_KEY_FIELDS = (
+    "id",
+    "user_id",
+    "provider",
+    "base_url",
+    "model",
+    "transcribe_model",
+    "ciphertext",
+    "hint",
+    "created_at",
+    "updated_at",
+)
+
+
+class SqlModelKeyRepository:
+    def __init__(self, session: AsyncSession, clock: Clock) -> None:
+        self.s = session
+        self.clock = clock
+
+    async def _row(self, user_id: UUID) -> ModelKeyRow | None:
+        q = select(ModelKeyRow).where(ModelKeyRow.user_id == user_id)
+        return (await self.s.execute(q)).scalar_one_or_none()
+
+    async def get_for_user(self, user_id: UUID) -> ModelKey | None:
+        row = await self._row(user_id)
+        return ModelKey(**{f: getattr(row, f) for f in _MODEL_KEY_FIELDS}) if row else None
+
+    async def save(self, key: ModelKey) -> ModelKey:
+        now = self.clock.now()
+        row = await self._row(key.user_id)
+        if row is None:
+            row = ModelKeyRow(id=key.id, user_id=key.user_id, created_at=now)
+            self.s.add(row)
+        for f in ("provider", "base_url", "model", "transcribe_model", "ciphertext", "hint"):
+            setattr(row, f, getattr(key, f))
+        row.updated_at = now
+        await self.s.flush()
+        return ModelKey(**{f: getattr(row, f) for f in _MODEL_KEY_FIELDS})
+
+    async def delete_for_user(self, user_id: UUID) -> None:
+        await self.s.execute(delete(ModelKeyRow).where(ModelKeyRow.user_id == user_id))
+        await self.s.flush()
+
+
 class SqlApiKeyRepository:
     def __init__(self, session: AsyncSession, clock: Clock) -> None:
         self.s = session
@@ -829,6 +875,7 @@ class SqlUnitOfWork:
         self.users = SqlUserRepository(s, c)
         self.workspaces = SqlWorkspaceRepository(s, c)
         self.api_keys = SqlApiKeyRepository(s, c)
+        self.model_keys = SqlModelKeyRepository(s, c)
         self.areas = SqlAreaRepository(s, c, ws)
         self.projects = SqlProjectRepository(s, c, ws)
         self.labels = SqlLabelRepository(s, c, ws)

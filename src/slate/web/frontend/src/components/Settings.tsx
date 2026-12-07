@@ -33,6 +33,7 @@ import {
   typeIcon,
 } from "./ItemType";
 import { Markdown } from "./Markdown";
+import { ModelKeySection } from "./ModelKey";
 import { signOut } from "./Palette";
 import { ModeSeg, modeDoes } from "./Review";
 import { IconBack, IconPlus, StatusIcon } from "./icons";
@@ -523,6 +524,10 @@ function AgentsTab() {
           .
         </p>
 
+        <div className="mt-5">
+          <ModelKeySection />
+        </div>
+
         <section className="border-b border-line py-5">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <div className="min-w-[200px] flex-1">
@@ -563,9 +568,11 @@ function AgentsTab() {
               ? ""
               : !s.enabled
                 ? "Off. The capture box still files what you type; nothing goes to a model."
-                : s.mode === "suggest"
-                  ? "Suggests changes in the conversation and waits. Nothing changes until you apply it."
-                  : "Applies changes at once. Deletes still wait for you."}
+                : s.has_model_key === false
+                  ? "On, but there is no AI key yet. Add one above; until then the capture box files what you type."
+                  : s.mode === "suggest"
+                    ? "Suggests changes in the conversation and waits. Nothing changes until you apply it."
+                    : "Applies changes at once. Deletes still wait for you."}
           </p>
           {s && (
             <p className="mt-2 text-meta text-ink3">
@@ -612,22 +619,16 @@ function AgentsTab() {
             </div>
           </section>
         ))}
+        {s?.has_model_key === false && agents.data && agents.data.length > 0 && (
+          <p className="pt-4 text-meta text-ink3">
+            Background agents use your AI key. Triage won't run until you add one.
+          </p>
+        )}
         {agents.data && agents.data.length === 0 && (
           <p className="py-5 text-ui text-ink3">
             Background agents (duplicate detection, triage) are not available on this server yet.
           </p>
         )}
-
-        <div className="mt-6 flex flex-wrap items-center gap-4 rounded-lg border border-line px-4 py-3">
-          <div className="min-w-[200px] flex-1">
-            <div className="text-ui font-semibold">Model provider</div>
-            <div className="text-meta text-ink3">
-              Messages, item text, images, and voice memos go to this provider. Audio is transcribed
-              and not kept. Set by the server.
-            </div>
-          </div>
-          <span className="chip text-ui">{s?.provider ?? "…"}</span>
-        </div>
       </div>
     </div>
   );

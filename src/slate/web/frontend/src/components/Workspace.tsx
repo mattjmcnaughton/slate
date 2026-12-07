@@ -11,6 +11,7 @@ import {
   useAreas,
   useItemTypes,
   useMe,
+  useNeedsKey,
   usePendingChanges,
   useProjects,
 } from "../lib/queries";
@@ -299,7 +300,7 @@ const SUGGESTIONS = [
 ];
 
 /** A fresh day: the date, where things stand in one sentence, and a few ways to start. */
-function Welcome({ agentOn }: { agentOn: boolean }) {
+function Welcome({ agentOn, needsKey }: { agentOn: boolean; needsKey: boolean }) {
   const agenda = useAgenda().data;
   const waiting = useWaiting();
   const go = useGo();
@@ -335,7 +336,9 @@ function Welcome({ agentOn }: { agentOn: boolean }) {
             <span className="skel block h-4 w-full max-w-80" />
           )}
         </p>
-        {agentOn ? (
+        {needsKey ? (
+          <KeyPrompt />
+        ) : agentOn ? (
           <ul className="mt-4">
             {SUGGESTIONS.map((s) => (
               <li key={s}>
@@ -360,10 +363,35 @@ function Welcome({ agentOn }: { agentOn: boolean }) {
   );
 }
 
+/** The agent is on but has no key: say so once, and where to add it. Typing still files items. */
+export function KeyPrompt({ docked }: { docked?: boolean }) {
+  const go = useGo();
+  return (
+    <p
+      className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-ui text-ink2 ${
+        docked ? "mb-2 px-1" : "mt-4"
+      }`}
+    >
+      <span>
+        <span className="caret mr-2" aria-hidden />
+        Add your AI key to talk to the agent. Until then, what you type is filed as written.
+      </span>
+      <button
+        type="button"
+        onClick={() => go("/settings/agents")}
+        className="-my-2 inline-flex min-h-[44px] items-center font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink desk:min-h-0"
+      >
+        Add a key in Settings
+      </button>
+    </p>
+  );
+}
+
 /** The agent: the conversation above, the slate docked below. The slate never moves. */
 function AgentColumn({ beside, phone }: { beside: boolean; phone: boolean }) {
   const { exchanges, loading } = useConversation();
   const settings = useAgentSettings().data;
+  const needsKey = useNeedsKey();
   const qc = useQueryClient();
   const setByHand = useDesk((s) => s.setByHand);
   const busy = exchanges.some((x) => x.streaming);
@@ -411,9 +439,10 @@ function AgentColumn({ beside, phone }: { beside: boolean; phone: boolean }) {
       ) : loading ? (
         <div className="flex-1" />
       ) : (
-        <Welcome agentOn={settings?.enabled !== false} />
+        <Welcome agentOn={settings?.enabled !== false} needsKey={needsKey} />
       )}
       <div className="mx-auto w-full max-w-[680px] shrink-0 px-3 pb-3 desk:px-6 desk:pb-5">
+        {needsKey && exchanges.length > 0 && <KeyPrompt docked />}
         <Composer autoFocus={!beside && !phone} />
       </div>
     </section>

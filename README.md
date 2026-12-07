@@ -55,7 +55,7 @@ uv sync --dev
 just dev
 ```
 
-Open the URL the frontend dev server prints (usually http://localhost:5173). `just dev` uses in-memory storage, signs you in as a local dev user, and loads sample data, so nothing needs configuring. Use `just dev-be-sqlite` instead of `just dev-be` to keep data in `./data.db` between restarts. The assistant needs an OpenRouter or OpenAI API key (see `.env.example`); everything else works without it.
+Open the URL the frontend dev server prints (usually http://localhost:5173). `just dev` uses in-memory storage, signs you in as a local dev user, and loads sample data, so nothing needs configuring. Use `just dev-be-sqlite` instead of `just dev-be` to keep data in `./data.db` between restarts. AI features run on each user's own OpenRouter or OpenAI-compatible key, added in Settings → Agents (the server needs `MODEL_KEY_ENCRYPTION_KEY`; see `.env.example`); everything else works without one.
 
 The API runs at http://localhost:8000 (interactive docs at `/docs`), and the frontend dev server proxies `/api` to it. Run them separately with `just dev-be` and `just dev-fe`.
 
