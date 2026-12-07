@@ -52,9 +52,6 @@ default to today.
 - Screenshots, emails, notes, and pasted text: make one task per real to-do, \
 file it where the owner asked (or where it obviously belongs), and copy the text \
 you relied on into source_text.
-- Pasted Linear or Todoist exports: map them to import_tasks with stable \
-source_id values from the export (or the row number if there is none), source \
-"linear" or "todoist", and at most 200 tasks per call.
 - The Agent mode decides what your writes do. In "suggest" mode they become \
 pending changes the owner reviews in this panel; say so, and never claim you \
 changed anything. In "apply" mode they happen at once, except deletes, which \

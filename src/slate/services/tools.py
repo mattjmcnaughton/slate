@@ -42,15 +42,6 @@ from slate.domain import (
 )
 from slate.dtos import tools as t
 from slate.repositories.base import NotFoundError
-from slate.services.importer import (
-    ImportArea,
-    ImportBatch,
-    ImportComment,
-    ImportLabel,
-    ImportProject,
-    ImportTask,
-    run_import,
-)
 from slate.services.tasks import TaskService, ValidationError
 
 if TYPE_CHECKING:
@@ -426,45 +417,6 @@ def _drafts_named(label: str) -> Callable[..., Awaitable[list[Draft]]]:
     return drafts
 
 
-# --- writes: import ------------------------------------------------------------------------
-
-
-def _batch(a: t.ImportTasks) -> ImportBatch:
-    return ImportBatch(
-        source=a.source,
-        areas=[ImportArea(**x.model_dump()) for x in a.areas],
-        projects=[ImportProject(**x.model_dump()) for x in a.projects],
-        labels=[ImportLabel(**x.model_dump()) for x in a.labels],
-        tasks=[
-            ImportTask(
-                **x.model_dump(exclude={"comments"}),
-                comments=[ImportComment(**c.model_dump()) for c in x.comments],
-            )
-            for x in a.tasks
-        ],
-    )
-
-
-async def import_tasks(svc: TaskService, a: t.ImportTasks) -> t.WriteResult:
-    report = await run_import(svc, _batch(a))
-    created = sum(report.created.values())
-    updated = sum(report.updated.values())
-    summary = f"Imported from {a.source}: {created} created, {updated} updated"
-    if report.warnings:
-        summary += f"; {len(report.warnings)} warning(s): " + "; ".join(report.warnings[:5])
-    detail = {f"created_{k}": v for k, v in report.created.items()}
-    detail |= {f"updated_{k}": v for k, v in report.updated.items()}
-    return t.WriteResult(outcome="applied", summary=summary, detail=detail)
-
-
-async def _drafts_import(svc: TaskService, a: t.ImportTasks) -> list[Draft]:
-    parts = [f"{len(a.tasks)} task(s)"]
-    for name, items in (("project", a.projects), ("area", a.areas), ("label", a.labels)):
-        if items:
-            parts.append(f"{len(items)} {name}(s)")
-    return [(f"Import from {a.source}: " + ", ".join(parts), a)]
-
-
 async def _same(svc: TaskService, a: Any) -> Any:
     return a
 
@@ -582,17 +534,6 @@ CATALOG: tuple[CatalogTool, ...] = (
         _save_named("labels", Label, "label"),
         lambda svc, a: _prepare_named("labels", svc, a),
         _drafts_named("label"),
-    ),
-    CatalogTool(
-        "import_tasks",
-        "write",
-        "Import areas, projects, labels, and tasks (with comments) from another tool, such as "
-        "a pasted Linear or Todoist export. Every record needs a stable source_id; re-running "
-        "updates records instead of duplicating them. Send at most about 200 tasks per call.",
-        t.ImportTasks,
-        import_tasks,
-        _same,
-        _drafts_import,
     ),
 )
 

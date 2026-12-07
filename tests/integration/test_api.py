@@ -206,32 +206,6 @@ def test_task_lifecycle_by_key(client):
     assert client.get("/api/tasks/SLT-999", headers=agent).status_code == 404
 
 
-def test_import_endpoint_is_idempotent(client):
-    _sign_in(client)
-    agent = _key(client)
-    payload = {
-        "source": "linear",
-        "areas": [{"source_id": "team-1", "name": "Work"}],
-        "projects": [{"source_id": "p-1", "name": "Launch", "area_source_id": "team-1"}],
-        "tasks": [
-            {
-                "source_id": "ENG-1",
-                "title": "Ship it",
-                "project_source_id": "p-1",
-                "status": "in_progress",
-                "created_at": "2025-01-02T03:04:05Z",
-                "comments": [{"source_id": "c1", "body": "go"}],
-            }
-        ],
-    }
-    first = client.post("/api/import", json=payload, headers=agent).json()
-    second = client.post("/api/import", json=payload, headers=agent).json()
-    assert first["created"] == {"areas": 1, "projects": 1, "tasks": 1, "comments": 1}
-    assert second["created"] == {}
-    tasks = client.get("/api/tasks", headers=agent).json()
-    assert len(tasks) == 1 and tasks[0]["created_at"].startswith("2025-01-02T03:04:05")
-
-
 def test_demo_seed_gives_a_full_today():
     container = _container()
     with _client(container) as client:

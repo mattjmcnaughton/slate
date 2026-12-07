@@ -201,8 +201,6 @@ class TaskOut(Model):
     comment_count: int = 0
     subtask_count: int = 0
     open_subtask_count: int = 0
-    source: str | None
-    source_id: str | None
     created_at: datetime
     updated_at: datetime
 
@@ -294,69 +292,3 @@ class AgendaOut(Model):
     today: date
     overdue: list[TaskOut]
     days: list[AgendaDayOut]
-
-
-# --- import ----------------------------------------------------------------------
-
-
-class ImportCommentIn(Model):
-    source_id: str
-    body: str
-    created_at: datetime | None = None
-
-
-class ImportAreaIn(Model):
-    source_id: str
-    name: str
-    color: str | None = None
-    position: int = 0
-
-
-class ImportProjectIn(Model):
-    source_id: str
-    name: str
-    area_source_id: str | None = None
-    status: ProjectStatus = ProjectStatus.ACTIVE
-    description: str = ""
-    target_date: date | None = None
-    created_at: datetime | None = None
-
-
-class ImportLabelIn(Model):
-    source_id: str
-    name: str
-    color: str | None = None
-
-
-class ImportTaskIn(Model):
-    source_id: str
-    title: str
-    description: str = ""
-    status: TaskStatus = TaskStatus.TODO
-    priority: int = Field(default=0, ge=0, le=4, description="0 none, 1 urgent ... 4 low")
-    project_source_id: str | None = None
-    area_source_id: str | None = None
-    parent_source_id: str | None = None
-    label_source_ids: list[str] = []
-    due_date: date | None = None
-    due_time: time | None = None
-    repeat: str | None = Field(
-        default=None, description="Free-text repeat rule, such as Todoist's due.string."
-    )
-    created_at: datetime | None = None
-    completed_at: datetime | None = None
-    comments: list[ImportCommentIn] = []
-
-
-class ImportIn(Model):
-    source: str = Field(min_length=1, max_length=32, description="Such as 'todoist' or 'linear'.")
-    areas: list[ImportAreaIn] = []
-    projects: list[ImportProjectIn] = []
-    labels: list[ImportLabelIn] = []
-    tasks: list[ImportTaskIn] = []
-
-
-class ImportOut(Model):
-    created: dict[str, int]
-    updated: dict[str, int]
-    warnings: list[str]

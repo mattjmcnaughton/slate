@@ -75,8 +75,6 @@ class Area:
     name: str
     color: str = "#6b7280"
     position: int = 0
-    source: str | None = None
-    source_id: str | None = None
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None
@@ -92,8 +90,6 @@ class Project:
     target_date: date | None = None
     color: str | None = None
     position: int = 0
-    source: str | None = None
-    source_id: str | None = None
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None
@@ -104,8 +100,6 @@ class Project:
 class Label:
     name: str
     color: str = "#6b7280"
-    source: str | None = None
-    source_id: str | None = None
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None
@@ -128,8 +122,6 @@ class Task:
     completed_at: datetime | None = None
     label_ids: list[UUID] = field(default_factory=list)
     position: int = 0
-    source: str | None = None
-    source_id: str | None = None
     number: int | None = None  # per workspace; the key is SLT-<number>
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
@@ -149,8 +141,6 @@ class Task:
 class Comment:
     task_id: UUID
     body: str
-    source: str | None = None
-    source_id: str | None = None
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None

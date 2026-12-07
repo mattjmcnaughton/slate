@@ -30,7 +30,6 @@ const TOOL_LABELS: Record<string, string> = {
   save_project: "Saved a project",
   save_area: "Saved an area",
   save_label: "Saved a label",
-  import_tasks: "Imported tasks",
 };
 
 interface ToolLine {
@@ -578,7 +577,6 @@ const APPLIED_LABELS: Record<string, string> = {
   save_project: "Project",
   save_area: "Area",
   save_label: "Label",
-  import_tasks: "Imported",
 };
 
 function AppliedCard({ a }: { a: AppliedEvent }) {

@@ -26,7 +26,6 @@ CATALOG = {
     "save_project",
     "save_area",
     "save_label",
-    "import_tasks",
 }
 
 

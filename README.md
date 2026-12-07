@@ -16,7 +16,6 @@ Signing in to the hosted app is limited to an allowlist of email addresses. To t
 - **Recurring tasks** with Todoist-style rules such as `every tue` or `every! 3 days`.
 - **Keyboard everywhere**: `C` to add, `J`/`K` to move, `G T` for Today, `Ctrl+K` for the command palette, `?` for every shortcut. Light and dark themes.
 - **An assistant that drafts, you decide.** Ask the sidebar assistant (`Ctrl+J`) to triage, reschedule, or turn a screenshot into tasks. Its writes land as Pending changes you apply or dismiss. AI clients such as Claude Code connect to the same tools over MCP at `/mcp`.
-- **Bring your data**: a bulk import API (`POST /api/import`) moves areas, projects, labels, tasks, and comments over from Linear and Todoist.
 
 ## Screenshots
 

@@ -19,7 +19,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, WithJsonSchema
 
 from slate.domain import ProjectStatus, TaskStatus
-from slate.dtos import ImportIn
 
 
 class UntrustedMark:
@@ -223,9 +222,3 @@ class SaveLabel(In):
     id: UUID | None = Field(default=None, description="Omit to create.")
     name: str | None = Field(default=None, min_length=1, max_length=100)
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
-
-
-class ImportTasks(ImportIn):
-    """Same shape as POST /api/import. Records are keyed by (source, source_id)."""
-
-    model_config = ConfigDict(extra="forbid")

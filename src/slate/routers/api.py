@@ -26,8 +26,6 @@ from slate.dtos import (
     CommentOut,
     CompleteOut,
     GhostOut,
-    ImportIn,
-    ImportOut,
     LabelIn,
     LabelOut,
     LabelPatch,
@@ -49,15 +47,6 @@ from slate.dtos import (
 from slate.repositories.base import NotFoundError
 from slate.services.accounts import issue_key, revoke_key
 from slate.services.agenda import build_agenda, project_progress
-from slate.services.importer import (
-    ImportArea,
-    ImportBatch,
-    ImportComment,
-    ImportLabel,
-    ImportProject,
-    ImportTask,
-    run_import,
-)
 from slate.services.tasks import TaskService, ValidationError
 
 ERRORS: dict[int | str, dict] = {
@@ -616,26 +605,3 @@ async def parse(body: ParseIn, svc: ServiceDep) -> ParseOut:
             for t in r.tokens
         ],
     )
-
-
-# --- import ---------------------------------------------------------------------------------
-
-
-@router.post("/import", response_model=ImportOut, tags=["import"])
-async def import_batch(body: ImportIn, svc: ServiceDep) -> ImportOut:
-    """Idempotent bulk upsert keyed by (source, source_id) within your workspace. Safe to re-run."""
-    batch = ImportBatch(
-        source=body.source,
-        areas=[ImportArea(**a.model_dump()) for a in body.areas],
-        projects=[ImportProject(**p.model_dump()) for p in body.projects],
-        labels=[ImportLabel(**lb.model_dump()) for lb in body.labels],
-        tasks=[
-            ImportTask(
-                **t.model_dump(exclude={"comments"}),
-                comments=[ImportComment(**c.model_dump()) for c in t.comments],
-            )
-            for t in body.tasks
-        ],
-    )
-    report = await _not_found(run_import, svc, batch)
-    return ImportOut(created=report.created, updated=report.updated, warnings=report.warnings)

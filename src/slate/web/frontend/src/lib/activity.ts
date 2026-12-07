@@ -60,8 +60,6 @@ export function describeActivity(a: Activity, lookups: Lookups): string {
   switch (a.kind) {
     case "created":
       return "Created the task";
-    case "imported":
-      return `Imported${d.source ? ` from ${String(d.source)}` : ""}`;
     case "completed":
       return "Completed";
     case "reopened":

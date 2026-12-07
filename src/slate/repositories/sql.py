@@ -72,7 +72,7 @@ _SIMPLE = {
     "comments": (CommentRow, Comment, ("task_id", "body")),
 }
 
-_COMMON = ("id", "workspace_id", "source", "source_id", "created_at", "updated_at")
+_COMMON = ("id", "workspace_id", "created_at", "updated_at")
 
 
 def _to_entity(name: str, row: Any) -> Any:
@@ -85,7 +85,7 @@ def _to_entity(name: str, row: Any) -> Any:
 
 def _fill_row(name: str, row: Any, e: Any) -> None:
     _, _, fields = _SIMPLE[name]
-    for f in (*fields, "source", "source_id"):
+    for f in fields:
         setattr(row, f, getattr(e, f))
     if name == "projects":
         row.status = str(e.status)
@@ -121,8 +121,6 @@ def _task_to_entity(row: TaskRow, label_ids: list[UUID]) -> Task:
         completed_at=row.completed_at,
         label_ids=sorted(label_ids),
         position=row.position,
-        source=row.source,
-        source_id=row.source_id,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -141,8 +139,6 @@ def _fill_task_row(row: TaskRow, t: Task) -> None:
         "completed_runs",
         "completed_at",
         "position",
-        "source",
-        "source_id",
     ):
         setattr(row, f, getattr(t, f))
     row.status = str(t.status)
@@ -185,18 +181,7 @@ class _SqlRepo(_Owned):
         row = await self._row(id)
         return _to_entity(self.name, row) if row else None
 
-    async def get_by_source(self, source: str, source_id: str) -> Any:
-        q = select(self.row_cls).where(
-            self.row_cls.workspace_id == self.ws,
-            self.row_cls.source == source,
-            self.row_cls.source_id == source_id,
-        )
-        row = (await self.s.execute(q)).scalar_one_or_none()
-        return _to_entity(self.name, row) if row else None
-
     async def add(self, entity: Any) -> Any:
-        if entity.source and await self.get_by_source(entity.source, entity.source_id):
-            raise ValueError(f"duplicate {self.name} source {entity.source}:{entity.source_id}")
         now = self.clock.now()
         row = self.row_cls(id=entity.id, workspace_id=self.ws)
         _fill_row(self.name, row, entity)
@@ -342,10 +327,6 @@ class SqlTaskRepository(_Owned):
         row = await self._one(TaskRow.number == number)
         return await self._entity(row) if row else None
 
-    async def get_by_source(self, source: str, source_id: str) -> Task | None:
-        row = await self._one(TaskRow.source == source, TaskRow.source_id == source_id)
-        return await self._entity(row) if row else None
-
     async def _next_number(self) -> int:
         # One UPDATE ... RETURNING: concurrent creates in a workspace serialize on
         # the workspace row, so numbers are never handed out twice.
@@ -358,8 +339,6 @@ class SqlTaskRepository(_Owned):
         return (await self.s.execute(q)).scalar_one() - 1
 
     async def add(self, entity: Task) -> Task:
-        if entity.source and await self.get_by_source(entity.source, entity.source_id or ""):
-            raise ValueError(f"duplicate tasks source {entity.source}:{entity.source_id}")
         now = self.clock.now()
         row = TaskRow(id=entity.id, workspace_id=self.ws, number=await self._next_number())
         _fill_task_row(row, entity)

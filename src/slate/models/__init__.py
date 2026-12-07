@@ -62,7 +62,6 @@ def _owned(table: str, *extra: Any) -> tuple:
     """Constraints every workspace-owned table shares."""
     return (
         UniqueConstraint("id", "workspace_id", name=f"uq_{table}_id_workspace"),
-        UniqueConstraint("workspace_id", "source", "source_id", name=f"uq_{table}_source"),
         *extra,
     )
 
@@ -122,8 +121,6 @@ class OwnedMixin:
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
     )
-    source: Mapped[str | None] = mapped_column(String(32))
-    source_id: Mapped[str | None] = mapped_column(String(128))
 
 
 class AreaRow(OwnedMixin, Base):

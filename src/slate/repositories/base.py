@@ -44,7 +44,6 @@ class NotFoundError(LookupError):
 
 class EntityRepository[T](Protocol):
     async def get(self, id: UUID) -> T | None: ...
-    async def get_by_source(self, source: str, source_id: str) -> T | None: ...
     async def add(self, entity: T) -> T:
         """Insert into this workspace and return the entity with timestamps set.
 

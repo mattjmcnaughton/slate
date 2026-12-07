@@ -80,17 +80,8 @@ class _Repo[T](_Owned):
         row = self._row(id)
         return copy.deepcopy(row) if row is not None else None
 
-    async def get_by_source(self, source: str, source_id: str) -> T | None:
-        for row in self.mine(self.name):
-            if row.source == source and row.source_id == source_id:
-                return copy.deepcopy(row)
-        return None
-
     async def add(self, entity: T) -> T:
         e: Any = copy.deepcopy(entity)
-        source = getattr(e, "source", None)
-        if source and await self.get_by_source(source, e.source_id):
-            raise ValueError(f"duplicate {self.name} source {source}:{e.source_id}")
         if e.id in self.rows:
             raise ValueError(f"duplicate {self.name} id {e.id}")
         now = self.clock.now()

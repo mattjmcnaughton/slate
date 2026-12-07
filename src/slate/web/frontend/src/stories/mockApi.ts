@@ -84,8 +84,6 @@ function task(id: number, title: string, extra: Partial<Task> = {}): Task {
     comment_count: 0,
     subtask_count: 0,
     open_subtask_count: 0,
-    source: null,
-    source_id: null,
     created_at: ago(24 * 5 + id),
     updated_at: ago(id),
     ...extra,

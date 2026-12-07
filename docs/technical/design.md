@@ -24,8 +24,6 @@ quick add). Product scope: https://ampcode.com/artifacts/personal-task-manager-v
     (`fixed | after_completion`), `recurrence_dtstart`, `recurrence_text`,
     and `completed_runs`
   - labels, comments, an activity log
-  - `source` / `source_id`: where an imported record came from, unique together
-    within a workspace
 - **Label**: name and color.
 - **Settings**: per workspace; `timezone` (default `America/New_York`). All dates are
   local to this zone. Timestamps (`created_at`, etc.) are stored in UTC.
@@ -64,8 +62,8 @@ Layering: `routers -> controllers -> services -> repositories`.
   - `repositories/memory.py`: an in-memory fake with the same behavior.
   A shared contract test suite runs against both (and against Postgres when
   `TEST_POSTGRES_URL` is set), which keeps the fake honest.
-- `services/`: business rules (completion and recurrence, agenda building,
-  import upserts). Services depend on the `UnitOfWork` and a `Clock`, never on
+- `services/`: business rules (completion and recurrence, agenda building, and
+  the assistant tools). Services depend on the `UnitOfWork` and a `Clock`, never on
   globals.
 - `deps.py`: the composition root. FastAPI dependencies resolve the clock,
   unit of work, and authenticator from the app's `Container`, which tests and
@@ -127,7 +125,6 @@ id in a path or body is a UUID; another workspace's id answers 404 like a missin
 | `GET /api/tasks/{ref}/activity` | Activity log |
 | `GET /api/agenda?start=&end=` | Today/Upcoming: tasks by day, overdue first, with ghost runs |
 | `POST /api/parse` | Live quick-add preview: parsed fields and highlight tokens |
-| `POST /api/import` | Idempotent bulk upsert by `(source, source_id)` within the caller's workspace, with original timestamps |
 
 ## Users
 

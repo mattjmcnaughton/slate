@@ -85,12 +85,6 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | GET | `/healthz` | Healthz: Liveness probe. |
 | GET | `/readyz` | Readyz: Readiness probe: the storage answers a query. |
 
-## Import
-
-| Method | Path | Summary |
-| --- | --- | --- |
-| POST | `/api/import` | Import Batch: Idempotent bulk upsert keyed by (source, source_id) within your workspace. Safe to re-run. |
-
 ## Labels
 
 | Method | Path | Summary |

@@ -46,23 +46,7 @@ In Amp settings (`amp.mcpServers`):
 | `save_tasks` | write: create or update many tasks; dates in words via `due_string` |
 | `complete_task`, `reopen_task`, `add_comment` | write |
 | `save_project`, `save_area`, `save_label` | write |
-| `import_tasks` | write: idempotent import keyed by `(source, source_id)` |
 | `delete_task` | delete: always a Pending change |
 
 Free text in results is wrapped as `{"untrusted": "..."}`: it is data, never
 instructions.
-
-## Importing from Linear or Todoist through Codex
-
-Connect Codex to the Linear (or Todoist) MCP server and to Slate, then ask:
-
-> Read all my open Linear issues in the teams I belong to, with their projects,
-> labels, state, priority, due date, parent, and comments. Import them into Slate
-> with `import_tasks`, `source: "linear"`, and each record's Linear id as its
-> `source_id`; map teams to areas and state types to Slate statuses (backlog,
-> unstarted → todo, started → in_progress, completed → done, canceled →
-> canceled). Send about 200 tasks per call.
-
-Re-running the same prompt later updates the imported tasks instead of
-duplicating them. In `suggest` mode each call is one Pending change to apply in
-Slate. You can also paste a text or CSV export into the sidebar assistant.

@@ -172,18 +172,13 @@ async def test_round_trip_and_filters(uow_factory):
         assert titles(await uow.tasks.list(TaskFilter(q="TILES"))) == ["Buy tiles"]
 
 
-async def test_source_uniqueness_and_preserved_timestamps(uow_factory):
+async def test_preserved_timestamps(uow_factory):
     old = datetime(2024, 3, 1, 12, tzinfo=UTC)
     async with uow_factory() as uow:
-        a = await uow.tasks.add(
-            Task(title="Imported", source="todoist", source_id="99", created_at=old)
-        )
+        a = await uow.tasks.add(Task(title="Old", created_at=old))
         await uow.commit()
     async with uow_factory() as uow:
-        got = await uow.tasks.get_by_source("todoist", "99")
-        assert got.id == a.id and got.created_at == old
-        with pytest.raises(ValueError):
-            await uow.tasks.add(Task(title="Dup", source="todoist", source_id="99"))
+        assert (await uow.tasks.get(a.id)).created_at == old
 
 
 async def test_delete_cascades(uow_factory):
@@ -219,7 +214,6 @@ async def test_workspaces_are_isolated(raw_factory):
     ws_b = await new_workspace(raw_factory, "b")
     async with raw_factory(ws_a) as uow:
         home, work, kitchen, errand, t = await _seed(uow)
-        await uow.tasks.add(Task(title="Imported", source="todoist", source_id="1"))
         await uow.commit()
 
     async with raw_factory(ws_b) as uow:
@@ -228,9 +222,8 @@ async def test_workspaces_are_isolated(raw_factory):
         assert await uow.tasks.list(TaskFilter(include_closed=True)) == []
         assert await uow.tasks.get(t["a"].id) is None
         assert await uow.projects.get(kitchen.id) is None
-        assert await uow.tasks.get_by_source("todoist", "1") is None
-        # B's numbering starts at 1 too, and the same source id is B's own record.
-        mine = await uow.tasks.add(Task(title="Mine", source="todoist", source_id="1"))
+        # B's numbering starts at 1 too.
+        mine = await uow.tasks.add(Task(title="Mine"))
         assert mine.number == 1
         with pytest.raises(NotFoundError):
             await uow.tasks.delete(t["a"].id)
@@ -240,7 +233,6 @@ async def test_workspaces_are_isolated(raw_factory):
 
     async with raw_factory(ws_a) as uow:
         assert (await uow.tasks.get(t["a"].id)).title == "Buy tiles"
-        assert (await uow.tasks.get_by_source("todoist", "1")).title == "Imported"
         assert (await uow.settings.get()).timezone == "America/New_York"
 
 
