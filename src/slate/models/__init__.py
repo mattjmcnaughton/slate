@@ -99,6 +99,7 @@ class WorkspaceRow(Base):
     agent_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     agent_mode: Mapped[str] = mapped_column(String(16), default="suggest")
     agent_instructions: Mapped[str] = mapped_column(Text, default="")
+    background_agents: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(TS)
 
 
@@ -265,6 +266,7 @@ class PendingChangeRow(Base):
     status: Mapped[str] = mapped_column(String(16))
     error: Mapped[str | None] = mapped_column(Text)
     result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    detail: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(TS)
     resolved_at: Mapped[datetime | None] = mapped_column(TS)
 

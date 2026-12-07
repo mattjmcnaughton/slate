@@ -131,8 +131,9 @@ class PendingChangeRepository(Protocol):
         """Oldest first."""
         ...
 
-    async def resolve(self, change: PendingChange) -> bool:
-        """Set status, error, result, and input if still pending; False otherwise."""
+    async def resolve(self, change: PendingChange, expect: PendingStatus | None = None) -> bool:
+        """Set status, error, result, input, and detail if its status is still
+        ``expect`` (default pending); False otherwise."""
         ...
 
 
@@ -155,6 +156,7 @@ class UserRepository(Protocol):
 class WorkspaceRepository(Protocol):
     async def get(self, id: UUID) -> Workspace | None: ...
     async def for_owner(self, user_id: UUID) -> Workspace | None: ...
+    async def list(self) -> builtins.list[Workspace]: ...
     async def add(self, workspace: Workspace) -> Workspace:
         """Insert the workspace with the default item types (``default_item_types``)."""
         ...

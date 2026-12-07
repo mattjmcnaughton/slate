@@ -531,6 +531,7 @@ class SqlSettingsRepository(_Owned):
             agent_enabled=bool(row.agent_enabled),
             agent_mode=AgentMode(row.agent_mode or "suggest"),
             agent_instructions=row.agent_instructions or "",
+            background_agents=dict(row.background_agents or {}),
         )
 
     async def save(self, settings: Settings) -> Settings:
@@ -541,6 +542,7 @@ class SqlSettingsRepository(_Owned):
         row.agent_enabled = settings.agent_enabled
         row.agent_mode = str(settings.agent_mode)
         row.agent_instructions = settings.agent_instructions
+        row.background_agents = dict(settings.background_agents)
         await self.s.flush()
         return settings
 
@@ -559,6 +561,7 @@ class SqlPendingChangeRepository(_Owned):
             status=PendingStatus(r.status),
             error=r.error,
             result=r.result,
+            detail=r.detail,
             created_at=r.created_at,
             resolved_at=r.resolved_at,
         )
@@ -575,6 +578,7 @@ class SqlPendingChangeRepository(_Owned):
             status=str(change.status),
             error=change.error,
             result=change.result,
+            detail=change.detail,
             created_at=change.created_at or self.clock.now(),
             resolved_at=change.resolved_at,
         )
@@ -596,20 +600,21 @@ class SqlPendingChangeRepository(_Owned):
         q = q.order_by(PendingChangeRow.created_at, PendingChangeRow.id)
         return [self._entity(r) for r in (await self.s.execute(q)).scalars()]
 
-    async def resolve(self, change: PendingChange) -> bool:
-        """Move a pending change to its final status; False if it was no longer pending."""
+    async def resolve(self, change: PendingChange, expect: PendingStatus | None = None) -> bool:
+        """Move a change on from ``expect`` (default pending); False if it was not there."""
         q = (
             update(PendingChangeRow)
             .where(
                 PendingChangeRow.id == change.id,
                 PendingChangeRow.workspace_id == self.ws,
-                PendingChangeRow.status == str(PendingStatus.PENDING),
+                PendingChangeRow.status == str(expect or PendingStatus.PENDING),
             )
             .values(
                 status=str(change.status),
                 error=change.error,
                 result=change.result,
                 input=change.input,
+                detail=change.detail,
                 resolved_at=self.clock.now(),
             )
         )
@@ -726,6 +731,10 @@ class SqlWorkspaceRepository:
         q = select(WorkspaceRow).where(WorkspaceRow.owner_id == user_id)
         row = (await self.s.execute(q)).scalar_one_or_none()
         return self._entity(row) if row else None
+
+    async def list(self) -> builtins.list[Workspace]:
+        rows = (await self.s.execute(select(WorkspaceRow).order_by(WorkspaceRow.id))).scalars()
+        return [self._entity(r) for r in rows]
 
     async def add(self, workspace: Workspace) -> Workspace:
         row = WorkspaceRow(

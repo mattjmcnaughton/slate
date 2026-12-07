@@ -119,16 +119,21 @@ async def _warm_agent() -> None:
 
 
 def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
+    from slate.services.background import BackgroundRunner
+
     mcp = LazyMCP(container)
+    runner = BackgroundRunner(container)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         for step in container.startup:
             await step(container)
         warming = asyncio.create_task(_warm_agent())
+        runner.start()
         async with mcp.serving():
             yield
         warming.cancel()
+        await runner.stop()
         for step in container.shutdown:
             await step()
 
@@ -140,6 +145,20 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
     )
     app.state.container = container
     app.state.agent_turns = agent_service.AgentTurns(container)
+    app.state.background = runner
+
+    @app.middleware("http")
+    async def wake_background_agents(request: Request, call_next):  # noqa: ANN001, ANN202
+        # Background agents run shortly after the owner's items change, never on a timer.
+        response = await call_next(request)
+        if (
+            request.method in ("POST", "PATCH", "DELETE")
+            and response.status_code < 400
+            and (request.url.path.startswith("/api/") or request.url.path == "/mcp")
+            and not request.url.path.startswith(("/api/agents", "/api/pending-changes"))
+        ):
+            runner.wake()
+        return response
 
     @app.middleware("http")
     async def same_origin_writes(request: Request, call_next):  # noqa: ANN001, ANN202

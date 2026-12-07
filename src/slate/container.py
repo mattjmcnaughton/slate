@@ -45,6 +45,12 @@ class Container:
     agent_model: str = ""
     agent_api_key: str = field(default="", repr=False)
     agent_daily_message_cap: int = 200
+    # Background agents (services/background.py): model calls per workspace per day,
+    # and how long after the last write they run.
+    background_daily_cap: int = 40
+    background_debounce: float = 20.0
+    # Speech-to-text for voice memos, through the assistant's provider and key.
+    transcribe_model: str = ""
     # Where the provider sends the browser after sign-out; must be one of its
     # Allowed Logout URLs. "" means this request's own base URL.
     public_url: str = ""
@@ -99,6 +105,8 @@ def build_container(settings: Settings) -> Container:
             else settings.openrouter_api_key
         ),
         "agent_daily_message_cap": settings.agent_daily_message_cap,
+        "background_daily_cap": settings.agent_background_daily_cap,
+        "transcribe_model": settings.agent_transcribe_model,
     }
     if settings.slate_auth == "dev":
         from slate.seed import provision_dev_user, seed_if_empty

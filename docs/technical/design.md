@@ -174,3 +174,26 @@ because Boxes do not guarantee a Python runtime. `.box/run.sh` sets
 Deploy pushed code with `amp boxes deploy --domain slate.mattjmcnaughton.com`.
 Check it with `curl -s https://slate.mattjmcnaughton.com/readyz` and confirm
 `/api/tasks` returns 401 without credentials.
+
+## Background agents
+
+`services/background.py`. Two agents run per workspace shortly after the owner's
+writes (debounced, `background_debounce`), never on a timer, so idle Neon can sleep:
+
+- `duplicates`: no model call. Titles that say the same thing (case, punctuation,
+  and filler words ignored) become a `merge_tasks` change: the newer item is
+  canceled, its labels move to the older one, and both get a linking comment.
+- `triage`: one model call per run for new Inbox items, given the owner's AGENT.md
+  ("How I work") and the item type descriptions. Changes type, project, labels,
+  priority, or date. Capped at `AGENT_BACKGROUND_DAILY_CAP` calls per workspace per
+  day; off while `AGENT_MODEL` is `stub` or unset.
+
+Modes per agent (workspace `background_agents` JSON): `propose` (Pending changes),
+`auto` (applies everything except merges), `autonomous` (applies everything).
+A change an agent applies itself is stored as an applied Pending change with its
+reason, before/after `changes`, and an `undo` recipe; `POST
+/api/pending-changes/{id}/undo` runs it once (status `undone`).
+
+Voice memos: `POST /api/agent/transcribe` sends the audio to
+`AGENT_TRANSCRIBE_MODEL` through the assistant's provider and key and returns text;
+the audio is never stored.

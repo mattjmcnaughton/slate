@@ -226,6 +226,8 @@ class Settings:
     agent_enabled: bool = False
     agent_mode: AgentMode = AgentMode.SUGGEST
     agent_instructions: str = ""  # AGENT.md
+    # Background agents by key: {"mode": ..., "last_run_at": iso, "day": iso, "calls": n}.
+    background_agents: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 class PendingStatus(StrEnum):
@@ -233,6 +235,7 @@ class PendingStatus(StrEnum):
     APPLIED = "applied"
     DISMISSED = "dismissed"
     FAILED = "failed"
+    UNDONE = "undone"  # applied, then reverted with its undo
 
 
 @dataclass
@@ -240,7 +243,10 @@ class PendingChange:
     """A validated write drafted by an agent, waiting for the owner to apply it.
 
     ``tool`` and ``input`` are a catalog write tool and its arguments; applying
-    re-validates and runs them. ``origin`` is ``agent`` (the sidebar) or ``mcp``.
+    re-validates and runs them. ``origin`` is ``agent`` (the sidebar), ``mcp``, or a
+    background agent's key. Background agents fill ``detail``: ``reason``,
+    ``task_id``, ``duplicate_id``, ``changes`` ([{field, from, to}]), and for a
+    change they applied themselves, ``undo`` ({tool, input}).
     """
 
     tool: str
@@ -251,6 +257,7 @@ class PendingChange:
     status: PendingStatus = PendingStatus.PENDING
     error: str | None = None
     result: dict[str, Any] | None = None
+    detail: dict[str, Any] | None = None
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None
@@ -295,6 +302,7 @@ class Workspace:
     agent_enabled: bool = False
     agent_mode: str = "suggest"
     agent_instructions: str = ""
+    background_agents: dict[str, dict[str, Any]] = field(default_factory=dict)
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None
 

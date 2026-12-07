@@ -372,6 +372,52 @@ async def _drafts_comment(svc: TaskService, a: t.AddComment) -> list[Draft]:
     return [(f"Comment on {a.ref}: {a.body[:200]}", a)]
 
 
+async def merge_tasks(svc: TaskService, a: t.MergeTasks) -> t.WriteResult:
+    keep, dup = await svc.get(a.keep), await svc.get(a.duplicate)
+    if keep.id == dup.id:
+        raise ValidationError("An item cannot be merged into itself")
+    keep_key, dup_key = task_key(keep.number or 0), task_key(dup.number or 0)
+    labels = list(dict.fromkeys([*keep.label_ids, *dup.label_ids]))
+    if labels != keep.label_ids:
+        keep = await svc.update(keep.id, {"label_ids": labels})
+    note = f"Merged in {dup_key}: {dup.title}"
+    if dup.description.strip():
+        note += f"\n\n{dup.description.strip()}"
+    await svc.add_comment(keep.id, note)
+    await svc.add_comment(dup.id, f"Merged into {keep_key}")
+    if not dup.is_closed:
+        dup = await svc.update(dup.id, {"status": TaskStatus.CANCELED})
+    return t.WriteResult(
+        outcome="applied",
+        summary=f"Merged {dup_key} into {keep_key}",
+        tasks=[task_row(keep), task_row(dup)],
+    )
+
+
+async def _prepare_merge(svc: TaskService, a: t.MergeTasks) -> t.MergeTasks:
+    keep, dup = await svc.get(a.keep), await svc.get(a.duplicate)
+    return t.MergeTasks(keep=task_key(keep.number or 0), duplicate=task_key(dup.number or 0))
+
+
+async def _drafts_merge(svc: TaskService, a: t.MergeTasks) -> list[Draft]:
+    dup = await svc.get(a.duplicate)
+    return [(f"Merge {a.duplicate} ({dup.title}) into {a.keep}", a)]
+
+
+async def merge_undo(svc: TaskService, a: t.MergeTasks) -> dict[str, Any]:
+    """What reverts ``merge_tasks(a)``, taken before it runs: a save_tasks input."""
+    keep, dup = await svc.get(a.keep), await svc.get(a.duplicate)
+    return {
+        "tool": "save_tasks",
+        "input": {
+            "tasks": [
+                {"ref": task_key(keep.number or 0), "label_ids": [str(x) for x in keep.label_ids]},
+                {"ref": task_key(dup.number or 0), "status": str(dup.status)},
+            ]
+        },
+    }
+
+
 # --- writes: projects, areas, labels -----------------------------------------------------
 
 
@@ -509,6 +555,16 @@ CATALOG: tuple[CatalogTool, ...] = (
         reopen_task,
         _prepare_ref,
         _one_task("Reopen"),
+    ),
+    CatalogTool(
+        "merge_tasks",
+        "write",
+        "Merge a duplicate into the item it repeats: the duplicate is canceled, its labels move "
+        "to the kept item, and both get a comment linking them.",
+        t.MergeTasks,
+        merge_tasks,
+        _prepare_merge,
+        _drafts_merge,
     ),
     CatalogTool(
         "delete_task",
@@ -668,6 +724,27 @@ async def dismiss_pending(ctx: ToolContext, pending_id: UUID) -> PendingChange:
         return await uow.pending_changes.get(pending_id) or p
 
 
+async def undo_applied(ctx: ToolContext, pending_id: UUID) -> PendingChange:
+    """Revert a change a background agent applied on its own, once."""
+    async with ctx.uow_factory(ctx.user.workspace_id) as uow:
+        p = await uow.pending_changes.get(pending_id)
+        if p is None:
+            raise NotFoundError("pending change")
+        undo = (p.detail or {}).get("undo")
+        if p.status != PendingStatus.APPLIED or not undo:
+            return p
+        tool = TOOLS[undo["tool"]]
+        try:
+            await tool.run(_service(uow, ctx, p.origin), tool.input.model_validate(undo["input"]))
+        except Exception as e:
+            raise _reject(e) from None
+        p.status = PendingStatus.UNDONE
+        if not await uow.pending_changes.resolve(p, expect=PendingStatus.APPLIED):
+            raise ToolError("conflict", "This change was already undone.")
+        await uow.commit()
+        return await uow.pending_changes.get(pending_id) or p
+
+
 def tool_schema(tool: CatalogTool) -> dict[str, Any]:
     """The input JSON schema an agent sees."""
     schema = tool.input.model_json_schema()
@@ -677,12 +754,18 @@ def tool_schema(tool: CatalogTool) -> dict[str, Any]:
 
 
 def pending_json(p: PendingChange) -> dict[str, Any]:
+    d = p.detail or {}
     return {
         "id": str(p.id),
         "tool": p.tool,
         "origin": p.origin,
         "status": str(p.status),
         "summary": p.summary,
+        "reason": d.get("reason"),
+        "task_id": d.get("task_id"),
+        "duplicate_id": d.get("duplicate_id"),
+        "changes": d.get("changes", []),
+        "undoable": p.status == PendingStatus.APPLIED and bool(d.get("undo")),
         "input": p.input,
         "result": p.result,
         "error": p.error,

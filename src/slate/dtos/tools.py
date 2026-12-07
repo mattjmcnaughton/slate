@@ -243,3 +243,11 @@ class SaveLabel(In):
     id: UUID | None = Field(default=None, description="Omit to create.")
     name: str | None = Field(default=None, min_length=1, max_length=100)
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class MergeTasks(In):
+    keep: str = Field(description="Key (SLT-n) or UUID of the item to keep.")
+    duplicate: str = Field(
+        description="Key or UUID of the duplicate: it is canceled, its labels move to the kept "
+        "item, and both get a comment linking them."
+    )

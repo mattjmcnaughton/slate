@@ -251,6 +251,7 @@ class MemorySettingsRepository(_Owned):
             agent_enabled=w.agent_enabled,
             agent_mode=AgentMode(w.agent_mode),
             agent_instructions=w.agent_instructions,
+            background_agents=copy.deepcopy(w.background_agents),
         )
 
     async def save(self, settings: Settings) -> Settings:
@@ -259,6 +260,7 @@ class MemorySettingsRepository(_Owned):
         w.agent_enabled = settings.agent_enabled
         w.agent_mode = str(settings.agent_mode)
         w.agent_instructions = settings.agent_instructions
+        w.background_agents = copy.deepcopy(settings.background_agents)
         return copy.deepcopy(settings)
 
 
@@ -280,12 +282,15 @@ class MemoryPendingChangeRepository(_Owned):
         rows = [r for r in self.mine(self.name) if status is None or r.status == status]
         return [copy.deepcopy(r) for r in sorted(rows, key=lambda r: (r.created_at, r.id))]
 
-    async def resolve(self, change: PendingChange) -> bool:
+    async def resolve(self, change: PendingChange, expect: PendingStatus | None = None) -> bool:
         row = self.db.table(self.name).get(change.id)
-        if row is None or row.workspace_id != self.ws or row.status != PendingStatus.PENDING:
+        if row is None or row.workspace_id != self.ws:
+            return False
+        if row.status != (expect or PendingStatus.PENDING):
             return False
         row.status, row.error, row.result = change.status, change.error, change.result
         row.input = copy.deepcopy(change.input)
+        row.detail = copy.deepcopy(change.detail)
         row.resolved_at = self.clock.now()
         return True
 
@@ -347,6 +352,9 @@ class MemoryWorkspaceRepository:
 
     async def for_owner(self, user_id: UUID) -> Workspace | None:
         return copy.deepcopy(next((w for w in self.rows.values() if w.owner_id == user_id), None))
+
+    async def list(self) -> builtins.list[Workspace]:
+        return [copy.deepcopy(w) for w in sorted(self.rows.values(), key=lambda w: w.id)]
 
     async def add(self, workspace: Workspace) -> Workspace:
         if any(w.owner_id == workspace.owner_id for w in self.rows.values()):

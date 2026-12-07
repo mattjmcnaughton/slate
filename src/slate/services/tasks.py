@@ -196,7 +196,7 @@ class TaskService:
         unknown = set(changes) - set(TRACKED)
         if unknown:
             raise ValidationError(f"Unknown fields: {', '.join(sorted(unknown))}")
-        after = replace(before, label_ids=list(before.label_ids), **changes)
+        after = replace(before, **{"label_ids": list(before.label_ids), **changes})
         if "kind" in changes and after.kind != before.kind:
             new_type = await self.uow.item_types.get_by_key(after.kind)
             if new_type is not None and not new_type.actionable:

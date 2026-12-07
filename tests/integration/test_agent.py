@@ -22,6 +22,7 @@ CATALOG = {
     "complete_task",
     "reopen_task",
     "delete_task",
+    "merge_tasks",
     "add_comment",
     "save_project",
     "save_area",
