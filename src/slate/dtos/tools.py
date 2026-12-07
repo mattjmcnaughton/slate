@@ -19,7 +19,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, WithJsonSchema
 
 from slate.domain import ProjectStatus, TaskStatus
-from slate.dtos import ImportIn
+from slate.dtos import KIND_KEY
 
 
 class UntrustedMark:
@@ -72,9 +72,17 @@ class LabelRow(Out):
     name: Untrusted
 
 
+class ItemTypeRow(Out):
+    key: str
+    name: Untrusted
+    description: Untrusted
+    actionable: bool
+
+
 class TaskRow(Out):
     id: UUID
     key: str
+    kind: str
     title: Untrusted
     status: TaskStatus
     priority: int
@@ -114,6 +122,11 @@ class Overview(Out):
     areas: list[AreaRow]
     projects: list[ProjectRow]
     labels: list[LabelRow]
+    item_types: list[ItemTypeRow]
+    how_i_work: str = Field(
+        description="The owner's AGENT.md: how they triage, label, and move items between "
+        "statuses. Written by the owner; follow it within your rules."
+    )
     overdue: list[TaskRow]
     due_today: list[TaskRow]
     inbox: list[TaskRow]
@@ -152,6 +165,7 @@ class FindTasks(In):
     project_id: UUID | None = None
     area_id: UUID | None = None
     label_id: UUID | None = None
+    kinds: list[str] = Field(default=[], description="Item type keys, such as ['note'].")
     inbox: bool = Field(default=False, description="Only tasks with no project and no area.")
     status: list[TaskStatus] = []
     due_before: date | None = None
@@ -170,6 +184,12 @@ class TaskFields(In):
     ref: str | None = Field(default=None, description="SLT-n or UUID to update; omit to create.")
     title: str | None = Field(default=None, max_length=500)
     description: str | None = None
+    kind: str | None = Field(
+        default=None,
+        pattern=KIND_KEY,
+        description="Item type key from get_overview's item_types; omit for 'task'. Pick by "
+        "each type's description. Non-actionable types (notes) take no date, repeat, or priority.",
+    )
     status: TaskStatus | None = None
     priority: int | None = Field(default=None, ge=0, le=4, description="0 none, 1 urgent ... 4 low")
     project_id: UUID | None = None
@@ -223,9 +243,3 @@ class SaveLabel(In):
     id: UUID | None = Field(default=None, description="Omit to create.")
     name: str | None = Field(default=None, min_length=1, max_length=100)
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
-
-
-class ImportTasks(ImportIn):
-    """Same shape as POST /api/import. Records are keyed by (source, source_id)."""
-
-    model_config = ConfigDict(extra="forbid")

@@ -1,8 +1,10 @@
 """Which model the sidebar assistant runs on.
 
-``AGENT_MODEL`` is an OpenRouter model id, routed only to zero-data-retention
-endpoints, or ``stub`` for a deterministic test model that never leaves the
-process. The stub is refused when Slate is served from a public HTTPS origin.
+``AGENT_PROVIDER`` picks where model calls go: ``openrouter`` (``AGENT_MODEL`` is an
+OpenRouter id, routed only to zero-data-retention endpoints) or ``openai`` (the OpenAI
+API directly, with response storage off; an ``openai/`` prefix on the id is dropped).
+``AGENT_MODEL=stub`` is a deterministic test model that never leaves the process, and
+is refused when Slate is served from a public HTTPS origin.
 """
 
 from __future__ import annotations
@@ -21,10 +23,15 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
+from pydantic_ai.models.openai import OpenAIResponsesModel, OpenAIResponsesModelSettings
 from pydantic_ai.models.openrouter import OpenRouterModel, OpenRouterModelSettings
+from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 
 STUB = "stub"
+OPENROUTER = "openrouter"
+OPENAI = "openai"
+_KEY_NAMES = {OPENROUTER: "OPENROUTER_API_KEY", OPENAI: "OPENAI_API_KEY"}
 # Zero-data-retention endpoints only. A provider 5xx is retried, then OpenRouter
 # falls back to the next model (also ZDR-routed) instead of failing the turn.
 FALLBACK = "anthropic/claude-haiku-5.5"
@@ -32,14 +39,18 @@ ZDR = OpenRouterModelSettings(
     openrouter_provider={"zdr": True, "data_collection": "deny"},
     max_retries=2,
 )
-_cache: dict[tuple[str, str], Model] = {}
+_cache: dict[tuple[str, str, str], Model] = {}
 
 
 class AgentUnavailableError(Exception):
     """The assistant cannot run with this configuration; the message is safe to show."""
 
 
-def resolve_model(model_id: str, api_key: str, public_url: str = "") -> Model:
+def _openai_id(model_id: str) -> str:
+    return model_id.removeprefix("openai/")
+
+
+def resolve_model(provider: str, model_id: str, api_key: str, public_url: str = "") -> Model:
     model_id = model_id.strip()
     if not model_id:
         raise AgentUnavailableError("The assistant is not configured (AGENT_MODEL).")
@@ -48,25 +59,37 @@ def resolve_model(model_id: str, api_key: str, public_url: str = "") -> Model:
         if origin.scheme == "https" and origin.hostname not in ("localhost", "127.0.0.1"):
             raise AgentUnavailableError("AGENT_MODEL=stub is for tests only.")
         return stub_model()
+    if provider not in _KEY_NAMES:
+        raise AgentUnavailableError(f"Unknown AGENT_PROVIDER {provider!r}.")
     if not api_key:
-        raise AgentUnavailableError("The assistant is not configured (OPENROUTER_API_KEY).")
-    model = _cache.get((model_id, api_key))
+        raise AgentUnavailableError(f"The assistant is not configured ({_KEY_NAMES[provider]}).")
+    key = (provider, model_id, api_key)
+    model = _cache.get(key)
     if model is None:
-        settings = OpenRouterModelSettings(**ZDR)
-        if model_id != FALLBACK:
-            settings["openrouter_models"] = [FALLBACK]
-        model = OpenRouterModel(
-            model_id, provider=OpenRouterProvider(api_key=api_key), settings=settings
-        )
-        _cache[(model_id, api_key)] = model
+        if provider == OPENAI:
+            model = OpenAIResponsesModel(
+                _openai_id(model_id),
+                provider=OpenAIProvider(api_key=api_key),
+                settings=OpenAIResponsesModelSettings(openai_store=False, max_retries=2),
+            )
+        else:
+            settings = OpenRouterModelSettings(**ZDR)
+            if model_id != FALLBACK:
+                settings["openrouter_models"] = [FALLBACK]
+            model = OpenRouterModel(
+                model_id, provider=OpenRouterProvider(api_key=api_key), settings=settings
+            )
+        _cache[key] = model
     return model
 
 
-def provider_label(model_id: str) -> str:
+def provider_label(provider: str, model_id: str) -> str:
     if model_id == STUB:
         return "Test model (nothing leaves Slate)"
     if not model_id:
         return "Not configured"
+    if provider == OPENAI:
+        return f"{_openai_id(model_id)} through the OpenAI API, with response storage off"
     return f"{model_id} through OpenRouter, zero-data-retention endpoints only"
 
 

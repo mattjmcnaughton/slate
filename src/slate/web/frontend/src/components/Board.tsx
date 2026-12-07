@@ -32,17 +32,17 @@ function Card({
   const open = useUI((s) => s.detailId === task.id);
   return (
     <div
-      className={`rounded-md border bg-panel px-2.5 py-2 text-[13px] ${
+      className={`rounded-md border bg-panel px-2.5 py-2 text-ui ${
         overlay
           ? "rotate-[1.5deg] border-line2 shadow-[var(--shadow)]"
           : open
-            ? "border-accent/60"
+            ? "border-ink/50"
             : selected
               ? "border-line2"
               : "border-line"
       }`}
     >
-      <div className="flex items-center gap-1.5 text-[11.5px] tabular-nums text-ink3">
+      <div className="flex items-center gap-1.5 text-meta tabular-nums text-ink3">
         <span>{task.key}</span>
         <span className="flex-1" />
         <PriorityIcon priority={task.priority} size={12} />
@@ -117,14 +117,14 @@ function Column({
     <div
       ref={setNodeRef}
       className={`${COL} flex min-h-[64px] flex-col gap-1.5 rounded-lg p-1.5 transition-colors ${
-        isOver ? "bg-accent-soft" : dragging && blocked ? "bg-line/20 opacity-40" : "bg-line/30"
+        isOver ? "bg-select" : dragging && blocked ? "bg-line/20 opacity-40" : "bg-line/30"
       }`}
     >
       {tasks.map((t) => (
         <DraggableCard key={t.id} task={t} lookups={lookups} today={today} />
       ))}
       {lane === "recurring" && status === "done" && (
-        <p className="px-1.5 py-1 text-[11.5px] leading-snug text-ink3">
+        <p className="px-1.5 py-1 text-meta leading-snug text-ink3">
           Repeating tasks finish a run with E and move to their next date.
         </p>
       )}
@@ -183,7 +183,7 @@ export function Board({ tasks }: { tasks: Task[] }) {
             {STATUSES.map((s) => (
               <div
                 key={s.value}
-                className={`${COL} flex h-7 items-center gap-2 px-2 text-[12.5px] font-medium text-ink2`}
+                className={`${COL} flex h-7 items-center gap-2 px-2 text-meta font-medium text-ink2`}
               >
                 <StatusIcon status={s.value} />
                 {s.label}
@@ -195,7 +195,7 @@ export function Board({ tasks }: { tasks: Task[] }) {
           </div>
           {recurring.length > 0 && (
             <>
-              <div className="mb-1.5 mt-1 flex items-center gap-1.5 px-0.5 text-[12px] text-ink2">
+              <div className="mb-1.5 mt-1 flex items-center gap-1.5 px-0.5 text-meta text-ink2">
                 <IconRepeat size={13} className="text-teal" />
                 Recurring
                 <span className="text-ink3">not counted in progress</span>
@@ -214,7 +214,7 @@ export function Board({ tasks }: { tasks: Task[] }) {
                   />
                 ))}
               </div>
-              <div className="mb-1.5 px-0.5 text-[12px] text-ink2">Tasks</div>
+              <div className="mb-1.5 px-0.5 text-meta text-ink2">Tasks</div>
             </>
           )}
           <div className="flex gap-2.5">

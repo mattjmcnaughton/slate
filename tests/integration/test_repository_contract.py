@@ -18,6 +18,7 @@ from slate.domain import (
     Account,
     Area,
     Comment,
+    ItemType,
     Label,
     Project,
     Task,
@@ -172,18 +173,13 @@ async def test_round_trip_and_filters(uow_factory):
         assert titles(await uow.tasks.list(TaskFilter(q="TILES"))) == ["Buy tiles"]
 
 
-async def test_source_uniqueness_and_preserved_timestamps(uow_factory):
+async def test_preserved_timestamps(uow_factory):
     old = datetime(2024, 3, 1, 12, tzinfo=UTC)
     async with uow_factory() as uow:
-        a = await uow.tasks.add(
-            Task(title="Imported", source="todoist", source_id="99", created_at=old)
-        )
+        a = await uow.tasks.add(Task(title="Old", created_at=old))
         await uow.commit()
     async with uow_factory() as uow:
-        got = await uow.tasks.get_by_source("todoist", "99")
-        assert got.id == a.id and got.created_at == old
-        with pytest.raises(ValueError):
-            await uow.tasks.add(Task(title="Dup", source="todoist", source_id="99"))
+        assert (await uow.tasks.get(a.id)).created_at == old
 
 
 async def test_delete_cascades(uow_factory):
@@ -219,7 +215,6 @@ async def test_workspaces_are_isolated(raw_factory):
     ws_b = await new_workspace(raw_factory, "b")
     async with raw_factory(ws_a) as uow:
         home, work, kitchen, errand, t = await _seed(uow)
-        await uow.tasks.add(Task(title="Imported", source="todoist", source_id="1"))
         await uow.commit()
 
     async with raw_factory(ws_b) as uow:
@@ -228,9 +223,8 @@ async def test_workspaces_are_isolated(raw_factory):
         assert await uow.tasks.list(TaskFilter(include_closed=True)) == []
         assert await uow.tasks.get(t["a"].id) is None
         assert await uow.projects.get(kitchen.id) is None
-        assert await uow.tasks.get_by_source("todoist", "1") is None
-        # B's numbering starts at 1 too, and the same source id is B's own record.
-        mine = await uow.tasks.add(Task(title="Mine", source="todoist", source_id="1"))
+        # B's numbering starts at 1 too.
+        mine = await uow.tasks.add(Task(title="Mine"))
         assert mine.number == 1
         with pytest.raises(NotFoundError):
             await uow.tasks.delete(t["a"].id)
@@ -240,7 +234,6 @@ async def test_workspaces_are_isolated(raw_factory):
 
     async with raw_factory(ws_a) as uow:
         assert (await uow.tasks.get(t["a"].id)).title == "Buy tiles"
-        assert (await uow.tasks.get_by_source("todoist", "1")).title == "Imported"
         assert (await uow.settings.get()).timezone == "America/New_York"
 
 
@@ -321,3 +314,55 @@ async def test_engine_recovers_when_server_drops_idle_connection():
     finally:
         await engine.dispose()
         await killer.dispose()
+
+
+@pytest.mark.parametrize("backend", [b for b in BACKENDS if b != "memory"])
+async def test_migrations_match_the_models(backend, tmp_path):
+    """Alembic finds nothing to change after upgrading to head, on SQLite and Postgres."""
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+
+    url = (
+        f"sqlite+aiosqlite:///{tmp_path / 'drift.db'}"
+        if backend == "sqlite"
+        else os.environ["TEST_POSTGRES_URL"]
+    )
+    engine = make_engine(url)
+    try:
+        if backend == "postgres":
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.drop_all)
+                await conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
+        await run_migrations(engine)
+        async with engine.connect() as conn:
+            diff = await conn.run_sync(
+                lambda c: compare_metadata(MigrationContext.configure(c), Base.metadata)
+            )
+        assert diff == []
+    finally:
+        await engine.dispose()
+
+
+async def test_item_types(raw_factory):
+    """New workspaces start with task and note; types filter tasks and stay per workspace."""
+    ws_a = await new_workspace(raw_factory, "a")
+    ws_b = await new_workspace(raw_factory, "b")
+    async with raw_factory(ws_a) as uow:
+        assert [(t.key, t.actionable) for t in await uow.item_types.list()] == [
+            ("task", True),
+            ("note", False),
+        ]
+        habit = await uow.item_types.add(ItemType(key="habit", name="Habit", position=2))
+        await uow.tasks.add(Task(title="Read Stoics", kind="note"))
+        await uow.tasks.add(Task(title="Stretch", kind="habit"))
+        await uow.tasks.add(Task(title="Pay rent"))
+        await uow.commit()
+    async with raw_factory(ws_a) as uow:
+        notes = await uow.tasks.list(TaskFilter(kinds=("note", "habit"), sort="created"))
+        assert [t.title for t in notes] == ["Read Stoics", "Stretch"]
+        assert (await uow.item_types.get_by_key("habit")).id == habit.id
+        with pytest.raises(ValueError):
+            await uow.item_types.delete(habit.id)
+    async with raw_factory(ws_b) as uow:
+        assert await uow.item_types.get_by_key("habit") is None
+        assert [t.key for t in await uow.item_types.list()] == ["task", "note"]

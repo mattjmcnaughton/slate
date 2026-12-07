@@ -43,7 +43,16 @@ function Md({ children }: { children: string }) {
   );
 }
 
-export function TaskDetail({ id, phone }: { id: string; phone: boolean }) {
+export function TaskDetail({
+  id,
+  phone,
+  backTo,
+}: {
+  id: string;
+  phone: boolean;
+  /** Inside a side panel: fill the panel and offer a way back to this list. */
+  backTo?: string;
+}) {
   const { data: task, isError } = useTask(id);
   const close = () => useUI.getState().closeDetail();
 
@@ -53,7 +62,9 @@ export function TaskDetail({ id, phone }: { id: string; phone: boolean }) {
       className={
         phone
           ? "anim-sheet fixed inset-0 z-40 flex flex-col bg-panel"
-          : "anim-pane flex h-full w-[min(520px,44vw)] shrink-0 flex-col border-l border-line bg-panel"
+          : backTo
+            ? "anim-pane absolute inset-0 z-10 flex flex-col bg-panel"
+            : "anim-pane flex h-full w-[min(520px,44vw)] shrink-0 flex-col border-l border-line bg-panel"
       }
     >
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 pt-[env(safe-area-inset-top)] desk:px-4">
@@ -62,11 +73,21 @@ export function TaskDetail({ id, phone }: { id: string; phone: boolean }) {
             <IconBack size={18} />
           </button>
         )}
-        <span className="text-[12.5px] tabular-nums text-ink3">{task?.key}</span>
+        {backTo && !phone && (
+          <button
+            type="button"
+            onClick={close}
+            className="-ml-1.5 flex h-7 items-center gap-1 rounded-md pl-1 pr-2 text-ui text-ink2 hover:bg-hover hover:text-ink"
+          >
+            <IconBack size={15} />
+            {backTo}
+          </button>
+        )}
+        <span className="min-w-[44px] text-meta tabular-nums text-ink3">{task?.key}</span>
         {task?.parent_id && (
           <button
             type="button"
-            className="text-[12.5px] text-ink3 hover:text-accent"
+            className="text-meta text-ink3 hover:text-ink"
             onClick={() => useUI.getState().openDetail(task.parent_id as string)}
           >
             subtask of {task.parent_key}
@@ -74,7 +95,7 @@ export function TaskDetail({ id, phone }: { id: string; phone: boolean }) {
         )}
         <span className="flex-1" />
         {task && <DeleteButton task={task} />}
-        {!phone && (
+        {!phone && !backTo && (
           <button
             type="button"
             aria-label="Close detail"
@@ -86,15 +107,39 @@ export function TaskDetail({ id, phone }: { id: string; phone: boolean }) {
         )}
       </header>
       {isError && !task ? (
-        <div className="p-6 text-[13px] text-ink3">This task no longer exists.</div>
+        <div className="p-6 text-ui text-ink3">This task no longer exists.</div>
       ) : !task ? (
-        <div className="p-6 text-[13px] text-ink3">Loading…</div>
+        <DetailSkeleton />
       ) : (
         <div className="scroll-thin flex-1 overflow-y-auto pb-[max(2rem,env(safe-area-inset-bottom))]">
           <DetailBody key={task.id} task={task} />
         </div>
       )}
     </aside>
+  );
+}
+
+/** The detail's layout before its data lands, so the pane does not jump. */
+function DetailSkeleton() {
+  return (
+    <div className="px-5 pt-4 desk:px-6" aria-busy="true" aria-label="Loading">
+      <div className="flex items-center gap-3">
+        <span className="skel h-[18px] w-[18px] rounded-full" />
+        <span className="skel h-6 w-3/5" />
+      </div>
+      <div className="mt-4 space-y-0.5 border-y border-line py-2.5">
+        {[72, 56, 120, 88, 64, 104].map((w) => (
+          <div key={w} className="flex min-h-[32px] items-center gap-3">
+            <span className="skel h-3 w-12" />
+            <span className="skel ml-8 h-3" style={{ width: w }} />
+          </div>
+        ))}
+      </div>
+      <div className="mt-5 space-y-2.5">
+        <span className="skel block h-3.5 w-4/5" />
+        <span className="skel block h-3.5 w-3/5" />
+      </div>
+    </div>
   );
 }
 
@@ -171,7 +216,7 @@ function Title({ task }: { task: Task }) {
           requestAnimationFrame(() => ref.current?.blur());
         }
       }}
-      className={`min-w-0 flex-1 resize-none overflow-hidden rounded-md px-1 py-0.5 text-[20px] font-semibold leading-snug outline-none focus:bg-hover ${
+      className={`min-w-0 flex-1 resize-none overflow-hidden rounded-md px-1 py-0.5 text-heading font-semibold leading-snug outline-none focus:bg-hover ${
         task.status === "done" ? "text-ink2" : "text-ink"
       }`}
     />
@@ -181,7 +226,7 @@ function Title({ task }: { task: Task }) {
 function PropRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex min-h-[32px] items-center gap-3">
-      <span className="w-20 shrink-0 text-[12.5px] text-ink3">{label}</span>
+      <span className="w-20 shrink-0 text-meta text-ink3">{label}</span>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{children}</div>
     </div>
   );
@@ -205,7 +250,7 @@ function PropButton({
           .getState()
           .openMenu({ kind, taskIds: [task.id], anchor: { x: r.left, y: r.bottom + 4 } });
       }}
-      className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] text-ink hover:bg-hover"
+      className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-ui text-ink hover:bg-hover"
     >
       {children}
     </button>
@@ -295,8 +340,7 @@ function RepeatField({ task, onClear }: { task: Task; onClear: () => void }) {
   const patch = usePatchTask();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
-  if (task.parent_id)
-    return <span className="px-2 text-[13px] text-ink3">Subtasks cannot repeat</span>;
+  if (task.parent_id) return <span className="px-2 text-ui text-ink3">Subtasks cannot repeat</span>;
   if (editing) {
     return (
       <input
@@ -315,7 +359,7 @@ function RepeatField({ task, onClear }: { task: Task; onClear: () => void }) {
             setEditing(false);
           }
         }}
-        className="h-7 w-full rounded-md bg-hover px-2 text-[13px] outline-none"
+        className="h-7 w-full rounded-md bg-hover px-2 text-ui outline-none"
       />
     );
   }
@@ -327,7 +371,7 @@ function RepeatField({ task, onClear }: { task: Task; onClear: () => void }) {
           setValue(task.recurrence?.text ?? "");
           setEditing(true);
         }}
-        className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] hover:bg-hover"
+        className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-ui hover:bg-hover"
       >
         <IconRepeat size={14} className="text-ink3" />
         {task.recurrence ? (
@@ -343,11 +387,11 @@ function RepeatField({ task, onClear }: { task: Task; onClear: () => void }) {
       </button>
       {task.recurrence && (
         <>
-          <span className="text-[12px] text-ink3">{task.completed_runs} done</span>
+          <span className="text-meta text-ink3">{task.completed_runs} done</span>
           <button
             type="button"
             onClick={onClear}
-            className="ml-auto text-[12px] text-ink3 hover:text-red"
+            className="ml-auto text-meta text-ink3 hover:text-red"
           >
             Stop repeating
           </button>
@@ -397,9 +441,9 @@ function Description({ task }: { task: Task }) {
               }
             }}
             placeholder="Add notes in Markdown"
-            className="w-full resize-none rounded-md border border-line2 bg-bg/50 p-2.5 font-mono text-[12.5px] leading-relaxed outline-none"
+            className="w-full resize-none rounded-md border border-line2 bg-bg/50 p-2.5 font-mono text-meta leading-relaxed outline-none"
           />
-          <p className="mt-1 text-[11.5px] text-ink3">
+          <p className="mt-1 text-meta text-ink3">
             Markdown. Esc or {keyLabels("mod+enter").join(" ")} to save.
           </p>
         </>
@@ -407,7 +451,7 @@ function Description({ task }: { task: Task }) {
         <button
           type="button"
           onClick={() => setEditing(true)}
-          className="block w-full rounded-md px-1 py-1 text-left text-[13.5px] hover:bg-hover/60"
+          className="block w-full rounded-md px-1 py-1 text-left text-ui hover:bg-hover/60"
         >
           {task.description.trim() ? (
             <div className="md">
@@ -430,9 +474,9 @@ function Subtasks({ task }: { task: Task }) {
   return (
     <section className="mt-6">
       <div className="mb-1 flex items-center gap-2">
-        <h3 className="text-[13px] font-semibold">Subtasks</h3>
+        <h3 className="text-ui font-semibold">Subtasks</h3>
         {task.subtask_count > 0 && (
-          <span className="text-[12px] tabular-nums text-ink3">
+          <span className="text-meta tabular-nums text-ink3">
             {task.subtask_count - task.open_subtask_count}/{task.subtask_count}
           </span>
         )}
@@ -440,7 +484,7 @@ function Subtasks({ task }: { task: Task }) {
         <button
           type="button"
           onClick={() => setAdding(true)}
-          className="text-[12.5px] text-ink3 hover:text-accent"
+          className="text-meta text-ink3 hover:text-ink"
         >
           Add subtask
         </button>
@@ -496,13 +540,13 @@ function Timeline({ task }: { task: Task }) {
 
   return (
     <section className="mt-7">
-      <h3 className="mb-2 text-[13px] font-semibold">Activity</h3>
+      <h3 className="mb-2 text-ui font-semibold">Activity</h3>
       <ol className="relative ml-[7px] border-l border-line pl-5">
         {entries.map((e) =>
           e.comment ? (
             <CommentItem key={`c${e.comment.id}`} comment={e.comment} taskId={task.id} />
           ) : e.activity ? (
-            <li key={`a${e.activity.id}`} className="relative py-1.5 text-[12.5px] text-ink2">
+            <li key={`a${e.activity.id}`} className="relative py-1.5 text-meta text-ink2">
               <span className="absolute -left-[24.5px] top-[11px] h-2 w-2 rounded-full border border-line2 bg-panel" />
               {describeActivity(e.activity, lookups)}
               <span
@@ -528,17 +572,17 @@ function Timeline({ task }: { task: Task }) {
             }
           }}
           placeholder="Leave a comment"
-          className="block w-full resize-none bg-transparent px-3 py-2 text-[13px] outline-none"
+          className="block w-full resize-none bg-transparent px-3 py-2 text-ui outline-none"
         />
         <div className="flex items-center justify-end gap-2 px-2 pb-2">
-          <span className="hidden text-[11.5px] text-ink3 desk:inline">
+          <span className="hidden text-meta text-ink3 desk:inline">
             {keyLabels("mod+enter").join(" ")}
           </span>
           <button
             type="button"
             onClick={submit}
             disabled={!draft.trim() || add.isPending}
-            className="h-7 rounded-md bg-accent px-3 text-[12.5px] font-medium text-white disabled:opacity-40 dark:text-bg"
+            className="h-7 rounded-md bg-ink px-3 text-meta font-medium text-panel disabled:opacity-40"
           >
             Comment
           </button>
@@ -555,8 +599,8 @@ function CommentItem({ comment, taskId }: { comment: Comment; taskId: string }) 
   const edited = comment.updated_at !== comment.created_at;
   return (
     <li className="group relative my-2 rounded-md border border-line bg-bg/40 px-3 py-2">
-      <span className="absolute -left-[24.5px] top-[14px] h-2 w-2 rounded-full bg-accent" />
-      <div className="mb-1 flex items-center gap-2 text-[12px] text-ink3">
+      <span className="absolute -left-[24.5px] top-[14px] h-2 w-2 rounded-full bg-ink2" />
+      <div className="mb-1 flex items-center gap-2 text-meta text-ink3">
         <span className="font-medium text-ink2">Comment</span>
         <span title={new Date(comment.created_at).toLocaleString()}>
           {formatRelative(comment.created_at)}
@@ -602,15 +646,15 @@ function CommentItem({ comment, taskId }: { comment: Comment; taskId: string }) 
               }
             }}
             rows={3}
-            className="w-full resize-none rounded border border-line2 p-2 text-[13px] outline-none"
+            className="w-full resize-none rounded border border-line2 p-2 text-ui outline-none"
           />
-          <div className="mt-1 flex justify-end gap-2 text-[12.5px]">
+          <div className="mt-1 flex justify-end gap-2 text-meta">
             <button type="button" className="text-ink3" onClick={() => setEditing(false)}>
               Cancel
             </button>
             <button
               type="button"
-              className="font-medium text-accent"
+              className="font-medium text-ink"
               disabled={!value.trim()}
               onClick={() => {
                 edit.mutate({ id: comment.id, body: value.trim() });
@@ -622,7 +666,7 @@ function CommentItem({ comment, taskId }: { comment: Comment; taskId: string }) 
           </div>
         </div>
       ) : (
-        <div className="md text-[13px]">
+        <div className="md text-ui">
           <Md>{comment.body}</Md>
         </div>
       )}

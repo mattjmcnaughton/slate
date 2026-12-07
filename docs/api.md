@@ -85,11 +85,14 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | GET | `/healthz` | Healthz: Liveness probe. |
 | GET | `/readyz` | Readyz: Readiness probe: the storage answers a query. |
 
-## Import
+## Item types
 
 | Method | Path | Summary |
 | --- | --- | --- |
-| POST | `/api/import` | Import Batch: Idempotent bulk upsert keyed by (source, source_id) within your workspace. Safe to re-run. |
+| GET | `/api/item-types` | List Item Types |
+| POST | `/api/item-types` | Create Item Type |
+| PATCH | `/api/item-types/{key}` | Patch Item Type |
+| DELETE | `/api/item-types/{key}` | Delete Item Type |
 
 ## Labels
 

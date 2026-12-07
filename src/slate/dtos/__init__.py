@@ -140,12 +140,48 @@ class LabelOut(Model):
     color: str
 
 
+# --- item types ------------------------------------------------------------------
+
+KIND_KEY = r"^[a-z][a-z0-9_-]{0,39}$"
+
+
+class ItemTypeIn(Model):
+    key: str = Field(pattern=KIND_KEY, description="Stable slug, such as 'habit'. Cannot change.")
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(
+        default="", max_length=2000, description="What belongs in this type; the agent reads it."
+    )
+    color: str = Field(default="#6b7280", pattern=r"^#[0-9a-fA-F]{6}$")
+    actionable: bool = Field(
+        default=True, description="Actionable types have a status, due date, priority, and repeat."
+    )
+    position: int = 0
+
+
+class ItemTypePatch(Model):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=2000)
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    position: int | None = None
+
+
+class ItemTypeOut(Model):
+    id: UUID
+    key: str
+    name: str
+    description: str
+    color: str
+    actionable: bool
+    position: int
+
+
 # --- tasks -----------------------------------------------------------------------
 
 
 class TaskIn(Model):
     title: str = Field(min_length=1, max_length=500)
     description: str = ""
+    kind: str = Field(default="task", pattern=KIND_KEY, description="An item type key.")
     status: TaskStatus = TaskStatus.TODO
     priority: int = Field(default=0, ge=0, le=4)
     project_id: UUID | None = None
@@ -164,6 +200,12 @@ class TaskIn(Model):
 class TaskPatch(Model):
     title: str | None = Field(default=None, min_length=1, max_length=500)
     description: str | None = None
+    kind: str | None = Field(
+        default=None,
+        pattern=KIND_KEY,
+        description="An item type key. Moving to a non-actionable type clears the due date, "
+        "repeat, and priority.",
+    )
     status: TaskStatus | None = None
     priority: int | None = Field(default=None, ge=0, le=4)
     project_id: UUID | None = None
@@ -187,6 +229,7 @@ class TaskOut(Model):
     parent_key: str | None = None
     title: str
     description: str
+    kind: str
     status: TaskStatus
     priority: int
     project_id: UUID | None
@@ -201,8 +244,6 @@ class TaskOut(Model):
     comment_count: int = 0
     subtask_count: int = 0
     open_subtask_count: int = 0
-    source: str | None
-    source_id: str | None
     created_at: datetime
     updated_at: datetime
 
@@ -294,69 +335,3 @@ class AgendaOut(Model):
     today: date
     overdue: list[TaskOut]
     days: list[AgendaDayOut]
-
-
-# --- import ----------------------------------------------------------------------
-
-
-class ImportCommentIn(Model):
-    source_id: str
-    body: str
-    created_at: datetime | None = None
-
-
-class ImportAreaIn(Model):
-    source_id: str
-    name: str
-    color: str | None = None
-    position: int = 0
-
-
-class ImportProjectIn(Model):
-    source_id: str
-    name: str
-    area_source_id: str | None = None
-    status: ProjectStatus = ProjectStatus.ACTIVE
-    description: str = ""
-    target_date: date | None = None
-    created_at: datetime | None = None
-
-
-class ImportLabelIn(Model):
-    source_id: str
-    name: str
-    color: str | None = None
-
-
-class ImportTaskIn(Model):
-    source_id: str
-    title: str
-    description: str = ""
-    status: TaskStatus = TaskStatus.TODO
-    priority: int = Field(default=0, ge=0, le=4, description="0 none, 1 urgent ... 4 low")
-    project_source_id: str | None = None
-    area_source_id: str | None = None
-    parent_source_id: str | None = None
-    label_source_ids: list[str] = []
-    due_date: date | None = None
-    due_time: time | None = None
-    repeat: str | None = Field(
-        default=None, description="Free-text repeat rule, such as Todoist's due.string."
-    )
-    created_at: datetime | None = None
-    completed_at: datetime | None = None
-    comments: list[ImportCommentIn] = []
-
-
-class ImportIn(Model):
-    source: str = Field(min_length=1, max_length=32, description="Such as 'todoist' or 'linear'.")
-    areas: list[ImportAreaIn] = []
-    projects: list[ImportProjectIn] = []
-    labels: list[ImportLabelIn] = []
-    tasks: list[ImportTaskIn] = []
-
-
-class ImportOut(Model):
-    created: dict[str, int]
-    updated: dict[str, int]
-    warnings: list[str]

@@ -39,9 +39,11 @@ class Container:
     allowed_user_ids: frozenset[str] = frozenset()
     allowed_emails: frozenset[str] = frozenset()
     secure_cookies: bool = True
-    # The sidebar assistant (agents/model.py): "stub", an OpenRouter id, or "" (off).
+    # The sidebar assistant (agents/model.py): a provider ("openrouter" or "openai"),
+    # and a model id, "stub", or "" (off), plus the chosen provider's API key.
+    agent_provider: str = "openrouter"
     agent_model: str = ""
-    openrouter_api_key: str = field(default="", repr=False)
+    agent_api_key: str = field(default="", repr=False)
     agent_daily_message_cap: int = 200
     # Where the provider sends the browser after sign-out; must be one of its
     # Allowed Logout URLs. "" means this request's own base URL.
@@ -89,8 +91,13 @@ def build_container(settings: Settings) -> Container:
 
     secure = not settings.redirect_uri.startswith("http://")
     agent: dict[str, Any] = {
+        "agent_provider": settings.agent_provider,
         "agent_model": settings.agent_model,
-        "openrouter_api_key": settings.openrouter_api_key,
+        "agent_api_key": (
+            settings.openai_api_key
+            if settings.agent_provider == "openai"
+            else settings.openrouter_api_key
+        ),
         "agent_daily_message_cap": settings.agent_daily_message_cap,
     }
     if settings.slate_auth == "dev":

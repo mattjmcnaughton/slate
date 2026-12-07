@@ -96,8 +96,6 @@ export interface Task {
   comment_count: number;
   subtask_count: number;
   open_subtask_count: number;
-  source: string | null;
-  source_id: string | null;
   created_at: string;
   updated_at: string;
 }

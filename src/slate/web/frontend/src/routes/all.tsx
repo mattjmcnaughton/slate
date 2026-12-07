@@ -118,8 +118,8 @@ function toQuery(s: Search, today: string | undefined): TaskQuery {
 }
 
 const selectCls =
-  "h-7 rounded-md border border-line bg-panel px-2 text-[12.5px] text-ink2 outline-none hover:border-line2 focus:border-accent";
-const activeCls = "!border-accent/60 !text-ink";
+  "h-7 rounded-md border border-line bg-panel px-2 text-meta text-ink2 outline-none hover:border-line2 focus:border-ink/50";
+const activeCls = "!border-ink/50 !text-ink";
 
 function AllTasks() {
   const search = Route.useSearch();
@@ -212,8 +212,8 @@ function AllTasks() {
                 aria-pressed={on}
                 title={s.label}
                 onClick={() => toggleStatus(s.value)}
-                className={`flex h-6 items-center gap-1 rounded px-1.5 text-[12px] ${
-                  on ? "bg-accent-soft text-ink" : "text-ink3 hover:text-ink"
+                className={`flex h-6 items-center gap-1 rounded px-1.5 text-meta ${
+                  on ? "bg-select text-ink" : "text-ink3 hover:text-ink"
                 }`}
               >
                 <StatusIcon status={s.value} size={12} />
@@ -277,7 +277,7 @@ function AllTasks() {
               onChange={(e) => set({ from: e.target.value || undefined })}
               className={selectCls}
             />
-            <span className="text-[12px] text-ink3">to</span>
+            <span className="text-meta text-ink3">to</span>
             <input
               type="date"
               aria-label="Due to"
@@ -314,7 +314,7 @@ function AllTasks() {
           <button
             type="button"
             onClick={() => navigate({ search: {}, replace: true })}
-            className="h-7 px-1.5 text-[12.5px] text-ink3 hover:text-ink"
+            className="h-7 px-1.5 text-meta text-ink3 hover:text-ink"
           >
             Clear filters
           </button>
@@ -354,9 +354,9 @@ function Table({ tasks }: { tasks: Task[] }) {
   const checked = useUI((s) => s.checkedIds);
   useVisibleIds(tasks.map((t) => t.id));
 
-  const th = "h-8 px-2 text-left text-[12px] font-medium text-ink3";
+  const th = "h-8 px-2 text-left text-meta font-medium text-ink3";
   return (
-    <table className="w-full table-fixed border-collapse text-[13px]">
+    <table className="w-full table-fixed border-collapse text-ui">
       <colgroup>
         <col className="w-[76px]" />
         <col />
@@ -402,15 +402,15 @@ function Table({ tasks }: { tasks: Task[] }) {
                 on ? "row-open" : selectedId === t.id ? "bg-hover" : "bg-panel"
               }`}
             >
-              <td className="relative pl-5 pr-2 text-[12px] tabular-nums text-ink3">
+              <td className="relative pl-5 pr-2 text-meta tabular-nums text-ink3">
                 {(selectedId === t.id || checked.includes(t.id)) && (
-                  <span className="absolute inset-y-0 left-0 w-[2px] bg-accent" />
+                  <span className="absolute inset-y-0 left-0 w-[2px] bg-ink" />
                 )}
                 {t.key}
               </td>
               <td className="px-2">
                 <div className="flex min-w-0 items-center gap-2">
-                  {t.parent_id && <span className="text-[11.5px] text-ink3">{t.parent_key} ›</span>}
+                  {t.parent_id && <span className="text-meta text-ink3">{t.parent_key} ›</span>}
                   <span className={`truncate ${closed ? "text-ink3 line-through" : ""}`}>
                     {t.title}
                   </span>
@@ -419,7 +419,7 @@ function Table({ tasks }: { tasks: Task[] }) {
               <td className="px-2">
                 <button
                   type="button"
-                  className="flex items-center gap-1.5 text-[12.5px] text-ink2"
+                  className="flex items-center gap-1.5 text-meta text-ink2"
                   onClick={(e) => {
                     e.stopPropagation();
                     toggle(t.id);
@@ -442,7 +442,7 @@ function Table({ tasks }: { tasks: Task[] }) {
               <td className="px-2">
                 <DueChip task={t} today={today} />
               </td>
-              <td className="px-2 text-[12px] text-ink3 max-lg:hidden">
+              <td className="px-2 text-meta text-ink3 max-lg:hidden">
                 {formatRelative(t.updated_at)}
               </td>
             </tr>

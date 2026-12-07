@@ -206,32 +206,6 @@ def test_task_lifecycle_by_key(client):
     assert client.get("/api/tasks/SLT-999", headers=agent).status_code == 404
 
 
-def test_import_endpoint_is_idempotent(client):
-    _sign_in(client)
-    agent = _key(client)
-    payload = {
-        "source": "linear",
-        "areas": [{"source_id": "team-1", "name": "Work"}],
-        "projects": [{"source_id": "p-1", "name": "Launch", "area_source_id": "team-1"}],
-        "tasks": [
-            {
-                "source_id": "ENG-1",
-                "title": "Ship it",
-                "project_source_id": "p-1",
-                "status": "in_progress",
-                "created_at": "2025-01-02T03:04:05Z",
-                "comments": [{"source_id": "c1", "body": "go"}],
-            }
-        ],
-    }
-    first = client.post("/api/import", json=payload, headers=agent).json()
-    second = client.post("/api/import", json=payload, headers=agent).json()
-    assert first["created"] == {"areas": 1, "projects": 1, "tasks": 1, "comments": 1}
-    assert second["created"] == {}
-    tasks = client.get("/api/tasks", headers=agent).json()
-    assert len(tasks) == 1 and tasks[0]["created_at"].startswith("2025-01-02T03:04:05")
-
-
 def test_demo_seed_gives_a_full_today():
     container = _container()
     with _client(container) as client:
@@ -299,3 +273,28 @@ def test_refused_account_can_switch_to_another():
         provider.identity = ME
         _sign_in(c)
         assert c.get("/api/me").json()["name"] == "Me"
+
+
+def test_item_types_shape_tasks_and_notes(client):
+    _sign_in(client)
+    assert [t["key"] for t in client.get("/api/item-types").json()] == ["task", "note"]
+    habit = {"key": "habit", "name": "Habit", "description": "Something I practice daily."}
+    assert client.post("/api/item-types", json=habit).status_code == 200
+    assert client.post("/api/item-types", json=habit).status_code == 409
+
+    stretch = client.post("/api/tasks", json={"title": "Stretch", "kind": "habit"}).json()
+    note = client.post("/api/tasks", json={"title": "Stoic ideas", "kind": "note"}).json()
+    client.post("/api/tasks", json={"title": "Pay rent", "due_string": "fri"})
+    r = client.post("/api/tasks", json={"title": "x", "kind": "note", "due_string": "fri"})
+    assert r.status_code == 422
+    assert client.post("/api/tasks", json={"title": "x", "kind": "nope"}).status_code == 422
+
+    listed = client.get("/api/tasks", params={"kind": ["note", "habit"]}).json()
+    assert {t["id"] for t in listed} == {stretch["id"], note["id"]}
+
+    renamed = client.patch("/api/item-types/habit", json={"name": "Routine"}).json()
+    assert (renamed["key"], renamed["name"]) == ("habit", "Routine")
+    assert client.delete("/api/item-types/habit").status_code == 409
+    assert client.delete("/api/item-types/task").status_code == 409
+    client.patch(f"/api/tasks/{stretch['id']}", json={"kind": "task"})
+    assert client.delete("/api/item-types/habit").status_code == 204

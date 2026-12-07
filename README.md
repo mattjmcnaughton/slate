@@ -16,7 +16,6 @@ Signing in to the hosted app is limited to an allowlist of email addresses. To t
 - **Recurring tasks** with Todoist-style rules such as `every tue` or `every! 3 days`.
 - **Keyboard everywhere**: `C` to add, `J`/`K` to move, `G T` for Today, `Ctrl+K` for the command palette, `?` for every shortcut. Light and dark themes.
 - **An assistant that drafts, you decide.** Ask the sidebar assistant (`Ctrl+J`) to triage, reschedule, or turn a screenshot into tasks. Its writes land as Pending changes you apply or dismiss. AI clients such as Claude Code connect to the same tools over MCP at `/mcp`.
-- **Bring your data**: a bulk import API (`POST /api/import`) moves areas, projects, labels, tasks, and comments over from Linear and Todoist.
 
 ## Screenshots
 
@@ -56,7 +55,7 @@ uv sync --dev
 just dev
 ```
 
-Open the URL the frontend dev server prints (usually http://localhost:5173). `just dev` uses in-memory storage, signs you in as a local dev user, and loads sample data, so nothing needs configuring. Use `just dev-be-sqlite` instead of `just dev-be` to keep data in `./data.db` between restarts. The assistant needs `OPENROUTER_API_KEY` set (see `.env.example`); everything else works without it.
+Open the URL the frontend dev server prints (usually http://localhost:5173). `just dev` uses in-memory storage, signs you in as a local dev user, and loads sample data, so nothing needs configuring. Use `just dev-be-sqlite` instead of `just dev-be` to keep data in `./data.db` between restarts. The assistant needs an OpenRouter or OpenAI API key (see `.env.example`); everything else works without it.
 
 The API runs at http://localhost:8000 (interactive docs at `/docs`), and the frontend dev server proxies `/api` to it. Run them separately with `just dev-be` and `just dev-fe`.
 
@@ -104,7 +103,7 @@ docker run -p 8000:8000 slate
 
 ## Frontend
 
-The React frontend lives in `src/slate/web/frontend/`. Run `just storybook` there to browse every screen, overlay, and component in light and dark themes, including empty and loading states. Storybook runs against an in-browser mock API, so it needs no backend.
+The React frontend lives in `src/slate/web/frontend/`. Run `just storybook` there to browse every screen, overlay, and component in light and dark themes, including empty and loading states. Storybook runs against an in-browser mock API, so it needs no backend. Its Foundations stories show the design tokens (color, type, spacing, motion), and its Revamp stories are a working prototype of the agent home screen, side panels, item types, and review queue, built on mock data ahead of the backend.
 
 ## Architecture
 

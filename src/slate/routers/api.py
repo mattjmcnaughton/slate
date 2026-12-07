@@ -11,7 +11,17 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, HTTPException, Query, Response
 
 from slate.deps import BrowserUserDep, ContainerDep, ServiceDep, UserDep
-from slate.domain import Area, Label, Project, Task, TaskFilter, TaskStatus, task_key
+from slate.domain import (
+    DEFAULT_KIND,
+    Area,
+    ItemType,
+    Label,
+    Project,
+    Task,
+    TaskFilter,
+    TaskStatus,
+    task_key,
+)
 from slate.dtos import (
     ActivityOut,
     AgendaDayOut,
@@ -26,8 +36,9 @@ from slate.dtos import (
     CommentOut,
     CompleteOut,
     GhostOut,
-    ImportIn,
-    ImportOut,
+    ItemTypeIn,
+    ItemTypeOut,
+    ItemTypePatch,
     LabelIn,
     LabelOut,
     LabelPatch,
@@ -49,15 +60,6 @@ from slate.dtos import (
 from slate.repositories.base import NotFoundError
 from slate.services.accounts import issue_key, revoke_key
 from slate.services.agenda import build_agenda, project_progress
-from slate.services.importer import (
-    ImportArea,
-    ImportBatch,
-    ImportComment,
-    ImportLabel,
-    ImportProject,
-    ImportTask,
-    run_import,
-)
 from slate.services.tasks import TaskService, ValidationError
 
 ERRORS: dict[int | str, dict] = {
@@ -338,6 +340,67 @@ async def delete_label(label_id: UUID, svc: ServiceDep) -> Response:
     return Response(status_code=204)
 
 
+# --- item types ---------------------------------------------------------------------------
+
+
+@router.get("/item-types", response_model=list[ItemTypeOut], tags=["item types"])
+async def list_item_types(svc: ServiceDep) -> list[ItemType]:
+    return await svc.uow.item_types.list()
+
+
+@router.post(
+    "/item-types",
+    response_model=ItemTypeOut,
+    tags=["item types"],
+    responses={409: {"description": "A type with this key exists"}},
+)
+async def create_item_type(body: ItemTypeIn, svc: ServiceDep) -> ItemType:
+    if await svc.uow.item_types.get_by_key(body.key) is not None:
+        raise HTTPException(409, f"type {body.key} already exists")
+    return await svc.uow.item_types.add(ItemType(**body.model_dump()))
+
+
+async def _item_type(svc: TaskService, key: str) -> ItemType:
+    item_type = await svc.uow.item_types.get_by_key(key)
+    if item_type is None:
+        raise HTTPException(404, "item type not found")
+    return item_type
+
+
+@router.patch(
+    "/item-types/{key}",
+    response_model=ItemTypeOut,
+    tags=["item types"],
+    responses={404: {"description": "Not found in your workspace"}},
+)
+async def patch_item_type(key: str, body: ItemTypePatch, svc: ServiceDep) -> ItemType:
+    item_type = await _item_type(svc, key)
+    for k in body.model_fields_set:
+        if getattr(body, k) is not None:
+            setattr(item_type, k, getattr(body, k))
+    return await svc.uow.item_types.update(item_type)
+
+
+@router.delete(
+    "/item-types/{key}",
+    status_code=204,
+    tags=["item types"],
+    responses={
+        404: {"description": "Not found in your workspace"},
+        409: {"description": "The default type, or a type items still use"},
+    },
+)
+async def delete_item_type(key: str, svc: ServiceDep) -> Response:
+    item_type = await _item_type(svc, key)
+    if key == DEFAULT_KIND:
+        raise HTTPException(409, "the task type cannot be deleted")
+    try:
+        await svc.uow.item_types.delete(item_type.id)
+    except ValueError as e:
+        raise HTTPException(409, f"{item_type.name} is still used; move those items first") from e
+    return Response(status_code=204)
+
+
 # --- tasks --------------------------------------------------------------------------------
 
 
@@ -352,6 +415,7 @@ async def list_tasks(
     status: Annotated[list[TaskStatus] | None, Query()] = None,
     priority: Annotated[list[int] | None, Query()] = None,
     label_id: UUID | None = None,
+    kind: Annotated[list[str] | None, Query(description="Item type keys")] = None,
     due_before: date | None = None,
     due_after: date | None = None,
     has_due: bool | None = None,
@@ -371,6 +435,7 @@ async def list_tasks(
         statuses=tuple(status or ()),
         priorities=tuple(priority or ()),
         label_id=label_id,
+        kinds=tuple(kind or ()),
         due_before=due_before,
         due_after=due_after,
         has_due=has_due,
@@ -616,26 +681,3 @@ async def parse(body: ParseIn, svc: ServiceDep) -> ParseOut:
             for t in r.tokens
         ],
     )
-
-
-# --- import ---------------------------------------------------------------------------------
-
-
-@router.post("/import", response_model=ImportOut, tags=["import"])
-async def import_batch(body: ImportIn, svc: ServiceDep) -> ImportOut:
-    """Idempotent bulk upsert keyed by (source, source_id) within your workspace. Safe to re-run."""
-    batch = ImportBatch(
-        source=body.source,
-        areas=[ImportArea(**a.model_dump()) for a in body.areas],
-        projects=[ImportProject(**p.model_dump()) for p in body.projects],
-        labels=[ImportLabel(**lb.model_dump()) for lb in body.labels],
-        tasks=[
-            ImportTask(
-                **t.model_dump(exclude={"comments"}),
-                comments=[ImportComment(**c.model_dump()) for c in t.comments],
-            )
-            for t in body.tasks
-        ],
-    )
-    report = await _not_found(run_import, svc, batch)
-    return ImportOut(created=report.created, updated=report.updated, warnings=report.warnings)

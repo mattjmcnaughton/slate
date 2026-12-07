@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import type { Task } from "../lib/api";
 import { useLookups, useToday } from "../lib/queries";
 import { type PageContext, useUI } from "../stores/ui";
+import type { ItemType } from "./ItemType";
 import { TaskRow, useVisibleIds } from "./TaskRow";
 
 export interface Group {
@@ -20,10 +21,15 @@ export function TaskGroups({
   groups,
   hideWhere,
   empty,
+  typeOf,
+  compact,
 }: {
   groups: Group[];
   hideWhere?: boolean;
   empty?: React.ReactNode;
+  /** Look up an item's type; rows of user-defined types carry its mark. */
+  typeOf?: (task: Task) => ItemType | undefined;
+  compact?: boolean;
 }) {
   const lookups = useLookups();
   const today = useToday();
@@ -36,12 +42,12 @@ export function TaskGroups({
         <section key={g.key} className="mt-5 first:mt-2">
           {g.title && (
             <h2
-              className={`flex items-baseline gap-2 border-b border-line px-4 pb-1.5 text-[13px] font-semibold desk:px-5 ${
+              className={`flex items-baseline gap-2 border-b border-line px-4 pb-1.5 text-ui font-semibold desk:px-5 ${
                 g.tone === "red" ? "text-red" : "text-ink"
               }`}
             >
               {g.title}
-              <span className="text-[12px] font-normal tabular-nums text-ink3">
+              <span className="text-meta font-normal tabular-nums text-ink3">
                 {g.tasks.length || ""}
               </span>
               <span className="flex-1" />
@@ -57,6 +63,8 @@ export function TaskGroups({
                 lookups={lookups}
                 hideWhere={hideWhere}
                 hideDue={g.hideDue && !t.due_time}
+                type={typeOf?.(t)}
+                compact={compact}
               />
             ))}
             {g.extra}
@@ -98,15 +106,13 @@ export function PageHeader({
             className={
               serif
                 ? "headline"
-                : "text-[22px] font-semibold tracking-[-0.015em] text-ink desk:text-[19px]"
+                : "text-heading font-semibold tracking-[-0.015em] text-ink desk:text-heading"
             }
           >
             {title}
           </h1>
           {sub && (
-            <p className={`text-ink2 ${serif ? "mt-1.5 text-[14px]" : "mt-1 text-[13px]"}`}>
-              {sub}
-            </p>
+            <p className={`text-ink2 ${serif ? "mt-1.5 text-body" : "mt-1 text-ui"}`}>{sub}</p>
           )}
         </div>
         {actions && <div className="flex shrink-0 items-center gap-1.5 pt-1">{actions}</div>}
@@ -119,8 +125,8 @@ export function PageHeader({
 export function Empty({ title, body }: { title: string; body?: React.ReactNode }) {
   return (
     <div className="px-5 py-16 text-center">
-      <p className="text-[14px] font-medium text-ink2">{title}</p>
-      {body && <p className="mx-auto mt-1 max-w-[34ch] text-[13px] text-ink3">{body}</p>}
+      <p className="text-body font-medium text-ink2">{title}</p>
+      {body && <p className="mx-auto mt-1 max-w-[34ch] text-ui text-ink3">{body}</p>}
     </div>
   );
 }

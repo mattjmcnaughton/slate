@@ -3,6 +3,7 @@
 // dated relative to today. Writes (complete, edit, quick add) change the
 // in-memory data, so stories stay interactive until the story reloads.
 
+import type { ItemType } from "../components/ItemType";
 import type {
   Activity,
   Agenda,
@@ -19,7 +20,8 @@ import type {
   TaskStatus,
   Token,
 } from "../lib/api";
-import { addDays, diffDays, weekday } from "../lib/dates";
+import { addDays, diffDays, formatShort, weekday } from "../lib/dates";
+import type { AgentAction, BackgroundAgent, Exchange, Note, Proposal } from "./design/model";
 
 /** demo: seeded data; empty: a new account; loading: reads never answer; error: the server is down. */
 export type Scenario = "demo" | "empty" | "loading" | "error";
@@ -84,8 +86,6 @@ function task(id: number, title: string, extra: Partial<Task> = {}): Task {
     comment_count: 0,
     subtask_count: 0,
     open_subtask_count: 0,
-    source: null,
-    source_id: null,
     created_at: ago(24 * 5 + id),
     updated_at: ago(id),
     ...extra,
@@ -243,6 +243,32 @@ function demo(): Db {
       status: "done",
       completed_at: ago(2),
     }),
+    // Captured loose, for the background agents to find: two duplicates and three to triage.
+    task(36, "Buy paint", { created_at: ago(0.4) }),
+    task(37, "Dentist: move the appointment", { created_at: ago(3) }),
+    task(38, "Renew passport", { created_at: ago(5) }),
+    task(39, "Ask Priya about the offsite budget", { created_at: ago(6) }),
+    task(40, "Piano: scales, then Clair de lune", {
+      area_id: aid(2),
+      due_date: d(0),
+      due_time: "20:00:00",
+      recurrence: rec("FREQ=DAILY", "every day", "20:00:00"),
+      completed_runs: 31,
+    }),
+    // Made by the agent from a voice memo (see the home conversation).
+    task(43, "Pick up tile samples", {
+      project_id: pid(1),
+      due_date: nextWeekday(6),
+      label_ids: [lid(1)],
+      created_at: ago(1.2),
+    }),
+    task(44, "Call the plumber about the faucet", {
+      project_id: pid(1),
+      label_ids: [lid(2)],
+      created_at: ago(1.2),
+    }),
+    // Filed by Triage on its own (see the review queue's activity).
+    task(41, "Pick up dry cleaning", { area_id: aid(1), label_ids: [lid(1)], created_at: ago(1) }),
   ];
   const comments: Comment[] = [
     [9, "Check Upcoming, then each active project's board.", 30],
@@ -834,3 +860,310 @@ export function installMockApi() {
     }
   };
 }
+
+// --- the revamp: types, notes, agents, and their proposals -----------------------------
+// No API serves these yet (plan steps 3 to 6). Stories read them straight from here.
+
+export const itemTypes: ItemType[] = [
+  {
+    id: "task",
+    name: "task",
+    plural: "Tasks",
+    icon: "check",
+    color: "ink2",
+    description: "Something to do, with an end. Starts with a verb.",
+    fields: ["status", "due", "repeat", "priority"],
+    builtin: true,
+  },
+  {
+    id: "note",
+    name: "note",
+    plural: "Notes",
+    icon: "note",
+    color: "blue",
+    description:
+      "Something to remember, not to do: decisions, ideas, things people said. Never has a date.",
+    fields: [],
+    builtin: true,
+  },
+  {
+    id: "habit",
+    name: "habit",
+    plural: "Habits",
+    icon: "flame",
+    color: "teal",
+    description:
+      "Small things I want to do most days, like stretching. Missing one is fine; never mark these overdue.",
+    fields: ["status", "due", "repeat"],
+  },
+  {
+    id: "practice",
+    name: "practice",
+    plural: "Practice",
+    icon: "music",
+    color: "plum",
+    description:
+      "Deliberate practice with a session plan, such as piano or long runs. Keep what I worked on in the description.",
+    fields: ["status", "due", "repeat"],
+  },
+];
+
+const TYPE_OF: Record<string, string> = {
+  [tid(8)]: "habit",
+  [tid(7)]: "habit",
+  [tid(40)]: "practice",
+  [tid(21)]: "practice",
+  [tid(22)]: "practice",
+};
+
+/** The type of a mock task; tasks are plain tasks unless listed above. */
+export function typeOfTask(task: Pick<Task, "id">): ItemType {
+  const id = TYPE_OF[task.id] ?? "task";
+  return itemTypes.find((t) => t.id === id) ?? itemTypes[0];
+}
+
+const nid = (n: number) => uuid(9, n);
+
+export const notes: Note[] = [
+  {
+    id: nid(1),
+    key: "SLT-45",
+    title: "Grout: warm gray",
+    body: "Whichever tile wins, the grout is a **warm gray**. The sample chip is taped inside the cabinet door.",
+    project_id: pid(1),
+    area_id: null,
+    linked_task_ids: [tid(10), tid(43)],
+    source: "voice",
+    updated_at: ago(1.2),
+  },
+  {
+    id: nid(2),
+    key: "SLT-46",
+    title: "Offsite ideas",
+    body: "Things people asked for in the retro:\n\n- One full day with no slides\n- Pair people across teams for the afternoon\n- End by 4 so nobody misses pickup\n\nPriya has the venue shortlist.",
+    project_id: pid(3),
+    area_id: null,
+    linked_task_ids: [tid(26)],
+    source: "typed",
+    updated_at: ago(20),
+  },
+  {
+    id: nid(3),
+    key: "SLT-47",
+    title: "What the plumber said",
+    body: "The shutoff valve under the sink is seized. He would replace it with the faucet, about an hour more. Quote is good until January.",
+    project_id: pid(1),
+    area_id: null,
+    linked_task_ids: [tid(15), tid(44)],
+    source: "voice",
+    updated_at: ago(50),
+  },
+  {
+    id: nid(4),
+    key: "SLT-48",
+    title: "Half marathon: how the long runs felt",
+    body: "Week 3: 9 miles, easy until mile 7. Fuel earlier next time.",
+    project_id: pid(2),
+    area_id: null,
+    linked_task_ids: [tid(21)],
+    source: "typed",
+    updated_at: ago(70),
+  },
+  {
+    id: nid(5),
+    key: "SLT-49",
+    title: "Books people keep recommending",
+    body: "- The Power Broker (Sam)\n- A Pattern Language (Priya, twice)\n- Piranesi",
+    project_id: null,
+    area_id: null,
+    linked_task_ids: [],
+    source: "image",
+    updated_at: ago(140),
+  },
+];
+
+export const howIWork = `## Where things go
+
+- Anything about the house goes to **Home**. Errands get the \`errand\` label.
+- Work items go to the active Work project when one fits, otherwise the Work area.
+- If I only need to remember it, it is a **note**, not a task.
+
+## Labels
+
+- \`calls\`: needs a phone call. I batch these on weekday afternoons.
+- \`quick\`: under ten minutes.
+- \`deep-work\`: needs an hour of quiet. Never on a Monday.
+
+## Dates and priority
+
+- Only give something a due date when there is a real deadline.
+- Urgent means today. High means this week. Leave the rest alone.
+
+## Status
+
+- New items start in Todo. Backlog is for someday.
+- When something has sat in Todo for three weeks, propose moving it to Backlog.
+
+## Titles
+
+- Start with a verb: "Call the dentist", not "Dentist".`;
+
+export const agents: BackgroundAgent[] = [
+  {
+    id: "duplicates",
+    name: "Duplicate detection",
+    does: "Checks each new item against the ones you already have.",
+    runs: "When an item is added",
+    mode: "propose",
+    budget: { used: 6, cap: 40 },
+    last_run_at: ago(0.4),
+  },
+  {
+    id: "triage",
+    name: "Triage",
+    does: "Files new Inbox items by the rules in How I work.",
+    runs: "When an item is added, and every night at 2am",
+    mode: "auto",
+    budget: { used: 11, cap: 40 },
+    last_run_at: ago(1),
+  },
+];
+
+export const proposals: Proposal[] = [
+  {
+    id: uuid(10, 1),
+    agent_id: "duplicates",
+    kind: "merge",
+    task_id: tid(13),
+    duplicate_id: tid(36),
+    changes: [],
+    reason:
+      "Both are about paint for the kitchen. “Buy paint” came from a voice memo twenty minutes ago, and the older task already has the errand label and a date.",
+    created_at: ago(0.4),
+  },
+  {
+    id: uuid(10, 2),
+    agent_id: "duplicates",
+    kind: "merge",
+    task_id: tid(1),
+    duplicate_id: tid(37),
+    changes: [],
+    reason: "Same call, worded differently. The older one is due today and marked High.",
+    created_at: ago(3),
+  },
+  {
+    id: uuid(10, 3),
+    agent_id: "triage",
+    kind: "update",
+    task_id: tid(39),
+    changes: [
+      { field: "Project", from: "Inbox", to: "Q1 planning" },
+      { field: "Label", from: null, to: "calls" },
+      { field: "Priority", from: null, to: "High" },
+    ],
+    patch: { project_id: pid(3), label_ids: [lid(2)], priority: 2 },
+    reason:
+      "The offsite agenda lives in Q1 planning and is due next week, so this needs an answer this week. Your rules batch calls on weekday afternoons.",
+    created_at: ago(1),
+  },
+  {
+    id: uuid(10, 4),
+    agent_id: "triage",
+    kind: "update",
+    task_id: tid(3),
+    changes: [{ field: "Type", from: "task", to: "note" }],
+    reason:
+      "“Look into” has no end, and your rules say things you only need to remember are notes. I kept the $500 budget in the note.",
+    created_at: ago(1),
+  },
+];
+
+export const agentActions: AgentAction[] = [
+  {
+    id: uuid(11, 1),
+    agent_id: "triage",
+    task_id: tid(41),
+    summary: "Filed “Pick up dry cleaning” under Home and labeled it errand",
+    changes: [
+      { field: "Area", from: "Inbox", to: "Home" },
+      { field: "Label", from: null, to: "errand" },
+    ],
+    reason: "Your rules send anything about the house to Home, and errands get the errand label.",
+    applied_at: ago(1),
+    undone: false,
+  },
+  {
+    id: uuid(11, 2),
+    agent_id: "triage",
+    task_id: tid(38),
+    summary: "Labeled “Renew passport” errand",
+    changes: [{ field: "Label", from: null, to: "errand" }],
+    reason: "It needs a trip to the post office. I left the date alone: no deadline was given.",
+    applied_at: ago(5),
+    undone: false,
+  },
+  {
+    id: uuid(11, 3),
+    agent_id: "triage",
+    task_id: tid(25),
+    summary: "Set “Headcount request” to High",
+    changes: [{ field: "Priority", from: "Medium", to: "High" }],
+    reason: "It is due this week, and your rules say High means this week.",
+    applied_at: ago(26),
+    undone: true,
+  },
+];
+
+/** The home conversation: a voice memo the agent acted on, then a question it answered with proposals. */
+export const homeConversation: Exchange[] = [
+  {
+    id: "x1",
+    owner: {
+      text: "Okay, kitchen. Pick up the tile samples Saturday, call the plumber about the faucet, and remember the grout should be warm gray whichever tile we pick.",
+      voice_seconds: 14,
+    },
+    steps: ["Transcribed 14 seconds", "Read Kitchen refresh"],
+    reply:
+      "Added two tasks to **Kitchen refresh**, and kept the grout decision as a note so it is there when you order.",
+    cards: [
+      {
+        kind: "items",
+        title: "Added to Kitchen refresh",
+        task_ids: [tid(43), tid(44)],
+        note_ids: [nid(1)],
+      },
+    ],
+  },
+  {
+    id: "x2",
+    owner: { text: "What's overdue, and what should I push to the weekend?" },
+    steps: ["Read Today and Upcoming"],
+    reply:
+      "Two things are overdue: **Return library books** and **Buy paint and rollers**. The library is next to the tile shop, so that fits Saturday. The paint has to be here before you paint on Sunday, so I would do it tomorrow.",
+    cards: [{ kind: "proposals", proposal_ids: [uuid(10, 5), uuid(10, 6)] }],
+  },
+];
+
+/** The proposals the chat agent made in the conversation above. */
+export const chatProposals: Proposal[] = [
+  {
+    id: uuid(10, 5),
+    agent_id: "chat",
+    kind: "update",
+    task_id: tid(2),
+    changes: [{ field: "Due", from: formatShort(d(-2), today), to: "Sat" }],
+    patch: { due_date: nextWeekday(6) },
+    reason: "The library is next to the tile shop.",
+    created_at: ago(0.1),
+  },
+  {
+    id: uuid(10, 6),
+    agent_id: "chat",
+    kind: "update",
+    task_id: tid(13),
+    changes: [{ field: "Due", from: "Yesterday", to: "Tomorrow" }],
+    patch: { due_date: d(1) },
+    reason: "It has to be here before you paint on Sunday.",
+    created_at: ago(0.1),
+  },
+];

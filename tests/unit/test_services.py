@@ -1,4 +1,4 @@
-"""Task, agenda, and import rules, on the memory fake with a fixed clock."""
+"""Task and agenda rules, on the memory fake with a fixed clock."""
 
 from __future__ import annotations
 
@@ -7,17 +7,10 @@ from datetime import UTC, date, datetime
 import pytest
 
 from slate.clock import FixedClock
-from slate.domain import Area, Project, Task, TaskFilter, TaskStatus, Workspace, new_id
+from slate.domain import Area, Project, Task, TaskStatus, Workspace, new_id
 from slate.repositories.memory import MemoryUnitOfWorkFactory
 from slate.scheduling import Recurrence, RecurrenceMode
 from slate.services.agenda import build_agenda, project_progress
-from slate.services.importer import (
-    ImportBatch,
-    ImportComment,
-    ImportProject,
-    ImportTask,
-    run_import,
-)
 from slate.services.tasks import TaskService, ValidationError
 
 # Saturday 2026-11-21, 09:00 in New York.
@@ -31,10 +24,9 @@ def clock():
 
 
 @pytest.fixture
-def svc(clock):
+async def svc(clock):
     factory = MemoryUnitOfWorkFactory(clock)
-    ws = Workspace(owner_id=new_id())
-    factory.db.table("workspaces")[ws.id] = ws
+    ws = await factory().workspaces.add(Workspace(owner_id=new_id()))
     return TaskService(factory(ws.id), clock)
 
 
@@ -109,38 +101,15 @@ async def test_progress_ignores_repeating_and_canceled(svc):
     assert (p.done, p.total) == (1, 2)
 
 
-async def test_import_is_idempotent_and_keeps_history(svc):
-    old = datetime(2024, 5, 1, 12, tzinfo=UTC)
-    batch = ImportBatch(
-        source="todoist",
-        projects=[ImportProject(source_id="p1", name="Home")],
-        tasks=[
-            ImportTask(
-                source_id="t2", title="Child", parent_source_id="t1", project_source_id="p1"
-            ),
-            ImportTask(
-                source_id="t1",
-                title="Parent",
-                project_source_id="p1",
-                repeat="every week",
-                created_at=old,
-                comments=[ImportComment(source_id="c1", body="note", created_at=old)],
-            ),
-            ImportTask(source_id="t3", title="Odd", repeat="every blue moon"),
-        ],
+async def test_notes_have_no_schedule_and_a_task_becoming_a_note_drops_it(svc):
+    with pytest.raises(ValidationError):
+        await svc.create(Task(title="Idea", kind="note", due_date=date(2026, 12, 1)))
+    with pytest.raises(ValidationError):
+        await svc.create(Task(title="Idea", kind="ideas"))
+    t = await svc.create(
+        Task(title="Try zettelkasten", priority=2, due_date=date(2026, 12, 1), recurrence=DAILY)
     )
-    first = await run_import(svc, batch)
-    assert first.created == {"projects": 1, "tasks": 3, "comments": 1}
-    assert any("blue moon" in w for w in first.warnings)
-    second = await run_import(svc, batch)
-    assert second.created == {}
-    assert second.updated == {"projects": 1, "tasks": 3, "comments": 1}
-
-    tasks = await svc.list(TaskFilter())
-    assert len(tasks) == 3
-    parent = await svc.uow.tasks.get_by_source("todoist", "t1")
-    child = await svc.uow.tasks.get_by_source("todoist", "t2")
-    odd = await svc.uow.tasks.get_by_source("todoist", "t3")
-    assert parent.created_at == old and parent.recurrence is not None
-    assert child.parent_id == parent.id
-    assert odd.recurrence is None and "every blue moon" in odd.description
+    note = await svc.update(t.id, {"kind": "note"})
+    assert (note.kind, note.due_date, note.recurrence, note.priority) == ("note", None, None, 0)
+    with pytest.raises(ValidationError):
+        await svc.update(t.id, {"priority": 1})

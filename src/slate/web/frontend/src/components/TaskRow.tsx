@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Task } from "../lib/api";
 import { type Lookups, useToggleComplete } from "../lib/queries";
 import { useUI } from "../stores/ui";
+import { type ItemType, TypeMark } from "./ItemType";
 import { Counts, DueChip, LabelChips, Where } from "./TaskMeta";
 import { IconCalendar, IconCheck, IconRepeat, PriorityIcon, StatusIcon } from "./icons";
 
@@ -13,11 +14,15 @@ interface Props {
   hideWhere?: boolean;
   /** Hide the due chip (inside a day group where the date is implied). */
   hideDue?: boolean;
+  /** The item's type, when it is not a plain task: marks the row with the type. */
+  type?: ItemType;
+  /** Narrow places (side panels, agent replies): drop the key, labels, and counts. */
+  compact?: boolean;
 }
 
 const SWIPE = 72;
 
-export function TaskRow({ task, today, lookups, hideWhere, hideDue }: Props) {
+export function TaskRow({ task, today, lookups, hideWhere, hideDue, type, compact }: Props) {
   const selected = useUI((s) => s.selectedId === task.id);
   const checked = useUI((s) => s.checkedIds.includes(task.id));
   const open = useUI((s) => s.detailId === task.id);
@@ -66,8 +71,8 @@ export function TaskRow({ task, today, lookups, hideWhere, hideDue }: Props) {
     <div className="relative overflow-hidden" data-task-id={task.id}>
       {dx !== 0 && (
         <div
-          className={`absolute inset-0 flex items-center px-5 text-white ${
-            dx > 0 ? "justify-start bg-accent" : "justify-end bg-blue"
+          className={`absolute inset-0 flex items-center px-5 text-panel ${
+            dx > 0 ? "justify-start bg-ink" : "justify-end bg-blue"
           }`}
           style={{ opacity: Math.min(1, Math.abs(dx) / SWIPE) }}
         >
@@ -101,14 +106,18 @@ export function TaskRow({ task, today, lookups, hideWhere, hideDue }: Props) {
         } ${open || checked ? "row-open" : selected ? "bg-hover" : "bg-panel"}`}
       >
         {(selected || checked) && (
-          <span className="absolute inset-y-0 left-0 w-[2px] bg-accent" aria-hidden />
+          <span className="absolute inset-y-0 left-0 w-[2px] bg-ink" aria-hidden />
         )}
-        <span className="hidden w-[52px] shrink-0 text-[12px] tabular-nums text-ink3 desk:block">
-          {task.key}
-        </span>
-        <span className="hidden desk:block" title="Priority">
-          <PriorityIcon priority={task.priority} />
-        </span>
+        {!compact && (
+          <span className="hidden w-[52px] shrink-0 text-meta tabular-nums text-ink3 desk:block">
+            {task.key}
+          </span>
+        )}
+        {(!compact || task.priority > 0) && (
+          <span className="hidden desk:block" title="Priority">
+            <PriorityIcon priority={task.priority} />
+          </span>
+        )}
         <button
           type="button"
           aria-label={closed ? `Reopen ${task.title}` : `Complete ${task.title}`}
@@ -126,17 +135,20 @@ export function TaskRow({ task, today, lookups, hideWhere, hideDue }: Props) {
           </span>
         </button>
         <span
-          className={`min-w-0 flex-1 truncate text-[15px] desk:text-[13.5px] ${
+          className={`min-w-0 flex-1 truncate text-body desk:text-ui ${
             closed ? "text-ink3 line-through decoration-ink3/50" : "text-ink"
           }`}
         >
           {task.title}
         </span>
         <span className="flex shrink-0 items-center gap-2.5">
-          <span className="hidden items-center gap-2.5 desk:flex">
-            <Counts task={task} />
-            <LabelChips ids={task.label_ids} lookups={lookups} />
-          </span>
+          {!compact && (
+            <span className="hidden items-center gap-2.5 desk:flex">
+              <Counts task={task} />
+              <LabelChips ids={task.label_ids} lookups={lookups} />
+            </span>
+          )}
+          {type && !type.builtin && <TypeMark type={type} label={!compact} />}
           {!hideWhere && (
             <span className="hidden desk:inline-flex">
               <Where task={task} lookups={lookups} />

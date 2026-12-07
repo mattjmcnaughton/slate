@@ -70,6 +70,7 @@ def _jsonable(v: Any) -> Any:
 TRACKED = (
     "title",
     "description",
+    "kind",
     "status",
     "priority",
     "project_id",
@@ -138,6 +139,13 @@ class TaskService:
             raise ValidationError("Title is required")
         if t.priority not in (0, 1, 2, 3, 4):
             raise ValidationError("Priority must be 0-4")
+        item_type = await self.uow.item_types.get_by_key(t.kind)
+        if item_type is None:
+            raise ValidationError(f"Unknown type {t.kind}")
+        if not item_type.actionable and (t.due_date or t.due_time or t.recurrence or t.priority):
+            raise ValidationError(
+                f"A {item_type.name.lower()} has no due date, repeat, or priority"
+            )
         if t.project_id is not None:
             project = await self.uow.projects.get(t.project_id)
             if project is None:
@@ -166,7 +174,7 @@ class TaskService:
             data["via"] = self.via
         await self.uow.activity.add(Activity(task_id=task_id, kind=kind, data=data, created_at=at))
 
-    async def create(self, task: Task, *, log_kind: str = "created") -> Task:
+    async def create(self, task: Task) -> Task:
         if task.recurrence is not None and task.due_date is None:
             task.due_date = first_on_or_after(task.recurrence, await self.today())
             if task.due_time is None:
@@ -175,7 +183,7 @@ class TaskService:
         if task.status in CLOSED_STATUSES and task.completed_at is None:
             task.completed_at = self.clock.now()
         created = await self.uow.tasks.add(task)
-        await self._log(created.id, log_kind, at=created.created_at)
+        await self._log(created.id, "created", at=created.created_at)
         return created
 
     async def update(self, ref: TaskRef, changes: dict[str, Any]) -> Task:
@@ -189,6 +197,18 @@ class TaskService:
         if unknown:
             raise ValidationError(f"Unknown fields: {', '.join(sorted(unknown))}")
         after = replace(before, label_ids=list(before.label_ids), **changes)
+        if "kind" in changes and after.kind != before.kind:
+            new_type = await self.uow.item_types.get_by_key(after.kind)
+            if new_type is not None and not new_type.actionable:
+                # Becoming a note drops what notes don't have, unless set in this change.
+                for field, empty in (
+                    ("due_date", None),
+                    ("due_time", None),
+                    ("recurrence", None),
+                    ("priority", 0),
+                ):
+                    if field not in changes:
+                        setattr(after, field, empty)
         if "recurrence" in changes and after.recurrence is not None and "due_date" not in changes:
             after.due_date = first_on_or_after(after.recurrence, await self.today())
             after.due_time = after.recurrence.time

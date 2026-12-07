@@ -24,9 +24,13 @@ quick add). Product scope: https://ampcode.com/artifacts/personal-task-manager-v
     (`fixed | after_completion`), `recurrence_dtstart`, `recurrence_text`,
     and `completed_runs`
   - labels, comments, an activity log
-  - `source` / `source_id`: where an imported record came from, unique together
-    within a workspace
 - **Label**: name and color.
+- **Item type**: per workspace; `key` (a stable slug items refer to), `name`,
+  `description` (what belongs in it; the agent reads it), `color`, `actionable`,
+  `position`. Every workspace starts with `task` and `note`. Each task has a `kind`
+  (an item type key, default `task`). Non-actionable kinds (notes) have no due
+  date, repeat, or priority, so they never show in Today or Upcoming; changing an
+  item to one clears those fields. `task` cannot be deleted, nor can a type in use.
 - **Settings**: per workspace; `timezone` (default `America/New_York`). All dates are
   local to this zone. Timestamps (`created_at`, etc.) are stored in UTC.
 
@@ -64,8 +68,8 @@ Layering: `routers -> controllers -> services -> repositories`.
   - `repositories/memory.py`: an in-memory fake with the same behavior.
   A shared contract test suite runs against both (and against Postgres when
   `TEST_POSTGRES_URL` is set), which keeps the fake honest.
-- `services/`: business rules (completion and recurrence, agenda building,
-  import upserts). Services depend on the `UnitOfWork` and a `Clock`, never on
+- `services/`: business rules (completion and recurrence, agenda building, and
+  the assistant tools). Services depend on the `UnitOfWork` and a `Clock`, never on
   globals.
 - `deps.py`: the composition root. FastAPI dependencies resolve the clock,
   unit of work, and authenticator from the app's `Container`, which tests and
@@ -127,7 +131,6 @@ id in a path or body is a UUID; another workspace's id answers 404 like a missin
 | `GET /api/tasks/{ref}/activity` | Activity log |
 | `GET /api/agenda?start=&end=` | Today/Upcoming: tasks by day, overdue first, with ghost runs |
 | `POST /api/parse` | Live quick-add preview: parsed fields and highlight tokens |
-| `POST /api/import` | Idempotent bulk upsert by `(source, source_id)` within the caller's workspace, with original timestamps |
 
 ## Users
 
@@ -166,7 +169,7 @@ because Boxes do not guarantee a Python runtime. `.box/run.sh` sets
 | Database | Neon project `slate` (`dark-meadow-34017316`), database `slate`, role `slate_owner`. The app runs migrations at startup. |
 | Sign-in | Auth0 application `slate`, callbacks `https://slate.mattjmcnaughton.com/auth/callback` and `https://slate--mattjmcnaughton.onamp.dev/auth/callback`. |
 | Plain env (`.amp/box.yaml`) | `SLATE_AUTH=oidc`, `OIDC_ISSUER` (exactly as discovery reports it, with the trailing `/`), `SLATE_PUBLIC_URL`. |
-| Secrets | `OPENROUTER_API_KEY` (the assistant; key `box-slate`), `DATABASE_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `APP_SESSION_SECRET` (32+ chars), `SLATE_ALLOWED_USER_IDS` and `SLATE_ALLOWED_EMAILS` (comma-separated). Stored as `KEY='value'` lines in `secrets.env` in the deployment's data directory (copied with `amp boxes cp`, mode 600), which `.box/run.sh` loads; Amp deployment secrets work too. |
+| Secrets | `OPENROUTER_API_KEY` (the assistant; key `box-slate`) or `OPENAI_API_KEY` with `AGENT_PROVIDER=openai`, `DATABASE_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `APP_SESSION_SECRET` (32+ chars), `SLATE_ALLOWED_USER_IDS` and `SLATE_ALLOWED_EMAILS` (comma-separated). Stored as `KEY='value'` lines in `secrets.env` in the deployment's data directory (copied with `amp boxes cp`, mode 600), which `.box/run.sh` loads; Amp deployment secrets work too. |
 
 Deploy pushed code with `amp boxes deploy --domain slate.mattjmcnaughton.com`.
 Check it with `curl -s https://slate.mattjmcnaughton.com/readyz` and confirm

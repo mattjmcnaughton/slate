@@ -33,8 +33,8 @@ function Row({
   return (
     <div className="flex flex-col gap-2 border-b border-line py-4 desk:flex-row desk:items-center desk:gap-6">
       <div className="desk:w-60">
-        <div className="text-[13.5px] font-medium">{label}</div>
-        {hint && <div className="mt-0.5 text-[12.5px] text-ink3">{hint}</div>}
+        <div className="text-ui font-medium">{label}</div>
+        {hint && <div className="mt-0.5 text-meta text-ink3">{hint}</div>}
       </div>
       <div className="flex-1">{children}</div>
     </div>
@@ -59,7 +59,7 @@ function Settings() {
               aria-label="Time zone"
               value={settings?.timezone ?? ""}
               onChange={(e) => patch.mutate({ timezone: e.target.value })}
-              className="h-8 w-full max-w-[280px] rounded-md border border-line2 bg-panel px-2 text-[13px] outline-none focus:border-accent"
+              className="h-8 w-full max-w-[280px] rounded-md border border-line2 bg-panel px-2 text-ui outline-none focus:border-ink/50"
             >
               {zones(settings?.timezone).map((z) => (
                 <option key={z} value={z}>
@@ -71,7 +71,7 @@ function Settings() {
               <button
                 type="button"
                 onClick={() => patch.mutate({ timezone: browserZone })}
-                className="text-[12.5px] text-accent hover:underline"
+                className="text-meta text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink"
               >
                 Use this device’s zone ({browserZone.replace(/_/g, " ")})
               </button>
@@ -90,7 +90,7 @@ function Settings() {
                 type="button"
                 aria-pressed={theme.theme === t}
                 onClick={() => theme.setTheme(t)}
-                className={`h-7 rounded px-3 text-[12.5px] ${
+                className={`h-7 rounded px-3 text-meta ${
                   theme.theme === t ? "bg-hover text-ink" : "text-ink3 hover:text-ink"
                 }`}
               >
@@ -118,7 +118,7 @@ function Settings() {
           <button
             type="button"
             onClick={signOut}
-            className="h-8 rounded-md border border-line2 px-3 text-[13px] text-ink2 hover:bg-hover"
+            className="h-8 rounded-md border border-line2 px-3 text-ui text-ink2 hover:bg-hover"
           >
             Sign out
           </button>
@@ -134,7 +134,7 @@ function AgentSettingsForm() {
   const [md, setMd] = useState<string | null>(null);
   if (!s) return null;
   return (
-    <div className="flex flex-col gap-3 text-[13px]">
+    <div className="flex flex-col gap-3 text-ui">
       <label className="flex items-center gap-2">
         <input
           type="checkbox"
@@ -143,7 +143,7 @@ function AgentSettingsForm() {
         />
         Turn on the sidebar assistant
       </label>
-      <div className="text-[12px] text-ink3">
+      <div className="text-meta text-ink3">
         Model: {s.provider}. Up to {s.daily_message_cap} messages a day. Images are never stored.
       </div>
       <div
@@ -157,7 +157,7 @@ function AgentSettingsForm() {
             type="button"
             aria-pressed={s.mode === m}
             onClick={() => patch.mutate({ mode: m })}
-            className={`h-7 rounded px-3 text-[12.5px] ${
+            className={`h-7 rounded px-3 text-meta ${
               s.mode === m ? "bg-hover text-ink" : "text-ink3 hover:text-ink"
             }`}
           >
@@ -165,13 +165,13 @@ function AgentSettingsForm() {
           </button>
         ))}
       </div>
-      <div className="text-[12px] text-ink3">
+      <div className="text-meta text-ink3">
         {s.mode === "suggest"
           ? "Agent changes wait as Pending changes until you apply them."
           : "Agent changes happen at once. Deletes still wait for you."}
       </div>
       <label className="flex flex-col gap-1">
-        <span className="text-[12.5px] text-ink2">AGENT.md: standing instructions</span>
+        <span className="text-meta text-ink2">AGENT.md: standing instructions</span>
         <textarea
           aria-label="AGENT.md"
           rows={4}
@@ -181,7 +181,7 @@ function AgentSettingsForm() {
           onBlur={() => {
             if (md !== null && md !== s.instructions) patch.mutate({ instructions: md });
           }}
-          className="rounded-md border border-line2 bg-panel p-2 text-[13px] outline-none focus:border-accent"
+          className="rounded-md border border-line2 bg-panel p-2 text-ui outline-none focus:border-ink/50"
         />
       </label>
     </div>
@@ -189,7 +189,7 @@ function AgentSettingsForm() {
 }
 
 const inputCls =
-  "h-8 rounded-md border border-line2 bg-panel px-2 text-[13px] outline-none focus:border-accent";
+  "h-8 rounded-md border border-line2 bg-panel px-2 text-ui outline-none focus:border-ink/50";
 
 function ApiKeys() {
   const keys = useApiKeys().data ?? [];
@@ -236,23 +236,23 @@ function ApiKeys() {
         <button
           type="submit"
           disabled={!name.trim() || create.isPending}
-          className="h-8 rounded-md bg-accent px-3 text-[13px] text-white disabled:opacity-50"
+          className="h-8 rounded-md bg-ink px-3 text-ui text-panel disabled:opacity-50"
         >
           Create key
         </button>
       </form>
       {fresh && (
-        <div className="rounded-md border border-accent/40 bg-hover p-3 text-[12.5px]">
+        <div className="rounded-md border border-line2 bg-hover p-3 text-meta">
           <div className="mb-1 font-medium">
             Copy “{fresh.name}” now. It will not be shown again.
           </div>
-          <code data-testid="new-key" className="block break-all font-mono text-[12px]">
+          <code data-testid="new-key" className="block break-all font-mono text-meta">
             {fresh.secret}
           </code>
           {fresh.kind === "mcp" && (
             <div className="mt-2 text-ink2">
               <div className="mb-1">Add it to an MCP client, for example Claude Code:</div>
-              <code className="block break-all rounded bg-panel p-2 font-mono text-[11.5px]">
+              <code className="block break-all rounded bg-panel p-2 font-mono text-meta">
                 claude mcp add --transport http slate {window.location.origin}/mcp --header
                 "Authorization: Bearer {fresh.secret}"
               </code>
@@ -264,7 +264,7 @@ function ApiKeys() {
           <button
             type="button"
             onClick={() => setFresh(null)}
-            className="mt-2 text-accent hover:underline"
+            className="mt-2 text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink"
           >
             Done
           </button>
@@ -273,16 +273,16 @@ function ApiKeys() {
       {live.length > 0 && (
         <ul className="divide-y divide-line rounded-md border border-line">
           {live.map((k) => (
-            <li key={k.id} className="flex items-center gap-3 px-3 py-2 text-[13px]">
+            <li key={k.id} className="flex items-center gap-3 px-3 py-2 text-ui">
               <span className="flex-1 truncate">{k.name}</span>
               <span className="chip">{k.kind === "rest" ? "REST" : "MCP"}</span>
-              <span className="w-28 text-[12px] text-ink3">
+              <span className="w-28 text-meta text-ink3">
                 {k.last_used_at ? `used ${formatShort(k.last_used_at.slice(0, 10))}` : "never used"}
               </span>
               <button
                 type="button"
                 onClick={() => revoke.mutate(k.id)}
-                className="text-[12.5px] text-ink3 hover:text-red-500"
+                className="text-meta text-ink3 hover:text-red-500"
               >
                 Revoke
               </button>

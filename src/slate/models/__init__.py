@@ -62,7 +62,6 @@ def _owned(table: str, *extra: Any) -> tuple:
     """Constraints every workspace-owned table shares."""
     return (
         UniqueConstraint("id", "workspace_id", name=f"uq_{table}_id_workspace"),
-        UniqueConstraint("workspace_id", "source", "source_id", name=f"uq_{table}_source"),
         *extra,
     )
 
@@ -122,8 +121,6 @@ class OwnedMixin:
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
     )
-    source: Mapped[str | None] = mapped_column(String(32))
-    source_id: Mapped[str | None] = mapped_column(String(128))
 
 
 class AreaRow(OwnedMixin, Base):
@@ -159,6 +156,21 @@ class LabelRow(OwnedMixin, Base):
     updated_at: Mapped[datetime] = mapped_column(TS)
 
 
+class ItemTypeRow(OwnedMixin, Base):
+    __tablename__ = "item_types"
+    __table_args__ = _owned(
+        "item_types", UniqueConstraint("workspace_id", "key", name="uq_item_types_key")
+    )
+    key: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text, default="")
+    color: Mapped[str] = mapped_column(String(16))
+    actionable: Mapped[bool] = mapped_column(Boolean, default=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(TS)
+    updated_at: Mapped[datetime] = mapped_column(TS)
+
+
 class TaskRow(OwnedMixin, Base):
     __tablename__ = "tasks"
     __table_args__ = _owned(
@@ -167,6 +179,11 @@ class TaskRow(OwnedMixin, Base):
         _ref("project_id", "projects", "fk_tasks_project"),
         _ref("area_id", "areas", "fk_tasks_area"),
         _ref("parent_id", "tasks", "fk_tasks_parent", "CASCADE"),
+        ForeignKeyConstraint(
+            ["kind", "workspace_id"],
+            ["item_types.key", "item_types.workspace_id"],
+            name="fk_tasks_kind",
+        ),
         Index("ix_tasks_due_date", "workspace_id", "due_date"),
         Index("ix_tasks_project_id", "project_id"),
         Index("ix_tasks_parent_id", "parent_id"),
@@ -174,6 +191,7 @@ class TaskRow(OwnedMixin, Base):
     number: Mapped[int] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(String(500))
     description: Mapped[str] = mapped_column(Text, default="")
+    kind: Mapped[str] = mapped_column(String(40), server_default="task")
     status: Mapped[str] = mapped_column(String(16))
     priority: Mapped[int] = mapped_column(Integer, default=0)
     project_id: Mapped[UUID | None] = mapped_column(Uuid)

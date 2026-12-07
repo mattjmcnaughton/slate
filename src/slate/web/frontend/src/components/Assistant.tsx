@@ -30,7 +30,6 @@ const TOOL_LABELS: Record<string, string> = {
   save_project: "Saved a project",
   save_area: "Saved an area",
   save_label: "Saved a label",
-  import_tasks: "Imported tasks",
 };
 
 interface ToolLine {
@@ -224,7 +223,7 @@ export function Assistant({ phone }: { phone: boolean }) {
     >
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line pl-4 pr-2">
         <span className="flex items-center gap-1.5 font-semibold text-ink">
-          <span className="text-accent">
+          <span className="text-accent-ink">
             <IconSpark />
           </span>
           Assistant
@@ -235,7 +234,7 @@ export function Assistant({ phone }: { phone: boolean }) {
           data-testid="agent-mode"
         >
           <span
-            className={`h-1.5 w-1.5 rounded-full ${mode === "apply" ? "bg-accent" : "bg-amber"}`}
+            className={`h-1.5 w-1.5 rounded-full ${mode === "apply" ? "bg-done" : "bg-accent"}`}
           />
           {mode === "apply" ? "Apply" : "Suggest"}
         </span>
@@ -291,8 +290,8 @@ export function Assistant({ phone }: { phone: boolean }) {
         <div ref={body} className="scroll-thin flex flex-1 flex-col gap-4 overflow-y-auto p-4">
           {exchanges.length === 0 && (
             <div className="m-auto max-w-[300px] text-center text-ink2">
-              <h3 className="mb-1 text-[15px] font-semibold text-ink">Ask Slate</h3>
-              <p className="text-[12px] leading-relaxed text-ink3">
+              <h3 className="mb-1 text-body font-semibold text-ink">Ask Slate</h3>
+              <p className="text-meta leading-relaxed text-ink3">
                 Reads and changes your tasks.{" "}
                 {mode === "apply" ? (
                   <>
@@ -313,7 +312,7 @@ export function Assistant({ phone }: { phone: boolean }) {
                       setDraft(s);
                       input.current?.focus();
                     }}
-                    className="rounded-lg border border-line bg-raise px-3 py-2 text-[13px] text-ink2 hover:border-line2 hover:bg-hover hover:text-ink"
+                    className="rounded-lg border border-line bg-raise px-3 py-2 text-ui text-ink2 hover:border-line2 hover:bg-hover hover:text-ink"
                   >
                     {s}
                   </button>
@@ -328,7 +327,7 @@ export function Assistant({ phone }: { phone: boolean }) {
       )}
 
       {drag && (
-        <div className="pointer-events-none absolute inset-3 flex items-center justify-center rounded-xl border-2 border-dashed border-accent/60 bg-accent/5 text-[13px] text-accent">
+        <div className="pointer-events-none absolute inset-3 flex items-center justify-center rounded-xl border-2 border-dashed border-accent bg-accent/10 text-ui font-medium text-ink">
           Drop images to attach
         </div>
       )}
@@ -341,7 +340,7 @@ export function Assistant({ phone }: { phone: boolean }) {
             send(draft);
           }}
         >
-          <div className="mb-2 flex items-center gap-2 text-[11.5px] text-ink3">
+          <div className="mb-2 flex items-center gap-2 text-meta text-ink3">
             <span className="chip">On: {screenName(path)}</span>
             <span className="flex-1" />
             <span>
@@ -350,7 +349,7 @@ export function Assistant({ phone }: { phone: boolean }) {
                 : "Suggest mode · nothing changes until you apply"}
             </span>
           </div>
-          <div className="rounded-[10px] border border-line2 bg-raise px-2.5 pb-1.5 pt-2 focus-within:border-accent/60">
+          <div className="rounded-[10px] border border-line2 bg-raise px-2.5 pb-1.5 pt-2 focus-within:border-ink/40">
             {images.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-1.5">
                 {images.map((f, i) => (
@@ -388,7 +387,7 @@ export function Assistant({ phone }: { phone: boolean }) {
                 }
                 if (e.key === "Escape") close();
               }}
-              className="max-h-48 min-h-[40px] w-full resize-none border-0 text-[13.5px] text-ink outline-none"
+              className="max-h-48 min-h-[40px] w-full resize-none border-0 text-ui text-ink outline-none"
             />
             <div className="flex items-center gap-2">
               <label
@@ -422,7 +421,7 @@ export function Assistant({ phone }: { phone: boolean }) {
                   <path d="M21 16l-5-5-9 9" />
                 </svg>
               </label>
-              <span className="text-[11px] text-ink3">
+              <span className="text-micro text-ink3">
                 Enter to send · Shift Enter for a new line
               </span>
               <span className="flex-1" />
@@ -430,7 +429,7 @@ export function Assistant({ phone }: { phone: boolean }) {
                 type="submit"
                 aria-label="Send"
                 disabled={busy || (!draft.trim() && images.length === 0)}
-                className="flex h-7 w-7 items-center justify-center rounded-[7px] bg-accent text-white disabled:opacity-40 dark:text-bg"
+                className="flex h-7 w-7 items-center justify-center rounded-[7px] bg-ink text-panel disabled:opacity-40"
               >
                 <svg
                   width="14"
@@ -456,12 +455,15 @@ export function Assistant({ phone }: { phone: boolean }) {
 
 function TurnOn() {
   return (
-    <div className="m-auto max-w-[300px] p-6 text-center text-[13px] text-ink2">
-      <h3 className="mb-1 text-[15px] font-semibold text-ink">The assistant is off</h3>
+    <div className="m-auto max-w-[300px] p-6 text-center text-ui text-ink2">
+      <h3 className="mb-1 text-body font-semibold text-ink">The assistant is off</h3>
       <p className="text-ink3">
         Turn it on in Settings. Messages and task text go to the model provider shown there.
       </p>
-      <a href="/settings" className="mt-3 inline-block text-accent hover:underline">
+      <a
+        href="/settings"
+        className="mt-3 inline-block text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink"
+      >
         Open Settings
       </a>
     </div>
@@ -474,7 +476,7 @@ function ExchangeView({ e, byId }: { e: Exchange; byId: Map<string, PendingChang
   const { apply, dismiss } = usePendingActions();
   return (
     <div className="flex flex-col gap-2.5">
-      <div className="self-end max-w-[86%] rounded-[12px_12px_4px_12px] bg-hover px-3 py-2 text-[13.5px] leading-snug text-ink">
+      <div className="self-end max-w-[86%] rounded-[12px_12px_4px_12px] bg-hover px-3 py-2 text-ui leading-snug text-ink">
         {e.owner.images.length > 0 && (
           <div className="mb-1.5 flex flex-wrap justify-end gap-1.5">
             {e.owner.images.map((src) => (
@@ -488,7 +490,7 @@ function ExchangeView({ e, byId }: { e: Exchange; byId: Map<string, PendingChang
           </div>
         )}
         {e.owner.images.length === 0 && e.owner.imageCount > 0 && (
-          <div className="mb-1 text-[11.5px] text-ink3">
+          <div className="mb-1 text-meta text-ink3">
             {e.owner.imageCount} image{e.owner.imageCount > 1 ? "s" : ""} (not kept)
           </div>
         )}
@@ -497,13 +499,13 @@ function ExchangeView({ e, byId }: { e: Exchange; byId: Map<string, PendingChang
         </div>
       </div>
       {e.tools.length > 0 && (
-        <div className="flex flex-col gap-0.5 text-[11.5px] text-ink3" data-testid="tool-lines">
+        <div className="flex flex-col gap-0.5 text-meta text-ink3" data-testid="tool-lines">
           {e.tools.map((t, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: tool lines only append
             <div key={i} className="flex items-center gap-1.5">
               <span
                 className={
-                  t.status === "done" ? "text-accent" : t.status === "failed" ? "text-red" : ""
+                  t.status === "done" ? "text-done" : t.status === "failed" ? "text-red" : ""
                 }
               >
                 {t.status === "done" ? "✓" : t.status === "failed" ? "↻" : "…"}
@@ -515,7 +517,7 @@ function ExchangeView({ e, byId }: { e: Exchange; byId: Map<string, PendingChang
         </div>
       )}
       {(e.text || e.streaming) && (
-        <div className="md text-[13.5px]">
+        <div className="md text-ui">
           {e.text ? (
             <ReactMarkdown skipHtml disallowedElements={["img", "a"]} unwrapDisallowed>
               {e.text}
@@ -526,7 +528,7 @@ function ExchangeView({ e, byId }: { e: Exchange; byId: Map<string, PendingChang
         </div>
       )}
       {e.error && (
-        <div className="rounded-md border border-red/40 px-3 py-2 text-[12.5px] text-red">
+        <div className="rounded-md border border-red/40 px-3 py-2 text-meta text-red">
           {e.error}
         </div>
       )}
@@ -538,7 +540,7 @@ function ExchangeView({ e, byId }: { e: Exchange; byId: Map<string, PendingChang
         <PendingCard key={c.id} change={c} />
       ))}
       {pendingLeft.length > 1 && (
-        <div className="flex items-center gap-2 text-[12px] text-ink2">
+        <div className="flex items-center gap-2 text-meta text-ink2">
           <span>{pendingLeft.length} pending</span>
           <span className="flex-1" />
           <button
@@ -566,9 +568,9 @@ function ExchangeView({ e, byId }: { e: Exchange; byId: Map<string, PendingChang
 }
 
 const btn =
-  "h-[26px] rounded-md border border-line2 bg-panel px-2.5 text-[12px] font-medium text-ink2 hover:bg-hover hover:text-ink disabled:opacity-50";
+  "h-[26px] rounded-md border border-line2 bg-panel px-2.5 text-meta font-medium text-ink2 hover:bg-hover hover:text-ink disabled:opacity-50";
 const btnPrimary =
-  "h-[26px] rounded-md border border-accent bg-accent px-2.5 text-[12px] font-medium text-white hover:brightness-110 disabled:opacity-50 dark:text-bg";
+  "h-[26px] rounded-md border border-accent bg-accent px-2.5 text-meta font-semibold text-on-accent hover:brightness-105 disabled:opacity-50";
 
 const APPLIED_LABELS: Record<string, string> = {
   save_tasks: "Saved",
@@ -578,23 +580,22 @@ const APPLIED_LABELS: Record<string, string> = {
   save_project: "Project",
   save_area: "Area",
   save_label: "Label",
-  import_tasks: "Imported",
 };
 
 function AppliedCard({ a }: { a: AppliedEvent }) {
   return (
-    <div className="rounded-lg border border-l-[3px] border-line border-l-accent bg-raise px-3 py-2">
-      <div className="flex items-center text-[11px] uppercase tracking-wide text-ink3">
+    <div className="rounded-lg border border-l-[3px] border-line border-l-done bg-raise px-3 py-2">
+      <div className="flex items-center text-meta font-medium text-ink3">
         {APPLIED_LABELS[a.tool] ?? a.tool.replace(/_/g, " ")}
-        <span className="ml-auto normal-case tracking-normal text-accent">✓ Applied</span>
+        <span className="ml-auto text-done">Applied</span>
       </div>
-      <div className="mt-1 text-[13px] text-ink">{a.summary}</div>
+      <div className="mt-1 text-ui text-ink">{a.summary}</div>
       {a.tasks.slice(0, 5).map((t) => (
         <button
           type="button"
           key={String(t.id)}
           onClick={() => useUI.getState().openDetail(String(t.id))}
-          className="mt-1 flex w-full items-center gap-2 text-left text-[12.5px] text-ink2 hover:text-ink"
+          className="mt-1 flex w-full items-center gap-2 text-left text-meta text-ink2 hover:text-ink"
         >
           <span className="text-ink3">{String(t.key)}</span>
           <span className="truncate">{plain(t.title)}</span>
@@ -641,11 +642,11 @@ export function PendingCard({ change }: { change: PendingChange }) {
   const status = change.status;
   const border =
     status === "applied"
-      ? "border-l-accent"
+      ? "border-l-done"
       : status === "pending"
         ? isDelete
           ? "border-l-red"
-          : "border-l-amber"
+          : "border-l-accent"
         : "border-l-line2";
   const label = isDelete
     ? "Delete"
@@ -666,16 +667,20 @@ export function PendingCard({ change }: { change: PendingChange }) {
       className={`overflow-hidden rounded-lg border border-l-[3px] border-line bg-raise ${border}`}
       data-testid="pending-card"
     >
-      <div className="flex items-center px-3 pt-2 text-[11px] uppercase tracking-wide text-ink3">
+      <div className="flex items-center px-3 pt-2 text-meta font-medium text-ink3">
         {label}
-        {change.origin === "mcp" && <span className="ml-1.5 normal-case">· from MCP</span>}
+        {change.origin === "mcp" && <span className="ml-1.5 font-normal">from MCP</span>}
         <span
-          className={`ml-auto text-[11.5px] normal-case tracking-normal ${
-            status === "applied" ? "text-accent" : status === "pending" ? "text-amber" : "text-ink3"
+          className={`ml-auto text-meta font-normal ${
+            status === "applied"
+              ? "text-done"
+              : status === "pending"
+                ? "text-accent-ink"
+                : "text-ink3"
           }`}
         >
           {status === "applied"
-            ? "✓ Applied"
+            ? "Applied"
             : status === "dismissed"
               ? "Dismissed"
               : isDelete
@@ -693,7 +698,7 @@ export function PendingCard({ change }: { change: PendingChange }) {
                 value={edit.title ?? ""}
                 placeholder={original?.ref ? "(unchanged title)" : "Title"}
                 onChange={(e) => setEdit({ ...edit, title: e.target.value })}
-                className="flex-1 border-0 border-b border-dashed border-transparent text-[13.5px] font-medium text-ink outline-none hover:border-line2 focus:border-line2"
+                className="flex-1 border-0 border-b border-dashed border-transparent text-ui font-medium text-ink outline-none hover:border-line2 focus:border-line2"
               />
             </div>
             <div className="mt-1.5 flex flex-wrap gap-1.5 pl-[22px]">
@@ -716,7 +721,7 @@ export function PendingCard({ change }: { change: PendingChange }) {
                   aria-label="Due date"
                   value={edit.due_date ?? ""}
                   onChange={(e) => setEdit({ ...edit, due_date: e.target.value || null })}
-                  className="w-[112px] border-0 bg-transparent text-[11.5px] outline-none"
+                  className="w-[112px] border-0 bg-transparent text-meta outline-none"
                 />
               </label>
               <select
@@ -733,13 +738,13 @@ export function PendingCard({ change }: { change: PendingChange }) {
               </select>
             </div>
             {edit.source_text && (
-              <div className="mt-1.5 pl-[22px] text-[11.5px] italic text-ink3">
+              <div className="mt-1.5 pl-[22px] text-meta italic text-ink3">
                 From: “{edit.source_text}”
               </div>
             )}
           </>
         ) : (
-          <div className="text-[13px] text-ink">
+          <div className="text-ui text-ink">
             {change.summary}
             {single && Boolean(original?.due_date) && status !== "pending" && (
               <span className="text-ink3"> · {formatShort(String(original?.due_date), today)}</span>
@@ -747,7 +752,7 @@ export function PendingCard({ change }: { change: PendingChange }) {
           </div>
         )}
         {apply.error ? (
-          <div className="mt-1 text-[12px] text-red">{(apply.error as Error).message}</div>
+          <div className="mt-1 text-meta text-red">{(apply.error as Error).message}</div>
         ) : null}
       </div>
       {status === "pending" && (
@@ -762,7 +767,9 @@ export function PendingCard({ change }: { change: PendingChange }) {
           </button>
           <button
             type="button"
-            className={isDelete ? `${btnPrimary} !border-red !bg-red` : btnPrimary}
+            className={
+              isDelete ? `${btnPrimary} !border-red !bg-red !text-white dark:!text-bg` : btnPrimary
+            }
             disabled={busy}
             onClick={doApply}
           >

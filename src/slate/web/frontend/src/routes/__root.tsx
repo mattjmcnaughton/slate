@@ -9,7 +9,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     </Shell>
   ),
   notFoundComponent: () => (
-    <div className="px-5 py-16 text-center text-[14px] text-ink2">
+    <div className="px-5 py-16 text-center text-body text-ink2">
       This page does not exist. Press <kbd className="kbd">G</kbd> <kbd className="kbd">T</kbd> for
       Today.
     </div>

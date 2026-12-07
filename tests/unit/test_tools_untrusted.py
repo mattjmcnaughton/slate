@@ -11,6 +11,13 @@ from slate.dtos import tools as t
 # str fields that are not free text: keys, enum-like codes, timestamps.
 SAFE = {
     ("TaskRow", "key"),
+    ("TaskRow", "kind"),
+    ("TaskDetail", "kind"),
+    ("ItemTypeRow", "key"),
+    (
+        "Overview",
+        "how_i_work",
+    ),  # the owner's AGENT.md; agents cannot write it  # slugs matching dtos.KIND_KEY
     ("TaskRow", "parent_key"),
     ("TaskDetail", "key"),
     ("TaskDetail", "parent_key"),

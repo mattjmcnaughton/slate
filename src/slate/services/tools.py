@@ -29,6 +29,7 @@ from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 
 from slate.domain import (
+    DEFAULT_KIND,
     AgentMode,
     Area,
     Label,
@@ -42,15 +43,6 @@ from slate.domain import (
 )
 from slate.dtos import tools as t
 from slate.repositories.base import NotFoundError
-from slate.services.importer import (
-    ImportArea,
-    ImportBatch,
-    ImportComment,
-    ImportLabel,
-    ImportProject,
-    ImportTask,
-    run_import,
-)
 from slate.services.tasks import TaskService, ValidationError
 
 if TYPE_CHECKING:
@@ -100,6 +92,7 @@ def task_row(task: Task, numbers: dict[UUID, int] | None = None) -> t.TaskRow:
     return t.TaskRow(
         id=task.id,
         key=task_key(task.number or 0),
+        kind=task.kind,
         title=task.title,
         status=task.status,
         priority=task.priority,
@@ -131,6 +124,7 @@ async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
         today=today,
         timezone=settings.timezone,
         agent_mode=str(settings.agent_mode),
+        how_i_work=settings.agent_instructions,
         areas=[t.AreaRow(id=a.id, name=a.name) for a in await uow.areas.list()],
         projects=[
             t.ProjectRow(
@@ -140,6 +134,12 @@ async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
             if p.status not in ("done", "canceled")
         ],
         labels=[t.LabelRow(id=lb.id, name=lb.name) for lb in await uow.labels.list()],
+        item_types=[
+            t.ItemTypeRow(
+                key=it.key, name=it.name, description=it.description, actionable=it.actionable
+            )
+            for it in await uow.item_types.list()
+        ],
         overdue=[task_row(x) for x in open_tasks if x.due_date and x.due_date < today][:50],
         due_today=[task_row(x) for x in open_tasks if x.due_date == today][:50],
         inbox=[task_row(x) for x in open_tasks if x.is_inbox and x.parent_id is None][:50],
@@ -155,6 +155,7 @@ async def find_tasks(svc: TaskService, a: t.FindTasks) -> t.TaskList:
             project_id=a.project_id,
             area_id=a.area_id,
             label_id=a.label_id,
+            kinds=tuple(a.kinds),
             inbox=a.inbox,
             statuses=tuple(a.status),
             due_before=a.due_before,
@@ -249,6 +250,7 @@ async def _save_one(svc: TaskService, f: t.TaskFields) -> Task:
             Task(
                 title=(f.title or "").strip(),
                 description=f.description or "",
+                kind=f.kind or DEFAULT_KIND,
                 status=f.status or TaskStatus.TODO,
                 priority=f.priority or 0,
                 project_id=f.project_id,
@@ -261,7 +263,16 @@ async def _save_one(svc: TaskService, f: t.TaskFields) -> Task:
             )
         )
     sent = f.model_fields_set
-    simple = ("title", "description", "status", "priority", "project_id", "area_id", "label_ids")
+    simple = (
+        "title",
+        "description",
+        "kind",
+        "status",
+        "priority",
+        "project_id",
+        "area_id",
+        "label_ids",
+    )
     changes: dict[str, Any] = {k: getattr(f, k) for k in simple if k in sent}
     if "label_ids" in changes:
         changes["label_ids"] = list(changes["label_ids"] or [])
@@ -295,7 +306,7 @@ async def _drafts_save_tasks(svc: TaskService, a: t.SaveTasks) -> list[Draft]:
     out: list[Draft] = []
     for f in a.tasks:
         if f.ref is None:
-            summary = f"New task: {f.title}"
+            summary = f"New {f.kind or DEFAULT_KIND}: {f.title}"
         else:
             summary = f"Update {f.ref}: {f.title or (await svc.get(f.ref)).title}"
         out.append((summary, t.SaveTasks(tasks=[f])))
@@ -426,45 +437,6 @@ def _drafts_named(label: str) -> Callable[..., Awaitable[list[Draft]]]:
     return drafts
 
 
-# --- writes: import ------------------------------------------------------------------------
-
-
-def _batch(a: t.ImportTasks) -> ImportBatch:
-    return ImportBatch(
-        source=a.source,
-        areas=[ImportArea(**x.model_dump()) for x in a.areas],
-        projects=[ImportProject(**x.model_dump()) for x in a.projects],
-        labels=[ImportLabel(**x.model_dump()) for x in a.labels],
-        tasks=[
-            ImportTask(
-                **x.model_dump(exclude={"comments"}),
-                comments=[ImportComment(**c.model_dump()) for c in x.comments],
-            )
-            for x in a.tasks
-        ],
-    )
-
-
-async def import_tasks(svc: TaskService, a: t.ImportTasks) -> t.WriteResult:
-    report = await run_import(svc, _batch(a))
-    created = sum(report.created.values())
-    updated = sum(report.updated.values())
-    summary = f"Imported from {a.source}: {created} created, {updated} updated"
-    if report.warnings:
-        summary += f"; {len(report.warnings)} warning(s): " + "; ".join(report.warnings[:5])
-    detail = {f"created_{k}": v for k, v in report.created.items()}
-    detail |= {f"updated_{k}": v for k, v in report.updated.items()}
-    return t.WriteResult(outcome="applied", summary=summary, detail=detail)
-
-
-async def _drafts_import(svc: TaskService, a: t.ImportTasks) -> list[Draft]:
-    parts = [f"{len(a.tasks)} task(s)"]
-    for name, items in (("project", a.projects), ("area", a.areas), ("label", a.labels)):
-        if items:
-            parts.append(f"{len(items)} {name}(s)")
-    return [(f"Import from {a.source}: " + ", ".join(parts), a)]
-
-
 async def _same(svc: TaskService, a: Any) -> Any:
     return a
 
@@ -582,17 +554,6 @@ CATALOG: tuple[CatalogTool, ...] = (
         _save_named("labels", Label, "label"),
         lambda svc, a: _prepare_named("labels", svc, a),
         _drafts_named("label"),
-    ),
-    CatalogTool(
-        "import_tasks",
-        "write",
-        "Import areas, projects, labels, and tasks (with comments) from another tool, such as "
-        "a pasted Linear or Todoist export. Every record needs a stable source_id; re-running "
-        "updates records instead of duplicating them. Send at most about 200 tasks per call.",
-        t.ImportTasks,
-        import_tasks,
-        _same,
-        _drafts_import,
     ),
 )
 

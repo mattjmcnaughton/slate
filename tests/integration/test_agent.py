@@ -26,7 +26,6 @@ CATALOG = {
     "save_project",
     "save_area",
     "save_label",
-    "import_tasks",
 }
 
 
@@ -223,3 +222,15 @@ def test_stub_model_is_refused_on_a_public_origin():
         _sign_in(c)
         _set(c, enabled=True)
         assert _send(c, "hi").status_code == 503
+
+
+def test_mcp_clients_get_how_i_work_and_file_notes(client):
+    key = _key(client, "mcp")
+    _set(client, mode="apply", instructions="Ideas go in notes, labeled #someday.")
+    overview = call(client, key, "get_overview", {})
+    assert overview["how_i_work"] == "Ideas go in notes, labeled #someday."
+    assert [t["key"] for t in overview["item_types"]] == ["task", "note"]
+    made = call(
+        client, key, "save_tasks", {"tasks": [{"title": "Try a weekly review", "kind": "note"}]}
+    )
+    assert made["tasks"][0]["kind"] == "note"

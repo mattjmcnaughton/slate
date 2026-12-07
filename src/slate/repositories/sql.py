@@ -23,6 +23,7 @@ from slate.domain import (
     ApiKeyKind,
     Area,
     Comment,
+    ItemType,
     Label,
     PendingChange,
     PendingStatus,
@@ -32,6 +33,7 @@ from slate.domain import (
     Task,
     TaskStatus,
     Workspace,
+    default_item_types,
 )
 from slate.models import (
     ActivityRow,
@@ -39,6 +41,7 @@ from slate.models import (
     ApiKeyRow,
     AreaRow,
     CommentRow,
+    ItemTypeRow,
     LabelRow,
     PendingChangeRow,
     ProjectRow,
@@ -69,10 +72,15 @@ _SIMPLE = {
         ("name", "area_id", "description", "target_date", "color", "position"),
     ),
     "labels": (LabelRow, Label, ("name", "color")),
+    "item_types": (
+        ItemTypeRow,
+        ItemType,
+        ("key", "name", "description", "color", "actionable", "position"),
+    ),
     "comments": (CommentRow, Comment, ("task_id", "body")),
 }
 
-_COMMON = ("id", "workspace_id", "source", "source_id", "created_at", "updated_at")
+_COMMON = ("id", "workspace_id", "created_at", "updated_at")
 
 
 def _to_entity(name: str, row: Any) -> Any:
@@ -85,7 +93,7 @@ def _to_entity(name: str, row: Any) -> Any:
 
 def _fill_row(name: str, row: Any, e: Any) -> None:
     _, _, fields = _SIMPLE[name]
-    for f in (*fields, "source", "source_id"):
+    for f in fields:
         setattr(row, f, getattr(e, f))
     if name == "projects":
         row.status = str(e.status)
@@ -109,6 +117,7 @@ def _task_to_entity(row: TaskRow, label_ids: list[UUID]) -> Task:
         number=row.number,
         title=row.title,
         description=row.description or "",
+        kind=row.kind,
         status=TaskStatus(row.status),
         priority=row.priority,
         project_id=row.project_id,
@@ -121,8 +130,6 @@ def _task_to_entity(row: TaskRow, label_ids: list[UUID]) -> Task:
         completed_at=row.completed_at,
         label_ids=sorted(label_ids),
         position=row.position,
-        source=row.source,
-        source_id=row.source_id,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -132,6 +139,7 @@ def _fill_task_row(row: TaskRow, t: Task) -> None:
     for f in (
         "title",
         "description",
+        "kind",
         "priority",
         "project_id",
         "area_id",
@@ -141,8 +149,6 @@ def _fill_task_row(row: TaskRow, t: Task) -> None:
         "completed_runs",
         "completed_at",
         "position",
-        "source",
-        "source_id",
     ):
         setattr(row, f, getattr(t, f))
     row.status = str(t.status)
@@ -185,18 +191,7 @@ class _SqlRepo(_Owned):
         row = await self._row(id)
         return _to_entity(self.name, row) if row else None
 
-    async def get_by_source(self, source: str, source_id: str) -> Any:
-        q = select(self.row_cls).where(
-            self.row_cls.workspace_id == self.ws,
-            self.row_cls.source == source,
-            self.row_cls.source_id == source_id,
-        )
-        row = (await self.s.execute(q)).scalar_one_or_none()
-        return _to_entity(self.name, row) if row else None
-
     async def add(self, entity: Any) -> Any:
-        if entity.source and await self.get_by_source(entity.source, entity.source_id):
-            raise ValueError(f"duplicate {self.name} source {entity.source}:{entity.source_id}")
         now = self.clock.now()
         row = self.row_cls(id=entity.id, workspace_id=self.ws)
         _fill_row(self.name, row, entity)
@@ -285,6 +280,28 @@ class SqlLabelRepository(_SqlRepo):
         await super().delete(id)
 
 
+class SqlItemTypeRepository(_SqlRepo):
+    name = "item_types"
+
+    async def list(self) -> builtins.list[ItemType]:
+        q = select(ItemTypeRow).where(ItemTypeRow.workspace_id == self.ws)
+        rows = (await self.s.execute(q.order_by(ItemTypeRow.position, ItemTypeRow.key))).scalars()
+        return [_to_entity(self.name, r) for r in rows]
+
+    async def get_by_key(self, key: str) -> ItemType | None:
+        q = select(ItemTypeRow).where(ItemTypeRow.workspace_id == self.ws, ItemTypeRow.key == key)
+        row = (await self.s.execute(q)).scalar_one_or_none()
+        return _to_entity(self.name, row) if row else None
+
+    async def delete(self, id: UUID) -> None:
+        row = await self._row(id)
+        if row is not None:
+            q = select(TaskRow.id).where(TaskRow.workspace_id == self.ws, TaskRow.kind == row.key)
+            if (await self.s.execute(q.limit(1))).first():
+                raise ValueError(f"item type {row.key} is in use")
+        await super().delete(id)
+
+
 class SqlCommentRepository(_SqlRepo):
     name = "comments"
 
@@ -342,10 +359,6 @@ class SqlTaskRepository(_Owned):
         row = await self._one(TaskRow.number == number)
         return await self._entity(row) if row else None
 
-    async def get_by_source(self, source: str, source_id: str) -> Task | None:
-        row = await self._one(TaskRow.source == source, TaskRow.source_id == source_id)
-        return await self._entity(row) if row else None
-
     async def _next_number(self) -> int:
         # One UPDATE ... RETURNING: concurrent creates in a workspace serialize on
         # the workspace row, so numbers are never handed out twice.
@@ -358,8 +371,6 @@ class SqlTaskRepository(_Owned):
         return (await self.s.execute(q)).scalar_one() - 1
 
     async def add(self, entity: Task) -> Task:
-        if entity.source and await self.get_by_source(entity.source, entity.source_id or ""):
-            raise ValueError(f"duplicate tasks source {entity.source}:{entity.source_id}")
         now = self.clock.now()
         row = TaskRow(id=entity.id, workspace_id=self.ws, number=await self._next_number())
         _fill_task_row(row, entity)
@@ -429,6 +440,8 @@ class SqlTaskRepository(_Owned):
             q = q.where(TaskRow.parent_id == f.parent_id)
         if f.priorities:
             q = q.where(TaskRow.priority.in_(f.priorities))
+        if f.kinds:
+            q = q.where(TaskRow.kind.in_(f.kinds))
         if f.label_id is not None:
             q = q.where(
                 TaskRow.id.in_(
@@ -725,6 +738,17 @@ class SqlWorkspaceRepository:
         )
         self.s.add(row)
         await self.s.flush()
+        for t in default_item_types():
+            self.s.add(
+                ItemTypeRow(
+                    id=t.id,
+                    workspace_id=row.id,
+                    **{f: getattr(t, f) for f in _SIMPLE["item_types"][2]},
+                    created_at=row.created_at,
+                    updated_at=row.created_at,
+                )
+            )
+        await self.s.flush()
         return self._entity(row)
 
 
@@ -799,6 +823,7 @@ class SqlUnitOfWork:
         self.areas = SqlAreaRepository(s, c, ws)
         self.projects = SqlProjectRepository(s, c, ws)
         self.labels = SqlLabelRepository(s, c, ws)
+        self.item_types = SqlItemTypeRepository(s, c, ws)
         self.tasks = SqlTaskRepository(s, c, ws)
         self.comments = SqlCommentRepository(s, c, ws)
         self.activity = SqlActivityRepository(s, c, ws)
