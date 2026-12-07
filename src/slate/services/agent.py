@@ -26,7 +26,7 @@ from uuid import UUID
 
 import structlog
 
-from slate.agents.model import AgentUnavailableError, resolve_model
+from slate.agents.model import STUB, AgentUnavailableError, resolve_model, stub_allowed
 from slate.domain import AgentMessage
 from slate.services.tasks import TaskService
 from slate.services.tools import ToolContext, call_tool, pending_json
@@ -73,6 +73,7 @@ class Turn:
     screen: str | None = None
     deps: dict[str, Any] = field(default_factory=dict)
     history: list[ModelMessage] = field(default_factory=list)
+    model: Any = None
 
 
 class AgentTurns:
@@ -92,9 +93,26 @@ class AgentTurns:
             self._agent = build_sidebar_agent()
         return self._agent
 
-    def model(self) -> Any:
-        c = self.c
-        return resolve_model(c.agent_provider, c.agent_model, c.agent_api_key, c.public_url)
+    async def model(self, user: User) -> Any:
+        """The model for this user's turn: their own key, or the stub in tests."""
+        if self.c.agent_model.strip() == STUB:
+            if not stub_allowed(self.c.public_url):
+                raise AgentError(
+                    "agent_unavailable", "The test model is off on a public site.", 503
+                )
+            from slate.agents.model import stub_model
+
+            return stub_model()
+        from slate.services.model_keys import config_for, required
+
+        config = await config_for(self.c, user.id)
+        if config is None:
+            e = required()
+            raise AgentError(e.code, e.message, e.status)
+        try:
+            return resolve_model(config)
+        except AgentUnavailableError as e:
+            raise AgentError("agent_unavailable", str(e), 503) from None
 
     async def _expire(self, uow: Any, user: User) -> list[AgentMessage]:
         messages = await uow.agent_messages.list_for_user(user.id)
@@ -112,17 +130,16 @@ class AgentTurns:
             raise AgentError("empty_message", "Write a message first.", 422)
         if len(content) > MAX_MESSAGE:
             raise AgentError("message_too_long", "That message is too long.", 422)
-        try:
-            self.model()
-        except AgentUnavailableError as e:
-            raise AgentError("agent_unavailable", str(e), 503) from None
+        model = await self.model(user)
         if user.id in self.in_flight:
             raise AgentError("reply_in_progress", "Wait for the current reply to finish.", 409)
         if self.replies.locked():
             raise AgentError("agent_busy", "The assistant is busy. Try again in a moment.", 429)
         self.in_flight.add(user.id)
         try:
-            return await self._admit(user, content, images, screen)
+            turn = await self._admit(user, content, images, screen)
+            turn.model = model
+            return turn
         except BaseException:
             self.in_flight.discard(user.id)
             raise
@@ -284,7 +301,7 @@ class AgentTurns:
                     prompt,
                     deps=deps,
                     message_history=turn.history,
-                    model=self.model(),
+                    model=turn.model,
                     usage_limits=UsageLimits(request_limit=REQUEST_LIMIT),
                 ) as events,
             ):

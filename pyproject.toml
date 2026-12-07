@@ -28,6 +28,7 @@ dependencies = [
     "pydantic-ai-slim[openrouter]>=2.15,<3",
     "fastmcp==4.1.0",
     "pillow>=11",
+    "cryptography>=44",
 ]
 
 [project.urls]

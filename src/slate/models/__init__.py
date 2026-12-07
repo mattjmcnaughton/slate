@@ -88,6 +88,20 @@ class UserRow(Base):
     last_login_at: Mapped[datetime] = mapped_column(TS)
 
 
+class ModelKeyRow(Base):
+    __tablename__ = "user_model_keys"
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True)
+    provider: Mapped[str] = mapped_column(String(32))
+    base_url: Mapped[str | None] = mapped_column(String(500))
+    model: Mapped[str] = mapped_column(String(200))
+    transcribe_model: Mapped[str] = mapped_column(String(200))
+    ciphertext: Mapped[str] = mapped_column(Text)
+    hint: Mapped[str] = mapped_column(String(8))
+    created_at: Mapped[datetime] = mapped_column(TS)
+    updated_at: Mapped[datetime] = mapped_column(TS)
+
+
 class WorkspaceRow(Base):
     __tablename__ = "workspaces"
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)

@@ -57,18 +57,14 @@ class Settings(BaseSettings):
     amp_deployment_url: str = ""
     app_session_secret: str = ""
 
-    # The sidebar assistant (agents/model.py). AGENT_PROVIDER is "openrouter"
-    # (zero-data-retention routing only) or "openai" (the OpenAI API directly).
-    # AGENT_MODEL is the model id, or "stub" for the deterministic test model;
-    # empty turns the assistant off.
-    agent_provider: Literal["openrouter", "openai"] = "openrouter"
-    agent_model: str = "openai/gpt-6-luna"
-    openrouter_api_key: str = ""
-    openai_api_key: str = ""
+    # AI is BYOK (services/model_keys.py): each user saves their own key, and the
+    # server has none. MODEL_KEY_ENCRYPTION_KEY is the Fernet key those are
+    # encrypted under; without it, AI features are off. AGENT_MODEL=stub swaps in
+    # the deterministic test model (refused on a public HTTPS origin).
+    model_key_encryption_key: str = ""
+    agent_model: str = ""
     agent_daily_message_cap: int = 200
     agent_background_daily_cap: int = 40
-    # Speech-to-text model for voice memos, through the same provider and key.
-    agent_transcribe_model: str = "openai/gpt-4o-mini-transcribe"
 
     @property
     def allowed_user_ids(self) -> frozenset[str]:

@@ -42,6 +42,9 @@ export const HomeRecordingDark = dark(HomeRecording);
 export const HomeStreaming = view("/", { conversation: "streaming" });
 export const HomeLoading = view("/", { conversation: "none" }, { scenario: "loading" });
 export const HomePhone = phone(view("/"));
+/** The agent is on but has no key: typing files items, and the home says where to add one. */
+export const HomeNoKey = view("/", { conversation: "none", modelKey: "none" });
+export const HomeNoKeyPhone = phone(HomeNoKey);
 
 // --- Side panels ----------------------------------------------------------------------
 
@@ -92,6 +95,14 @@ export const SettingsHowIWorkDark = dark(SettingsHowIWork);
 export const SettingsHowIWorkEditing = view("/settings/rules", { editingRules: true });
 export const SettingsAgents = view("/settings/agents");
 export const SettingsAgentsDark = dark(SettingsAgents);
+/** Bring your own key: none saved yet. */
+export const SettingsAgentsNoKey = view("/settings/agents", { modelKey: "none" });
+export const SettingsAgentsNoKeyPhone = phone(SettingsAgentsNoKey);
+/** A saved OpenRouter key, shown by its last four characters. */
+export const SettingsAgentsSavedKey = view("/settings/agents");
+export const SettingsAgentsSavedKeyPhone = phone(SettingsAgentsSavedKey);
+/** The server has no encryption key, so keys cannot be stored. */
+export const SettingsAgentsKeysUnavailable = view("/settings/agents", { modelKey: "unavailable" });
 export const SettingsGeneral = view("/settings/general");
 
 // --- Layers over the workspace -----------------------------------------------------------------

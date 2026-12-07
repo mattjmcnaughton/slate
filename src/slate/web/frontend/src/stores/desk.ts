@@ -22,6 +22,8 @@ export interface Exchange {
   pendingIds: string[];
   applied: AppliedEvent[];
   error?: string;
+  /** The server's error code, such as model_key_required. */
+  errorCode?: string;
   streaming: boolean;
 }
 

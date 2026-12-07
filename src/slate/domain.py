@@ -292,6 +292,27 @@ class Account:
 
 
 @dataclass
+class ModelKey:
+    """A user's own AI key (BYOK): every model call made for them runs on it.
+
+    ``provider`` is ``openrouter`` or ``openai_compatible`` (any ``base_url`` that
+    speaks the OpenAI API). ``ciphertext`` is the key under Fernet; ``hint`` is its
+    last four characters. The key itself is never returned or logged.
+    """
+
+    user_id: UUID
+    provider: str
+    model: str
+    ciphertext: str
+    hint: str
+    base_url: str | None = None
+    transcribe_model: str = ""
+    id: UUID = field(default_factory=new_id)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass
 class Workspace:
     """The boundary that owns areas, projects, labels, and tasks. One per user for now."""
 

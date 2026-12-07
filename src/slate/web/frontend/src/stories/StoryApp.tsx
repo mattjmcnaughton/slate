@@ -24,6 +24,8 @@ export interface DeskParams {
   quiet?: boolean;
   editingRules?: boolean;
   board?: boolean;
+  /** The owner's AI key: saved (default), none, or the server cannot store keys. */
+  modelKey?: "saved" | "none" | "unavailable";
 }
 
 const STREAMING: Exchange = {
@@ -90,7 +92,11 @@ export function StoryApp({ params, children }: { params: SlateParams; children: 
     // Screens get their UI state once the page is up (below); components get it now.
     useUI.setState({ ...RESET, ...(screen ? {} : params.ui) });
     const desk = params.desk ?? {};
-    tuneMockApi({ conversation: desk.conversation !== "none", quiet: desk.quiet });
+    tuneMockApi({
+      conversation: desk.conversation !== "none",
+      quiet: desk.quiet,
+      modelKey: desk.modelKey,
+    });
     useDesk.setState({
       byHand: Boolean(desk.byHand),
       board: Boolean(desk.board),

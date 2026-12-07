@@ -1,10 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import { formatDue, formatTime } from "../lib/dates";
 import { keyLabels } from "../lib/keys";
 import { useGo, usePath } from "../lib/nav";
-import { useAgentSettings, useLookups, useParse, useQuickAdd, useToday } from "../lib/queries";
+import {
+  useAgentSettings,
+  useLookups,
+  useNeedsKey,
+  useParse,
+  useQuickAdd,
+  useToday,
+} from "../lib/queries";
 import { buildSpans } from "../lib/tokens";
 import { useDesk } from "../stores/desk";
 import { useUI } from "../stores/ui";
@@ -148,7 +155,15 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
   const parsed = useParse(text).data;
   const data = text.trim() ? parsed : undefined;
   const spans = buildSpans(text, data?.tokens ?? []);
-  const agentOn = settings?.enabled !== false;
+  const needsKey = useNeedsKey();
+  // Off, or on without an AI key: Enter files what you typed, as written.
+  const agentOn = settings?.enabled !== false && !needsKey;
+
+  const askForKey = () =>
+    useUI.getState().toast({
+      message: "Add your AI key to use voice memos.",
+      action: { label: "Settings", run: () => go("/settings/agents") },
+    });
 
   const recorder = useRecorder(async (audio) => {
     setTranscribing(true);
@@ -158,6 +173,10 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
       setVoice(true);
       input.current?.focus();
     } catch (err) {
+      if (err instanceof ApiError && err.code === "model_key_required") {
+        askForKey();
+        return;
+      }
       useUI.getState().toast({
         tone: "error",
         message:
@@ -178,7 +197,7 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
 
   useEffect(() => {
     composer.focus = () => input.current?.focus();
-    composer.record = () => void recorder.start();
+    composer.record = () => (needsKey ? askForKey() : void recorder.start());
     composer.fill = (value) => {
       setText(value);
       input.current?.focus();
@@ -241,7 +260,13 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
         data.priority ? `P${data.priority}` : null,
       ].filter((c): c is string => Boolean(c))
     : [];
-  const modeLabel = !agentOn ? "Agent off" : settings?.mode === "apply" ? "Apply" : "Propose";
+  const modeLabel = needsKey
+    ? "No AI key"
+    : !agentOn
+      ? "Agent off"
+      : settings?.mode === "apply"
+        ? "Apply"
+        : "Propose";
   const field = "px-4 pb-1 pt-3.5 text-title whitespace-pre-wrap break-words";
 
   return (
@@ -398,7 +423,7 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
               aria-label="Record a voice memo"
               title="Record a voice memo (R)"
               disabled={transcribing}
-              onClick={() => void recorder.start()}
+              onClick={() => (needsKey ? askForKey() : void recorder.start())}
               className="flex h-11 w-11 items-center justify-center rounded-md text-chalk2 hover:bg-chalk/10 hover:text-chalk desk:h-8 desk:w-8"
             >
               <IconMic size={17} />
@@ -422,11 +447,13 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
               type="button"
               onClick={() => go("/settings/agents")}
               title={
-                !agentOn
-                  ? "The agent is off: Enter adds what you typed. Turn it on in Settings."
-                  : settings?.mode === "apply"
-                    ? "Slate applies changes at once. Deletes still wait for you."
-                    : "Slate proposes changes and waits for you."
+                needsKey
+                  ? "Add your AI key in Settings to talk to the agent. Until then Enter adds what you typed."
+                  : !agentOn
+                    ? "The agent is off: Enter adds what you typed. Turn it on in Settings."
+                    : settings?.mode === "apply"
+                      ? "Slate applies changes at once. Deletes still wait for you."
+                      : "Slate proposes changes and waits for you."
               }
               className="hidden h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-meta text-chalk2 hover:bg-chalk/10 hover:text-chalk desk:flex"
             >

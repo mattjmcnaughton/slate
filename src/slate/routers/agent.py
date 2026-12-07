@@ -14,7 +14,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 from slate.agents.model import provider_label
 from slate.deps import BrowserUserDep, ContainerDep, UserDep
@@ -22,6 +22,7 @@ from slate.domain import AgentMode, PendingStatus
 from slate.repositories.base import NotFoundError
 from slate.services import images as image_service
 from slate.services.agent import AgentError, AgentTurns
+from slate.services.model_keys import ModelKeyError
 from slate.services.tools import (
     ToolContext,
     ToolError,
@@ -46,8 +47,28 @@ class AgentSettingsOut(BaseModel):
         "(deletes still wait). Applies to the sidebar and MCP clients."
     )
     instructions: str = Field(description="AGENT.md: standing instructions for the assistant.")
-    provider: str = Field(description="Where messages are sent.")
+    provider: str = Field(description="Where messages are sent: the owner's own key, or none.")
     daily_message_cap: int
+    has_model_key: bool = Field(
+        default=False, description="The owner saved an AI key; without one AI features are off."
+    )
+
+
+class ModelKeyOut(BaseModel):
+    available: bool = Field(description="False when this server can't store keys.")
+    provider: Literal["openrouter", "openai_compatible"] | None = None
+    base_url: str | None = None
+    model: str | None = None
+    transcribe_model: str | None = None
+    hint: str | None = Field(default=None, description="The key's last four characters.")
+
+
+class ModelKeyIn(BaseModel):
+    provider: Literal["openrouter", "openai_compatible"]
+    key: SecretStr = Field(description="The API key. Never returned or logged.")
+    base_url: str | None = Field(default=None, max_length=500)
+    model: str | None = Field(default=None, max_length=200)
+    transcribe_model: str | None = Field(default=None, max_length=200)
 
 
 class AgentSettingsPatch(BaseModel):
@@ -114,15 +135,87 @@ def _ctx(container: Any, user: Any) -> ToolContext:
     summary="Assistant settings",
 )
 async def get_agent_settings(user: BrowserUserDep, container: ContainerDep) -> AgentSettingsOut:
+    from slate.agents.model import STUB
+    from slate.services.model_keys import config_for
+
     async with container.uow_factory(user.workspace_id) as uow:
         s = await uow.settings.get()
+    config = await config_for(container, user.id)
     return AgentSettingsOut(
         enabled=s.agent_enabled,
         mode=s.agent_mode,
         instructions=s.agent_instructions,
-        provider=provider_label(container.agent_provider, container.agent_model),
+        provider=provider_label(config, stub=container.agent_model.strip() == STUB),
         daily_message_cap=container.agent_daily_message_cap,
+        has_model_key=config is not None,
     )
+
+
+KEY_ERRORS: dict[int | str, dict[str, Any]] = {
+    **ERRORS,
+    422: {"description": "model_key_invalid or model_key_rejected"},
+    502: {"description": "model_key_unreachable: the provider did not answer"},
+    503: {"description": "model_keys_unconfigured: this server can't store keys"},
+}
+
+
+def _key_error(e: ModelKeyError) -> HTTPException:
+    return HTTPException(e.status, {"code": e.code, "message": e.message})
+
+
+@router.get(
+    "/model-key",
+    tags=["assistant"],
+    response_model=ModelKeyOut,
+    responses=ERRORS,
+    summary="Your AI key",
+)
+async def get_model_key(user: BrowserUserDep, container: ContainerDep) -> dict:
+    """Which key you saved, without the key itself."""
+    from slate.services import model_keys
+
+    return await model_keys.read(container, user.id)
+
+
+@router.put(
+    "/model-key",
+    tags=["assistant"],
+    response_model=ModelKeyOut,
+    responses=KEY_ERRORS,
+    summary="Save your AI key",
+)
+async def put_model_key(
+    body: ModelKeyIn, user: BrowserUserDep, request: Request, container: ContainerDep
+) -> dict:
+    """Checks the key with the provider, then stores it encrypted. Replaces any saved key."""
+    from slate.services import model_keys
+
+    try:
+        return await model_keys.save(
+            container,
+            user.id,
+            provider=body.provider,
+            key=body.key.get_secret_value(),
+            base_url=body.base_url,
+            model=body.model,
+            transcribe_model=body.transcribe_model,
+            transport=getattr(request.app.state, "model_key_transport", None),
+        )
+    except model_keys.ModelKeyError as e:
+        raise _key_error(e) from None
+
+
+@router.delete(
+    "/model-key",
+    tags=["assistant"],
+    response_model=ModelKeyOut,
+    responses=ERRORS,
+    summary="Remove your AI key",
+)
+async def delete_model_key(user: BrowserUserDep, container: ContainerDep) -> dict:
+    from slate.services import model_keys
+
+    return await model_keys.remove(container, user.id)
 
 
 @router.patch(
@@ -382,14 +475,14 @@ MAX_AUDIO_BYTES = 10 * 1024 * 1024
     responses={
         **ERRORS,
         413: {"description": "The recording is too long"},
+        409: {"description": "model_key_required: add your AI key in Settings"},
         502: {"description": "The speech-to-text model did not answer"},
-        503: {"description": "The assistant is not configured"},
     },
     summary="Turn a voice memo into text",
 )
 async def transcribe(user: BrowserUserDep, request: Request, container: ContainerDep) -> dict:
     """Multipart field ``audio`` (webm, ogg, mp4, or wav). The audio is sent to the
-    configured provider's speech-to-text model and never stored."""
+    speech-to-text model on your own AI key and never stored."""
     from slate.services import speech
 
     form = await request.form(max_files=1, max_fields=2, max_part_size=MAX_AUDIO_BYTES + 1024)
@@ -402,9 +495,9 @@ async def transcribe(user: BrowserUserDep, request: Request, container: Containe
     if not data:
         raise HTTPException(422, "The recording is empty")
     try:
-        text = await speech.transcribe(container, data, audio.content_type or "audio/webm")
+        text = await speech.transcribe(container, user.id, data, audio.content_type or "audio/webm")
     except speech.SpeechUnavailableError as e:
-        raise HTTPException(503, str(e)) from e
+        raise _key_error(e) from e
     except speech.SpeechFailedError as e:
         raise HTTPException(502, str(e)) from e
     return {"text": text}

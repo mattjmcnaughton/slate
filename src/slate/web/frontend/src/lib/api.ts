@@ -291,8 +291,34 @@ export interface AgentSettings {
   enabled: boolean;
   mode: AgentMode;
   instructions: string;
+  /** Describes the owner's own AI key, or "No key". */
   provider: string;
   daily_message_cap: number;
+  /** The owner has saved an AI key (BYOK). Without one the agent cannot answer. */
+  has_model_key?: boolean;
+}
+
+export type ModelKeyProvider = "openrouter" | "openai_compatible";
+
+/** The owner's AI key, without the key: `hint` is its last four characters. */
+export interface ModelKeyView {
+  /** False when the server cannot store keys (no encryption key configured). */
+  available: boolean;
+  /** null: no key saved. */
+  provider: ModelKeyProvider | null;
+  base_url: string | null;
+  model: string | null;
+  transcribe_model: string | null;
+  hint: string | null;
+}
+
+export interface ModelKeyIn {
+  provider: ModelKeyProvider;
+  /** Required on every save; the server never returns it. */
+  key: string;
+  base_url?: string;
+  model?: string;
+  transcribe_model?: string;
 }
 
 export type PendingStatus = "pending" | "applied" | "dismissed" | "failed" | "undone";
@@ -363,6 +389,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The server's error code, when it sends `detail: {code, message}`. */
+    readonly code?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -385,8 +413,25 @@ export function queryString(params: Record<string, QueryValue>): string {
   return s ? `?${s}` : "";
 }
 
+/** The ApiError for a failed response: the server's message and code when it sent them. */
+export async function errorFrom(res: Response): Promise<ApiError> {
+  let message = `${res.status} ${res.statusText}`;
+  let code: string | undefined;
+  try {
+    const detail = (await res.json()).detail;
+    message = detailMessage(detail, message);
+    if (detail && typeof detail === "object" && "code" in detail) code = String(detail.code);
+  } catch {
+    // Not JSON; keep the status line.
+  }
+  return new ApiError(res.status, message, code);
+}
+
 function detailMessage(detail: unknown, fallback: string): string {
   if (typeof detail === "string") return detail;
+  if (detail && typeof detail === "object" && "message" in detail) {
+    return String((detail as { message: unknown }).message);
+  }
   if (Array.isArray(detail)) {
     return detail
       .map((d) => (d && typeof d === "object" && "msg" in d ? String(d.msg) : String(d)))
@@ -412,13 +457,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     throw new ApiError(401, "Signed out");
   }
   if (!res.ok) {
-    let message = `${res.status} ${res.statusText}`;
-    try {
-      message = detailMessage((await res.json()).detail, message);
-    } catch {
-      // Not JSON; keep the status line.
-    }
-    throw new ApiError(res.status, message);
+    throw await errorFrom(res);
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
@@ -428,6 +467,7 @@ const get = <T>(path: string) => request<T>("GET", path);
 const post = <T>(path: string, body?: unknown) => request<T>("POST", path, body ?? {});
 const patch = <T>(path: string, body: unknown) => request<T>("PATCH", path, body);
 const del = (path: string) => request<void>("DELETE", path);
+const put = <T>(path: string, body: unknown) => request<T>("PUT", path, body);
 
 const ref = (r: string) => encodeURIComponent(String(r));
 
@@ -490,6 +530,11 @@ export const api = {
     patch<ItemTypeOut>(`/api/item-types/${ref(key)}`, body),
   deleteItemType: (key: string) => del(`/api/item-types/${ref(key)}`),
 
+  modelKey: () => get<ModelKeyView>("/api/model-key"),
+  /** The server checks the key with the provider before storing it: allow a second or two. */
+  saveModelKey: (body: ModelKeyIn) => put<ModelKeyView>("/api/model-key", body),
+  removeModelKey: () => request<ModelKeyView>("DELETE", "/api/model-key"),
+
   agents: () => get<BackgroundAgent[]>("/api/agents"),
   patchAgent: (key: string, body: { mode: BackgroundMode }) =>
     patch<BackgroundAgent>(`/api/agents/${ref(key)}`, body),
@@ -512,13 +557,7 @@ export const api = {
       credentials: "same-origin",
     });
     if (!res.ok) {
-      let message = `${res.status} ${res.statusText}`;
-      try {
-        message = detailMessage((await res.json()).detail, message);
-      } catch {
-        // Not JSON; keep the status line.
-      }
-      throw new ApiError(res.status, message);
+      throw await errorFrom(res);
     }
     return res.json();
   },

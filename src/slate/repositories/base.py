@@ -29,6 +29,7 @@ if TYPE_CHECKING:
         Comment,
         ItemType,
         Label,
+        ModelKey,
         PendingChange,
         PendingStatus,
         Project,
@@ -172,6 +173,17 @@ class ApiKeyRepository(Protocol):
     async def update(self, key: ApiKey) -> ApiKey: ...
 
 
+class ModelKeyRepository(Protocol):
+    """Users' own AI keys; not workspace-scoped (a key belongs to a person)."""
+
+    async def get_for_user(self, user_id: UUID) -> ModelKey | None: ...
+    async def save(self, key: ModelKey) -> ModelKey:
+        """Insert, or replace the user's existing key."""
+        ...
+
+    async def delete_for_user(self, user_id: UUID) -> None: ...
+
+
 class UnitOfWork(Protocol):
     """Repositories are read-only members so implementations may narrow their types."""
 
@@ -181,6 +193,8 @@ class UnitOfWork(Protocol):
     def workspaces(self) -> WorkspaceRepository: ...
     @property
     def api_keys(self) -> ApiKeyRepository: ...
+    @property
+    def model_keys(self) -> ModelKeyRepository: ...
     @property
     def areas(self) -> AreaRepository: ...
     @property

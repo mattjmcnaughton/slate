@@ -52,7 +52,8 @@ one reply per user (`409`), 200 messages a day per user (`AGENT_DAILY_MESSAGE_CA
 history of 10 turns as plain text, conversations expire 30 days after the last turn.
 Logs carry tool names, timings, and token counts only.
 
-Config: `AGENT_MODEL` (default `openai/gpt-6-luna`), `OPENROUTER_API_KEY` (secret).
+Config: superseded by bring-your-own-key: each user's own key from Settings → Agents,
+encrypted under `MODEL_KEY_ENCRYPTION_KEY` (see `services/model_keys.py`).
 
 ## Deviations from accanto
 

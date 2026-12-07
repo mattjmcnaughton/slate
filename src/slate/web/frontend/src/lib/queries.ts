@@ -18,6 +18,8 @@ import {
   type ItemTypeOut,
   type ItemTypePatch,
   type Label,
+  type ModelKeyIn,
+  type ModelKeyView,
   type PendingChange,
   type Project,
   type QuickAddIn,
@@ -38,6 +40,7 @@ export const qk = {
   labels: ["labels"] as const,
   itemTypes: ["item-types"] as const,
   agents: ["agents"] as const,
+  modelKey: ["model-key"] as const,
   tasks: (q: TaskQuery) => ["tasks", q] as const,
   task: (id: string) => ["task", id] as const,
   comments: (id: string) => ["comments", id] as const,
@@ -647,6 +650,63 @@ export function usePatchAgentSettings() {
     },
     onSuccess: (s) => qc.setQueryData(qk.agentSettings, s),
   });
+}
+
+/** The owner's AI key (never the key itself). */
+export const useModelKey = () =>
+  useQuery({ queryKey: qk.modelKey, queryFn: api.modelKey, staleTime: 5 * 60_000 });
+
+/**
+ * Save or remove the owner's AI key. Saving waits for the server, which checks the key with
+ * the provider; removing answers at once and rolls back on failure. Both refresh the agent
+ * settings, whose provider label and has_model_key follow the key.
+ */
+export function useModelKeyMutations() {
+  const qc = useQueryClient();
+  const settle = (view: ModelKeyView) => {
+    qc.setQueryData(qk.modelKey, view);
+    qc.setQueryData<AgentSettings>(qk.agentSettings, (old) =>
+      old ? { ...old, has_model_key: view.provider !== null } : old,
+    );
+    qc.invalidateQueries({ queryKey: qk.agentSettings });
+  };
+  return {
+    save: useMutation({
+      mutationFn: (body: ModelKeyIn) => api.saveModelKey(body),
+      onSuccess: settle,
+    }),
+    remove: useMutation({
+      mutationFn: api.removeModelKey,
+      onMutate: async () => {
+        await qc.cancelQueries({ queryKey: qk.modelKey });
+        const prev = qc.getQueryData<ModelKeyView>(qk.modelKey);
+        const prevSettings = qc.getQueryData<AgentSettings>(qk.agentSettings);
+        if (prev) {
+          settle({
+            ...prev,
+            provider: null,
+            base_url: null,
+            model: null,
+            transcribe_model: null,
+            hint: null,
+          });
+        }
+        return { prev, prevSettings };
+      },
+      onError: (err, _v, ctx) => {
+        qc.setQueryData(qk.modelKey, ctx?.prev);
+        qc.setQueryData(qk.agentSettings, ctx?.prevSettings);
+        errorToast(err);
+      },
+      onSuccess: settle,
+    }),
+  };
+}
+
+/** The agent is on but has no key to answer with: typing files items as written. */
+export function useNeedsKey(): boolean {
+  const s = useAgentSettings().data;
+  return Boolean(s?.enabled && s.has_model_key === false);
 }
 
 /** Background agents. The endpoint may not exist yet; then there are none. */
