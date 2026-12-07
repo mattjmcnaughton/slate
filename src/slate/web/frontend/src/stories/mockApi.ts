@@ -270,6 +270,7 @@ function demo(): Db {
     task(37, "Dentist: move the appointment", { created_at: ago(3) }),
     task(38, "Renew passport", { created_at: ago(5) }),
     task(39, "Ask Priya about the offsite budget", { created_at: ago(6) }),
+    task(50, "Order compost for the raised beds", { created_at: ago(30 * 24) }),
     task(40, "Piano: scales, then Clair de lune", {
       kind: "practice",
       area_id: aid(2),
@@ -548,6 +549,15 @@ function assistantData() {
       undoable: false,
       reason: "It is due this week, and your rules say High means this week.",
       resolved_at: ago(26),
+    }),
+    bg(17, "categorize", {
+      summary: "Move SLT-50 to Garden beds: Order compost for the raised beds",
+      task_id: tid(50),
+      input: { tasks: [{ ref: "SLT-50", project_id: pid(5) }] },
+      changes: [fc("project_id", null, "Garden beds")],
+      undoable: false,
+      reason: "Compost for the raised beds is part of the Garden beds project.",
+      created_at: ago(0.2),
     }),
   ];
   return { pending: [...pending, ...background], conversation, apiKeys };
@@ -1175,6 +1185,15 @@ export const AGENTS: BackgroundAgent[] = [
     mode: "auto",
     budget: { used: 11, cap: 40 },
     last_run_at: ago(1),
+  },
+  {
+    key: "categorize",
+    name: "Categorize",
+    does: "Moves items without a project into the project they clearly belong in, judged by your projects' names and descriptions.",
+    runs: "After you add items or change projects",
+    mode: "propose",
+    budget: { used: 2, cap: 40 },
+    last_run_at: ago(0.2),
   },
 ];
 

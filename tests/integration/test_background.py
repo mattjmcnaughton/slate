@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from slate.clock import FixedClock
 from slate.services import background
 from slate.services.background import Suggestion, similar
 from tests.integration.test_api import _client, _container, _sign_in
@@ -11,7 +12,11 @@ from tests.integration.test_model_keys import SECRET, provider, save_key
 
 
 def _app(**kw):
-    c = _client(_container(model_key_secret=SECRET, **kw))
+    return _app_from(_container(model_key_secret=SECRET, **kw))
+
+
+def _app_from(container):
+    c = _client(container)
     c.__enter__()
     c.app.state.model_key_transport = provider()  # ty: ignore[missing-attribute]
     _sign_in(c)
@@ -137,6 +142,96 @@ def test_triage_waits_without_the_owners_key(fake_model):
     calls = fake_model(list)
     assert c.post("/api/agents/triage/run").json() == {"proposed": 0, "applied": 0}
     assert calls == []
+
+
+@pytest.fixture
+def fake_place(monkeypatch):
+    calls: list[str] = []
+
+    def install(make):
+        async def place(config, context):
+            calls.append(context)
+            return make()
+
+        monkeypatch.setattr(background, "place", place)
+        return calls
+
+    return install
+
+
+def _app_with_clock():
+    container = _container(model_key_secret=SECRET)
+    assert isinstance(container.clock, FixedClock)
+    c = _app_from(container)
+    assert save_key(c).status_code == 200
+    return c, container.clock
+
+
+def test_categorize_proposes_moves_for_project_less_items_and_rechecks_on_a_new_project(
+    fake_model, fake_place
+):
+    c, clock = _app_with_clock()
+    kitchen = c.post("/api/projects", json={"name": "Kitchen", "description": "The remodel"})
+    kitchen = kitchen.json()
+    c.post("/api/projects", json={"name": "Old", "status": "done"})
+    filed = _add(c, "Grout the backsplash", project_id=kitchen["id"])
+    tiles = _add(c, "Order tiles")
+    seeds = _add(c, "Order tomato seeds")
+    asked = _add(c, "Pick cabinet handles")
+    # Triage is still asking about this one, so categorize leaves it alone.
+    fake_model(lambda: [Suggestion(ref=asked["key"], priority=2, reason="Soon.")])
+    assert c.post("/api/agents/triage/run").json() == {"proposed": 1, "applied": 0}
+
+    calls = fake_place(
+        lambda: [
+            background.Placement(ref=tiles["key"], project_id=kitchen["id"], reason="Remodel."),
+            # A project the model made up is dropped.
+            background.Placement(ref=seeds["key"], project_id=filed["id"], reason="Made up."),
+        ]
+    )
+    assert c.post("/api/agents/categorize/run").json() == {"proposed": 1, "applied": 0}
+    sent = calls[0]
+    assert "Kitchen: The remodel" in sent and "Old" not in sent
+    assert tiles["key"] in sent and seeds["key"] in sent
+    assert filed["key"] not in sent and asked["key"] not in sent
+    [p] = [p for p in _changes(c, "pending") if p["origin"] == "categorize"]
+    assert (p["task_id"], p["reason"]) == (tiles["id"], "Remodel.")
+    assert p["changes"] == [{"field": "project_id", "from": None, "to": "Kitchen"}]
+    c.post(f"/api/pending-changes/{p['id']}/apply", json={})
+    assert c.get(f"/api/tasks/{tiles['id']}").json()["project_id"] == kitchen["id"]
+
+    # Nothing changed: no model call.
+    assert c.post("/api/agents/categorize/run").json() == {"proposed": 0, "applied": 0}
+    assert len(calls) == 1
+    # A new project gives old items another look.
+    clock.advance(minutes=1)
+    c.post("/api/projects", json={"name": "Garden"})
+    c.post("/api/agents/categorize/run")
+    assert len(calls) == 2 and seeds["key"] in calls[1] and tiles["key"] not in calls[1]
+
+
+def test_categorize_works_through_a_backlog_in_batches_and_undo_restores(fake_place, monkeypatch):
+    c, clock = _app_with_clock()
+    monkeypatch.setattr(background, "CATEGORIZE_BATCH", 2)
+    garden = c.post("/api/projects", json={"name": "Garden"}).json()
+    items = []
+    for title in ("Turn the compost", "Order seeds", "Fix the hose"):
+        items.append(_add(c, title))
+        clock.advance(seconds=1)
+    hose = items[2]
+    calls = fake_place(lambda: [])
+    c.patch("/api/agents/categorize", json={"mode": "autonomous"})
+    c.post("/api/agents/categorize/run")
+    assert [x["key"] in calls[0] for x in items] == [True, True, False]
+    fake_place(
+        lambda: [background.Placement(ref=hose["key"], project_id=garden["id"], reason="Yard.")]
+    )
+    assert c.post("/api/agents/categorize/run").json() == {"proposed": 0, "applied": 1}
+    assert [x["key"] in calls[1] for x in items] == [False, False, True]
+    assert c.get(f"/api/tasks/{hose['id']}").json()["project_id"] == garden["id"]
+    [p] = _changes(c, "applied")
+    c.post(f"/api/pending-changes/{p['id']}/undo")
+    assert c.get(f"/api/tasks/{hose['id']}").json()["project_id"] is None
 
 
 def test_voice_memos_turn_into_text_and_empty_ones_are_refused():

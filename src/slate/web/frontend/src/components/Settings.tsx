@@ -626,7 +626,8 @@ function AgentsTab() {
         )}
         {agents.data && agents.data.length === 0 && (
           <p className="py-5 text-ui text-ink3">
-            Background agents (duplicate detection, triage) are not available on this server yet.
+            Background agents (duplicate detection, triage, categorize) are not available on this
+            server yet.
           </p>
         )}
       </div>

@@ -12,6 +12,7 @@ const NAMES: Record<string, string> = {
   mcp: "An MCP client",
   duplicates: "Duplicate detection",
   triage: "Triage",
+  categorize: "Categorize",
 };
 
 /** Who made a change: the chat agent, an MCP client, or a background agent by name. */
