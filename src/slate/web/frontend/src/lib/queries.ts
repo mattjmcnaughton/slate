@@ -768,7 +768,7 @@ export function useRunAgent() {
 export const usePendingChanges = () =>
   useQuery({ queryKey: qk.pending, queryFn: () => api.pendingChanges("all") });
 
-export const BACKGROUND = new Set(["duplicates", "triage"]);
+export const BACKGROUND = new Set(["duplicates", "triage", "categorize"]);
 export const isBackground = (p: Pick<PendingChange, "origin">) => BACKGROUND.has(p.origin);
 
 /** Background-agent proposals waiting for you. */
