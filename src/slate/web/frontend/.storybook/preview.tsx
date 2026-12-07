@@ -1,7 +1,4 @@
-import "@fontsource-variable/inter";
-import "@fontsource/newsreader/400.css";
-import "@fontsource/newsreader/400-italic.css";
-import "@fontsource/newsreader/500.css";
+import "../src/fonts";
 import "../src/index.css";
 import type { Decorator, Preview } from "@storybook/react-vite";
 import { type Theme, useTheme } from "../src/stores/theme";
@@ -15,7 +12,7 @@ const withSlate: Decorator = (Story, ctx) => {
   const params = ctx.parameters.slate ?? {};
   // Screens fill the frame like the app does; components sit on the page background.
   return (
-    <div className={params.route ? "h-screen" : "min-h-screen bg-bg p-6 text-ink"}>
+    <div className={params.route || params.design ? "h-screen" : "min-h-screen bg-bg p-6 text-ink"}>
       <StoryApp key={ctx.id} params={params}>
         {params.route ? null : <Story />}
       </StoryApp>
@@ -31,8 +28,8 @@ const preview: Preview = {
         title: "Theme",
         icon: "mirror",
         items: [
-          { value: "light", title: "Light (Daybook)", icon: "sun" },
-          { value: "dark", title: "Dark (Ledger)", icon: "moon" },
+          { value: "light", title: "Light (Stone)", icon: "sun" },
+          { value: "dark", title: "Dark (Slate)", icon: "moon" },
         ],
         dynamicTitle: true,
       },
@@ -42,7 +39,9 @@ const preview: Preview = {
   parameters: {
     layout: "fullscreen",
     controls: { expanded: true },
-    options: { storySort: { order: ["Screens", "Overlays", "Components"] } },
+    options: {
+      storySort: { order: ["Foundations", "Revamp", "Screens", "Overlays", "Components"] },
+    },
   },
   decorators: [withSlate],
 };

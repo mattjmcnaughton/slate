@@ -122,7 +122,7 @@ function ProjectPage() {
           aria-pressed={view === v}
           onClick={() => setView(v)}
           title={`${v === "list" ? "List" : "Board"} (V)`}
-          className={`flex h-7 items-center gap-1.5 rounded px-2 text-[12.5px] ${
+          className={`flex h-7 items-center gap-1.5 rounded px-2 text-meta ${
             view === v ? "bg-hover text-ink" : "text-ink3 hover:text-ink"
           }`}
         >
@@ -167,7 +167,7 @@ function ProjectPage() {
         }
       >
         {project.description && (
-          <p className="mt-2 max-w-[68ch] text-[13px] leading-relaxed text-ink2">
+          <p className="mt-2 max-w-[68ch] text-ui leading-relaxed text-ink2">
             {project.description}
           </p>
         )}

@@ -22,8 +22,8 @@ export const priorityLabel = (p: number) => PRIORITIES.find((x) => x.value === p
 const STATUS_COLOR: Record<TaskStatus, string> = {
   backlog: "text-ink3",
   todo: "text-ink2",
-  in_progress: "text-amber",
-  done: "text-accent",
+  in_progress: "text-blue",
+  done: "text-done",
   canceled: "text-ink3",
 };
 
@@ -69,6 +69,7 @@ export function StatusIcon({ status, size = 14 }: { status: TaskStatus; size?: n
         <svg {...common}>
           <circle cx="7" cy="7" r="6.25" fill="currentColor" />
           <path
+            className="anim-check"
             d="M4.4 7.2l1.8 1.8 3.5-3.7"
             fill="none"
             stroke="rgb(var(--panel))"
@@ -229,6 +230,45 @@ export const IconSignOut = (p: IconProps) => (
 );
 export const IconFlag = (p: IconProps) => <Icon {...p} d="M3.5 14V2.5M3.5 3h8l-1.5 3 1.5 3h-8" />;
 export const IconCheck = (p: IconProps) => <Icon {...p} d="M3.5 8.5l3 3 6-7" />;
+
+export const IconNote = (p: IconProps) => (
+  <Icon {...p} d="M4 2.5h5.5L12 5v8.5H4zM9.5 2.5V5H12M6 8h4M6 10.5h2.5" />
+);
+export const IconReview = (p: IconProps) => (
+  <Icon {...p} d="M2.5 4h8M2.5 8h4.5M2.5 12h4.5M9.5 10.2l1.7 1.7 3-3.4" />
+);
+export const IconMic = (p: IconProps) => (
+  <Icon
+    {...p}
+    d="M8 10.5A2.5 2.5 0 0 0 10.5 8V4.5a2.5 2.5 0 0 0-5 0V8A2.5 2.5 0 0 0 8 10.5zM3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2"
+  />
+);
+export const IconImage = (p: IconProps) => (
+  <Icon {...p} d="M2.5 3.5h11v9h-11zM5.5 7a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM13.5 10l-3-3-5.5 5.5" />
+);
+export const IconSend = (p: IconProps) => <Icon {...p} d="M8 13V3.5M4 7.5l4-4 4 4" />;
+export const IconUndo = (p: IconProps) => (
+  <Icon {...p} d="M5.5 3L3 5.5 5.5 8M3 5.5h6.5a3.5 3.5 0 0 1 0 7H6" />
+);
+/** Show or hide the agent column. */
+export const IconColumns = (p: IconProps) => <Icon {...p} d="M2.5 3.5h11v9h-11zM7 3.5v9" />;
+export const IconArrowRight = (p: IconProps) => <Icon {...p} d="M3 8h10M9.5 4.5L13 8l-3.5 3.5" />;
+
+/** The Slate mark: a slate tile with the agent's marigold caret on it. */
+export function Mark({ size = 22 }: { size?: number }) {
+  return (
+    <span
+      className="inline-flex shrink-0 items-center justify-center rounded-md bg-slate"
+      style={{ width: size, height: size }}
+      aria-hidden
+    >
+      <span
+        className="rounded-[1.5px] bg-accent"
+        style={{ width: Math.round(size * 0.2), height: Math.round(size * 0.5) }}
+      />
+    </span>
+  );
+}
 
 export function Dot({ color, size = 8 }: { color: string; size?: number }) {
   return (

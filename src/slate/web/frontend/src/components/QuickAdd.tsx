@@ -15,25 +15,17 @@ import {
   statusLabel,
 } from "./icons";
 
-/** Token colors, as [text var, tint var]. */
-const TOKEN_COLOR: Record<string, string> = {
-  date: "--accent",
-  recurrence: "--teal",
-  project: "--blue",
-  label: "--amber",
-  priority: "--red",
-  status: "--plum",
-};
-
-export function tokenStyle(kind: string, unresolved: boolean): React.CSSProperties {
-  const v = TOKEN_COLOR[kind] ?? "--ink2";
-  const color = unresolved ? "--red" : v;
+/**
+ * Words the parser understood get the agent's marigold tint, whatever their kind;
+ * the preview chips below say what each one became. Unknown ones are dashed.
+ */
+export function tokenStyle(_kind: string, unresolved: boolean): React.CSSProperties {
   return {
-    color: `rgb(var(${color}))`,
-    background: `rgb(var(${color}) / 0.13)`,
-    boxShadow: `0 0 0 2px rgb(var(${color}) / 0.13)`,
+    color: "rgb(var(--ink))",
+    background: "rgb(var(--accent) / 0.3)",
+    boxShadow: "0 0 0 2px rgb(var(--accent) / 0.3)",
     borderRadius: 3,
-    textDecoration: unresolved ? "underline dashed" : undefined,
+    textDecoration: unresolved ? "underline dashed rgb(var(--red))" : undefined,
     textUnderlineOffset: 3,
   };
 }
@@ -121,7 +113,7 @@ export function QuickAdd({ variant, defaults, onDone, autoFocus, placeholder }: 
   };
 
   const compact = variant === "subtask";
-  const textCls = compact ? "text-[13px]" : "text-[15px] desk:text-[14px]";
+  const textCls = compact ? "text-ui" : "text-body desk:text-body";
   const pad = compact ? "py-1.5 pl-7 pr-2" : "py-2.5 pl-9 pr-3";
 
   return (
@@ -134,7 +126,7 @@ export function QuickAdd({ variant, defaults, onDone, autoFocus, placeholder }: 
         }`}
       >
         <span
-          className={`pointer-events-none absolute text-ink3 group-focus-within:text-accent ${
+          className={`pointer-events-none absolute text-ink3 group-focus-within:text-ink ${
             compact ? "left-1.5" : "left-3"
           }`}
         >
@@ -204,7 +196,7 @@ function Preview({
 
   if (data.due_date && today) {
     items.push(
-      <span key="due" className="chip" style={tokenStyle("date", false)}>
+      <span key="due" className="chip">
         {formatDue(data.due_date, today)}
         {data.due_time ? ` ${formatTime(data.due_time)}` : ""}
       </span>,
@@ -212,7 +204,7 @@ function Preview({
   }
   if (data.recurrence) {
     items.push(
-      <span key="rec" className="chip" style={tokenStyle("recurrence", false)}>
+      <span key="rec" className="chip">
         <IconRepeat size={12} />
         {data.recurrence.text}
         {data.recurrence.mode === "after_completion" ? " after done" : ""}
@@ -229,7 +221,7 @@ function Preview({
   }
   if (data.unknown_project) {
     items.push(
-      <span key="newp" className="chip border-dashed" style={tokenStyle("project", false)}>
+      <span key="newp" className="chip border-dashed">
         Create project ‘{data.unknown_project}’
       </span>,
     );
@@ -246,7 +238,7 @@ function Preview({
   }
   for (const name of data.unknown_labels) {
     items.push(
-      <span key={`nl${name}`} className="chip border-dashed" style={tokenStyle("label", false)}>
+      <span key={`nl${name}`} className="chip border-dashed">
         Create label ‘{name}’
       </span>,
     );
@@ -272,11 +264,11 @@ function Preview({
     <div
       className={`flex flex-wrap items-center gap-1.5 pb-1 ${compact ? "pl-7 pt-1" : "pl-9 pt-1.5"}`}
     >
-      <span className="mr-0.5 max-w-[22rem] truncate text-[12.5px] text-ink2">
+      <span className="mr-0.5 max-w-[22rem] truncate text-meta text-ink2">
         {data.title || <span className="text-ink3">Needs a title</span>}
       </span>
       {items}
-      <span className="ml-auto hidden items-center gap-1 text-[11.5px] text-ink3 desk:flex">
+      <span className="ml-auto hidden items-center gap-1 text-meta text-ink3 desk:flex">
         <kbd className="kbd">↵</kbd> to add
       </span>
     </div>
@@ -289,7 +281,7 @@ export function QuickAddModal() {
   const close = () => useUI.getState().setQuickAdd(false);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/20 desk:items-start desk:pt-[16vh]">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-scrim desk:items-start desk:pt-[16vh]">
       <button
         type="button"
         aria-label="Close"

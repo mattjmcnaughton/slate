@@ -86,7 +86,7 @@ function Menu({ menu }: { menu: MenuState }) {
 
   if (phone) {
     return (
-      <div className="fixed inset-0 z-50 flex items-end bg-ink/25">
+      <div className="fixed inset-0 z-50 flex items-end bg-scrim">
         <button
           type="button"
           aria-label="Close"
@@ -101,7 +101,7 @@ function Menu({ menu }: { menu: MenuState }) {
         >
           <div className="mx-auto mt-2 h-1 w-9 rounded-full bg-line2" />
           <div className="flex items-center justify-between px-4 pb-1 pt-3">
-            <span className="text-[15px] font-semibold">{TITLES[menu.kind]}</span>
+            <span className="text-body font-semibold">{TITLES[menu.kind]}</span>
             <button type="button" onClick={close} className="p-1 text-ink3" aria-label="Close">
               <IconClose />
             </button>
@@ -198,7 +198,7 @@ export function ItemList({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [digits, filter, onEnterText]);
 
-  if (!items.length) return <div className="px-3 py-2 text-[12.5px] text-ink3">No matches</div>;
+  if (!items.length) return <div className="px-3 py-2 text-meta text-ink3">No matches</div>;
 
   return (
     <div role="listbox" tabIndex={-1} className="scroll-thin max-h-[320px] overflow-y-auto">
@@ -214,16 +214,16 @@ export function ItemList({
             if (!item.keepOpen) useUI.getState().closeMenu();
           }}
           onKeyDown={() => {}}
-          className={`mx-1 flex h-9 cursor-default items-center gap-2.5 rounded-md px-2.5 text-[13.5px] desk:h-8 desk:text-[13px] ${
+          className={`mx-1 flex h-9 cursor-default items-center gap-2.5 rounded-md px-2.5 text-ui desk:h-8 desk:text-ui ${
             i === at ? "bg-hover text-ink" : "text-ink2"
           }`}
         >
           <span className="flex w-4 justify-center">{item.icon}</span>
           <span className="min-w-0 flex-1 truncate">{item.label}</span>
-          {item.hint && <span className="text-[12px] text-ink3">{item.hint}</span>}
-          {item.active && <IconCheck size={14} className="text-accent" />}
+          {item.hint && <span className="text-meta text-ink3">{item.hint}</span>}
+          {item.active && <IconCheck size={14} className="text-ink" />}
           {digits && !filter && i < 9 && (
-            <span className="hidden w-3 text-right text-[11px] tabular-nums text-ink3 desk:inline">
+            <span className="hidden w-3 text-right text-micro tabular-nums text-ink3 desk:inline">
               {i + 1}
             </span>
           )}
@@ -250,7 +250,7 @@ function FilterInput({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="h-8 w-full text-[14px] outline-none desk:text-[13px]"
+        className="h-8 w-full text-body outline-none desk:text-ui"
       />
     </div>
   );
@@ -400,10 +400,10 @@ function DueMenu({ ids }: { ids: string[] }) {
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Type a date: next fri 5pm, dec 3, every mon"
-          className="h-8 w-full text-[14px] outline-none desk:text-[13px]"
+          className="h-8 w-full text-body outline-none desk:text-ui"
         />
         {text.trim() && (
-          <div className="flex items-center gap-1.5 text-[12px] text-ink2">
+          <div className="flex items-center gap-1.5 text-meta text-ink2">
             {data?.recurrence ? (
               <>
                 <IconRepeat size={12} />

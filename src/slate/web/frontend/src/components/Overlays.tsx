@@ -28,7 +28,7 @@ export function Toasts() {
         <div
           key={t.id}
           role="status"
-          className={`popover anim-rise pointer-events-auto flex max-w-[420px] items-center gap-3 px-3.5 py-2 text-[13px] ${
+          className={`popover anim-rise pointer-events-auto flex max-w-[420px] items-center gap-3 px-3.5 py-2 text-ui ${
             t.tone === "error" ? "text-red" : t.tone === "warn" ? "text-amber" : "text-ink"
           }`}
         >
@@ -36,7 +36,7 @@ export function Toasts() {
           {t.action && (
             <button
               type="button"
-              className="font-medium text-accent hover:underline"
+              className="font-medium text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink"
               onClick={() => {
                 t.action?.run();
                 dismiss(t.id);
@@ -68,7 +68,7 @@ export function ConfirmDialog() {
   if (!confirm) return null;
   const close = () => useUI.getState().setConfirm(null);
   return (
-    <div className="fixed inset-0 z-[55] flex items-center justify-center bg-ink/25 px-4">
+    <div className="fixed inset-0 z-[55] flex items-center justify-center bg-scrim px-4">
       <button
         type="button"
         aria-label="Cancel"
@@ -80,15 +80,13 @@ export function ConfirmDialog() {
         aria-label={confirm.title}
         className="popover anim-rise relative w-full max-w-[400px] p-5"
       >
-        <h2 className="text-[15px] font-semibold">{confirm.title}</h2>
-        {confirm.body && (
-          <p className="mt-1.5 text-[13px] leading-relaxed text-ink2">{confirm.body}</p>
-        )}
+        <h2 className="text-body font-semibold">{confirm.title}</h2>
+        {confirm.body && <p className="mt-1.5 text-ui leading-relaxed text-ink2">{confirm.body}</p>}
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
             onClick={close}
-            className="h-8 rounded-md border border-line2 px-3 text-[13px] text-ink2 hover:bg-hover"
+            className="h-8 rounded-md border border-line2 px-3 text-ui text-ink2 hover:bg-hover"
           >
             Cancel
           </button>
@@ -99,7 +97,7 @@ export function ConfirmDialog() {
               close();
               confirm.onConfirm();
             }}
-            className="h-8 rounded-md bg-red px-3 text-[13px] font-medium text-white hover:opacity-90"
+            className="h-8 rounded-md bg-red px-3 text-ui font-medium text-white hover:opacity-90"
           >
             {confirm.confirmLabel}
           </button>
@@ -154,7 +152,7 @@ export function ShortcutSheet() {
   if (!open) return null;
   const close = () => useUI.getState().setShortcuts(false);
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/20 px-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim px-4">
       <button
         type="button"
         aria-label="Close"
@@ -167,7 +165,7 @@ export function ShortcutSheet() {
         className="popover anim-rise relative max-h-[80vh] w-full max-w-[640px] overflow-y-auto p-5"
       >
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-[15px] font-semibold">Keyboard shortcuts</h2>
+          <h2 className="text-body font-semibold">Keyboard shortcuts</h2>
           <button
             type="button"
             onClick={close}
@@ -180,12 +178,9 @@ export function ShortcutSheet() {
         <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
           {SHEET.map((group) => (
             <section key={group.title}>
-              <h3 className="mb-1.5 text-[12px] font-medium text-ink3">{group.title}</h3>
+              <h3 className="mb-1.5 text-meta font-medium text-ink3">{group.title}</h3>
               {group.rows.map(([keys, label]) => (
-                <div
-                  key={keys}
-                  className="flex h-7 items-center justify-between text-[13px] text-ink2"
-                >
+                <div key={keys} className="flex h-7 items-center justify-between text-ui text-ink2">
                   <span>{label}</span>
                   <Keys keys={keys} />
                 </div>
@@ -193,7 +188,7 @@ export function ShortcutSheet() {
             </section>
           ))}
         </div>
-        <p className="mt-4 text-[12px] text-ink3">
+        <p className="mt-4 text-meta text-ink3">
           Menus take digit keys: press s then 3 for In progress.
         </p>
       </div>

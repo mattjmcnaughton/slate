@@ -34,15 +34,15 @@ function GhostRow({ ghost, task }: { ghost: Ghost; task: Task | undefined }) {
       title="A later run of a repeating task. Opens the task."
       className="flex min-h-[40px] w-full items-center gap-2.5 border-b border-dashed border-line px-4 text-left opacity-55 hover:opacity-80 desk:min-h-[34px] desk:px-5"
     >
-      <span className="hidden w-[52px] shrink-0 text-[12px] tabular-nums text-ink3 desk:block">
+      <span className="hidden w-[52px] shrink-0 text-meta tabular-nums text-ink3 desk:block">
         {task?.key}
       </span>
       <span className="hidden w-[14px] desk:block" />
       <span className="h-[14px] w-[14px] shrink-0 rounded-full border border-dashed border-ink3" />
-      <span className="min-w-0 flex-1 truncate text-[14px] italic text-ink2 desk:text-[13.5px]">
+      <span className="min-w-0 flex-1 truncate text-body italic text-ink2 desk:text-ui">
         {task?.title ?? "Repeating task"}
       </span>
-      <span className="inline-flex items-center gap-1 text-[12px] text-ink3">
+      <span className="inline-flex items-center gap-1 text-meta text-ink3">
         <IconRepeat size={12} />
         {task?.recurrence?.text ?? "repeats"}
       </span>
