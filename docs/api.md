@@ -80,7 +80,7 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | Method | Path | Summary |
 | --- | --- | --- |
 | GET | `/api/agents` | Background agents and their modes |
-| PATCH | `/api/agents/{key}` | Change a background agent's mode |
+| PATCH | `/api/agents/{key}` | Change a background agent's mode or when it runs |
 | POST | `/api/agents/{key}/run` | Run a background agent now |
 
 ## Comments

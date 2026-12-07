@@ -5,6 +5,7 @@ import { formatRelative } from "../lib/dates";
 import { later } from "../lib/later";
 import { findTask, qk, useAgents, usePendingActions } from "../lib/queries";
 import { useUI } from "../stores/ui";
+import { Markdown } from "./Markdown";
 import { StatusIcon } from "./icons";
 
 const NAMES: Record<string, string> = {
@@ -13,6 +14,7 @@ const NAMES: Record<string, string> = {
   duplicates: "Duplicate detection",
   triage: "Triage",
   categorize: "Categorize",
+  cleanup: "Clean up",
 };
 
 /** Who made a change: the chat agent, an MCP client, or a background agent by name. */
@@ -147,7 +149,8 @@ export function ProposalCard({
   const name = useAgentName();
   const merge = isMerge(p);
   const pending = p.status === "pending";
-  const changes = p.changes ?? [];
+  const body = p.changes?.find((c) => c.field === "description");
+  const changes = (p.changes ?? []).filter((c) => c !== body);
 
   return (
     <article
@@ -194,7 +197,12 @@ export function ProposalCard({
                 ))}
               </dl>
             )}
-            {p.task_id && changes.length === 0 && (
+            {body?.to && (
+              <div className="md ml-[22px] mt-1.5 max-h-[240px] overflow-y-auto rounded-md border border-line bg-bg/60 px-3 py-2 text-ui">
+                <Markdown plain>{body.to}</Markdown>
+              </div>
+            )}
+            {p.task_id && changes.length === 0 && !body && (
               <p className="pl-[22px] text-ui text-ink2">{p.summary}</p>
             )}
           </>

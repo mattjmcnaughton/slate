@@ -14,7 +14,7 @@ import {
   ApiError,
   type Area,
   type BackgroundAgent,
-  type BackgroundMode,
+  type BackgroundAgentPatch,
   type ItemTypeOut,
   type ItemTypePatch,
   type Label,
@@ -727,13 +727,13 @@ export const useAgents = () =>
 export function usePatchAgent() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ key, mode }: { key: string; mode: BackgroundMode }) =>
-      api.patchAgent(key, { mode }),
-    onMutate: async ({ key, mode }) => {
+    mutationFn: ({ key, ...body }: { key: string } & BackgroundAgentPatch) =>
+      api.patchAgent(key, body),
+    onMutate: async ({ key, ...body }) => {
       await qc.cancelQueries({ queryKey: qk.agents });
       const prev = qc.getQueryData<BackgroundAgent[]>(qk.agents);
       qc.setQueryData<BackgroundAgent[]>(qk.agents, (old) =>
-        old?.map((a) => (a.key === key ? { ...a, mode } : a)),
+        old?.map((a) => (a.key === key ? { ...a, ...body } : a)),
       );
       return { prev };
     },
@@ -768,8 +768,9 @@ export function useRunAgent() {
 export const usePendingChanges = () =>
   useQuery({ queryKey: qk.pending, queryFn: () => api.pendingChanges("all") });
 
-export const BACKGROUND = new Set(["duplicates", "triage", "categorize"]);
-export const isBackground = (p: Pick<PendingChange, "origin">) => BACKGROUND.has(p.origin);
+/** Every origin but the chat agent and MCP clients is a background agent's key. */
+export const isBackground = (p: Pick<PendingChange, "origin">) =>
+  p.origin !== "agent" && p.origin !== "mcp";
 
 /** Background-agent proposals waiting for you. */
 export function useQueue(): PendingChange[] {

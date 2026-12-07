@@ -82,7 +82,7 @@ class PendingChangeOut(BaseModel):
     tool: str = Field(description="The catalog tool that will run, such as save_tasks.")
     origin: str = Field(
         description="agent (the sidebar), mcp, or a background agent's key "
-        "(duplicates, triage, categorize)."
+        "(duplicates, triage, categorize, cleanup)."
     )
     status: PendingStatus
     summary: str
@@ -392,12 +392,18 @@ class BackgroundAgentOut(BaseModel):
     does: str
     runs: str
     mode: Literal["propose", "auto", "autonomous"]
+    trigger: Literal["save", "schedule"] = Field(
+        description="save: shortly after you change items. schedule: once a day at hour."
+    )
+    hour: int = Field(description="Hour of the day (0-23, workspace time zone) for schedule.")
     budget: dict[str, int] = Field(description="Model calls today: {used, cap}.")
     last_run_at: str | None
 
 
 class BackgroundAgentPatch(BaseModel):
-    mode: Literal["propose", "auto", "autonomous"]
+    mode: Literal["propose", "auto", "autonomous"] | None = None
+    trigger: Literal["save", "schedule"] | None = None
+    hour: int | None = Field(default=None, ge=0, le=23)
 
 
 @router.get(
@@ -418,17 +424,24 @@ async def list_background_agents(user: BrowserUserDep, container: ContainerDep) 
     tags=["background agents"],
     response_model=BackgroundAgentOut,
     responses={**ERRORS, 404: {"description": "No such agent"}},
-    summary="Change a background agent's mode",
+    summary="Change a background agent's mode or when it runs",
 )
 async def patch_background_agent(
-    key: str, body: BackgroundAgentPatch, user: BrowserUserDep, container: ContainerDep
+    key: str,
+    body: BackgroundAgentPatch,
+    request: Request,
+    user: BrowserUserDep,
+    container: ContainerDep,
 ) -> dict:
     from slate.services import background
 
     try:
-        await background.set_mode(container, user.workspace_id, key, body.mode)
+        await background.configure(
+            container, user.workspace_id, key, mode=body.mode, trigger=body.trigger, hour=body.hour
+        )
     except KeyError as e:
         raise HTTPException(404, "No such agent") from e
+    await request.app.state.background.refresh(user.workspace_id)
     agents = await background.list_agents(container, user.workspace_id)
     return next(a for a in agents if a["key"] == key)
 

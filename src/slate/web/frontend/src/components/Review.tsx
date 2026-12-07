@@ -28,7 +28,7 @@ export const AGENT_MODES: { value: BackgroundMode; label: string; does: string }
   {
     value: "auto",
     label: "Auto-apply",
-    does: "Applies changes that are easy to undo, such as labels, projects, and dates. Merges and deletes still wait for you.",
+    does: "Applies changes that are easy to undo, such as labels, projects, and dates. Merges, rewrites, and deletes still wait for you.",
   },
   {
     value: "autonomous",

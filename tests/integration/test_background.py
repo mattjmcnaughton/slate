@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from slate.clock import FixedClock
 from slate.services import background
-from slate.services.background import Suggestion, similar
+from slate.services.background import Suggestion, next_run, similar
 from tests.integration.test_api import _client, _container, _sign_in
 from tests.integration.test_model_keys import SECRET, provider, save_key
 
@@ -241,3 +243,117 @@ def test_voice_memos_turn_into_text_and_empty_ones_are_refused():
     empty = {"audio": ("memo.webm", b"", "audio/webm")}
     assert c.post("/api/agent/transcribe", files=empty).status_code == 422
     assert _app().post("/api/agent/transcribe", files=files).status_code == 409
+
+
+BRAIN_DUMP = (
+    "thinking we should redo the garden this spring maybe raised beds near the fence "
+    "ask Sam about cedar vs pine also drip irrigation?? and move the compost"
+)
+NOTE = (
+    "Redo the garden this spring.\n\n## Ideas\n- Raised beds near the fence\n"
+    "- Drip irrigation\n- Move the compost\n\n## Open questions\n- Cedar or pine? Ask Sam."
+)
+
+
+@pytest.fixture
+def fake_cleanup(monkeypatch):
+    calls: list[str] = []
+
+    def install(make):
+        async def restructure(config, context):
+            calls.append(context)
+            return make()
+
+        monkeypatch.setattr(background, "restructure", restructure)
+        return calls
+
+    return install
+
+
+def test_cleanup_proposes_a_structured_note_and_asks_again_only_after_an_edit(fake_cleanup):
+    c, clock = _app_with_clock()
+    cleanup = next(a for a in c.get("/api/agents").json() if a["key"] == "cleanup")
+    assert (cleanup["mode"], cleanup["trigger"]) == ("propose", "save")
+    dump = _add(c, "garden", description=BRAIN_DUMP)
+    short = _add(c, "Buy oat milk")
+    calls = fake_cleanup(
+        lambda: [
+            background.Rewrite(
+                ref=dump["key"], title="Garden redo", body=NOTE, kind="note", reason="A brain dump."
+            ),
+        ]
+    )
+    # Auto-apply still asks before rewriting someone's words.
+    c.patch("/api/agents/cleanup", json={"mode": "auto"})
+    assert c.post("/api/agents/cleanup/run").json() == {"proposed": 1, "applied": 0}
+    # Short items are not free text worth a model call.
+    assert dump["key"] in calls[0] and BRAIN_DUMP in calls[0] and short["key"] not in calls[0]
+    assert "note (not actionable)" in calls[0]
+    [p] = _changes(c, "pending")
+    assert (p["origin"], p["reason"]) == ("cleanup", "A brain dump.")
+    assert {ch["field"]: (ch["from"], ch["to"]) for ch in p["changes"]} == {
+        "title": ("garden", "Garden redo"),
+        "description": (BRAIN_DUMP, NOTE),
+        "kind": ("Task", "Note"),
+    }
+    c.post(f"/api/pending-changes/{p['id']}/apply", json={})
+    item = c.get(f"/api/tasks/{dump['id']}").json()
+    assert (item["title"], item["description"], item["kind"]) == ("Garden redo", NOTE, "note")
+
+    # Already handled: no model call until the owner saves the item again.
+    assert c.post("/api/agents/cleanup/run").json() == {"proposed": 0, "applied": 0}
+    assert len(calls) == 1
+    clock.advance(minutes=5)
+    c.patch(f"/api/tasks/{dump['id']}", json={"description": NOTE + " also a pond maybe"})
+    c.post("/api/agents/cleanup/run")
+    assert len(calls) == 2 and dump["key"] in calls[1] and short["key"] not in calls[1]
+
+
+def test_autonomous_cleanup_rewrites_and_undo_restores_the_words(fake_cleanup):
+    c, _ = _app_with_clock()
+    dump = _add(c, "garden", description=BRAIN_DUMP)
+    fake_cleanup(
+        lambda: [background.Rewrite(ref=dump["key"], title="Garden redo", body=NOTE, reason="R.")]
+    )
+    c.patch("/api/agents/cleanup", json={"mode": "autonomous"})
+    assert c.post("/api/agents/cleanup/run").json() == {"proposed": 0, "applied": 1}
+    assert c.get(f"/api/tasks/{dump['id']}").json()["description"] == NOTE
+    [p] = _changes(c, "applied")
+    c.post(f"/api/pending-changes/{p['id']}/undo")
+    back = c.get(f"/api/tasks/{dump['id']}").json()
+    assert (back["title"], back["description"], back["kind"]) == ("garden", BRAIN_DUMP, "task")
+
+
+def test_next_run_counts_local_hours_across_a_clock_change():
+    ny = "America/New_York"
+    sat_9am_edt = datetime(2026, 10, 31, 13, 0, tzinfo=UTC)  # New York falls back Nov 1
+    assert next_run(sat_9am_edt, 10, ny) == datetime(2026, 10, 31, 14, 0, tzinfo=UTC)
+    assert next_run(sat_9am_edt, 8, ny) == datetime(2026, 11, 1, 13, 0, tzinfo=UTC)
+    # At the hour itself, the next run is a day later: 9 AM EST, 25 hours on.
+    assert next_run(sat_9am_edt, 9, ny) == datetime(2026, 11, 1, 14, 0, tzinfo=UTC)
+
+
+def test_a_scheduled_agent_runs_at_its_hour_and_not_after_saves():
+    c = _app()
+    clock = c.app.state.container.clock
+    runner = c.app.state.background
+    _add(c, "Renew passport")
+    _add(c, "renew the passport")
+    a = c.patch("/api/agents/duplicates", json={"trigger": "schedule", "hour": 13}).json()
+    assert (a["trigger"], a["hour"], a["runs"]) == ("schedule", 13, "Daily at 1 PM")
+    [(due, _, _)] = runner.due.values()
+    assert due == datetime(2026, 11, 21, 18, 0, tzinfo=UTC)  # 1 PM today in New York
+
+    c.portal.call(runner.run_changed)
+    c.portal.call(runner.run_due)
+    assert _changes(c) == []
+    clock.advance(hours=4)
+    c.portal.call(runner.run_due)
+    assert [p["origin"] for p in _changes(c, "pending")] == ["duplicates"]
+    [(due, _, _)] = runner.due.values()
+    assert due == datetime(2026, 11, 22, 18, 0, tzinfo=UTC)
+
+    # Back on save: off the schedule, and the next save runs it.
+    c.patch("/api/agents/duplicates", json={"trigger": "save"})
+    assert runner.due == {}
+    assert c.patch("/api/agents/duplicates", json={"hour": 24}).status_code == 422
