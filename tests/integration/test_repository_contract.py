@@ -313,3 +313,30 @@ async def test_engine_recovers_when_server_drops_idle_connection():
     finally:
         await engine.dispose()
         await killer.dispose()
+
+
+@pytest.mark.parametrize("backend", [b for b in BACKENDS if b != "memory"])
+async def test_migrations_match_the_models(backend, tmp_path):
+    """Alembic finds nothing to change after upgrading to head, on SQLite and Postgres."""
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+
+    url = (
+        f"sqlite+aiosqlite:///{tmp_path / 'drift.db'}"
+        if backend == "sqlite"
+        else os.environ["TEST_POSTGRES_URL"]
+    )
+    engine = make_engine(url)
+    try:
+        if backend == "postgres":
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.drop_all)
+                await conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
+        await run_migrations(engine)
+        async with engine.connect() as conn:
+            diff = await conn.run_sync(
+                lambda c: compare_metadata(MigrationContext.configure(c), Base.metadata)
+            )
+        assert diff == []
+    finally:
+        await engine.dispose()
