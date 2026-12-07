@@ -254,19 +254,17 @@ export const IconUndo = (p: IconProps) => (
 export const IconColumns = (p: IconProps) => <Icon {...p} d="M2.5 3.5h11v9h-11zM7 3.5v9" />;
 export const IconArrowRight = (p: IconProps) => <Icon {...p} d="M3 8h10M9.5 4.5L13 8l-3.5 3.5" />;
 
-/** The Slate mark: a slate tile with the agent's marigold caret on it. */
+/**
+ * The Slate mark: your line in chalk, with the agent's marigold caret after it.
+ * public/favicon.svg and the app icons draw the same shapes in fixed colors.
+ */
 export function Mark({ size = 22 }: { size?: number }) {
   return (
-    <span
-      className="inline-flex shrink-0 items-center justify-center rounded-md bg-slate"
-      style={{ width: size, height: size }}
-      aria-hidden
-    >
-      <span
-        className="rounded-[1.5px] bg-accent"
-        style={{ width: Math.round(size * 0.2), height: Math.round(size * 0.5) }}
-      />
-    </span>
+    <svg width={size} height={size} viewBox="0 0 32 32" className="shrink-0" aria-hidden>
+      <rect width="32" height="32" rx="7.5" className="fill-slate" />
+      <rect x="6.5" y="14.5" width="12" height="3" rx="1.5" className="fill-chalk" />
+      <rect x="20.5" y="8.5" width="5" height="15" rx="1.2" className="fill-accent" />
+    </svg>
   );
 }
 
