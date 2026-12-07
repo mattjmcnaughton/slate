@@ -118,7 +118,7 @@ function MetaSheet() {
   const t = (n: number) => data?.find((x) => x.id === tid(n));
   if (!data || !today) return null;
   const row = (label: string, node: React.ReactNode) => (
-    <div className="flex items-center gap-4 text-[13px]">
+    <div className="flex items-center gap-4 text-ui">
       <span className="w-40 text-ink3">{label}</span>
       {node}
     </div>

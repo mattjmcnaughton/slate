@@ -29,7 +29,7 @@ function Pending() {
               for (const p of open)
                 if (p.tool !== "delete_task") apply.mutate({ id: p.id, input: applyInput(p) });
             }}
-            className="mt-3 h-8 rounded-md bg-accent px-3 text-[13px] text-white dark:text-bg"
+            className="mt-3 h-8 rounded-md bg-ink px-3 text-ui text-panel"
           >
             Apply all except deletes
           </button>
@@ -44,7 +44,7 @@ function Pending() {
         ))}
         {recent.length > 0 && (
           <>
-            <div className="mt-6 text-[12px] font-medium text-ink3">Recently resolved</div>
+            <div className="mt-6 text-meta font-medium text-ink3">Recently resolved</div>
             {recent.map((p) => (
               <PendingCard key={p.id} change={p} />
             ))}

@@ -236,7 +236,7 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
         id: "keys",
         group: "Commands",
         label: "Keyboard shortcuts",
-        icon: <span className="text-[12px]">?</span>,
+        icon: <span className="text-meta">?</span>,
         keys: "?",
         run: () => useUI.getState().setShortcuts(true),
       },
@@ -308,7 +308,7 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
 
   let lastGroup = "";
   return (
-    <div className="fixed inset-0 z-50 flex justify-center bg-ink/20 px-3 pt-[12vh] desk:pt-[14vh]">
+    <div className="fixed inset-0 z-50 flex justify-center bg-scrim px-3 pt-[12vh] desk:pt-[14vh]">
       <button
         type="button"
         aria-label="Close"
@@ -342,7 +342,7 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
             placeholder={
               mode === "search" ? "Search tasks and projects" : "Type a command or search"
             }
-            className="h-12 flex-1 text-[15px] outline-none"
+            className="h-12 flex-1 text-body outline-none"
           />
           <kbd className="kbd">Esc</kbd>
         </div>
@@ -353,7 +353,7 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
           className="scroll-thin overflow-y-auto py-1.5"
         >
           {entries.length === 0 && (
-            <div className="px-4 py-6 text-center text-[13px] text-ink3">
+            <div className="px-4 py-6 text-center text-ui text-ink3">
               {q
                 ? search.isFetching
                   ? "Searching…"
@@ -367,7 +367,7 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
             return (
               <div key={e.id}>
                 {header && (
-                  <div className="px-4 pb-1 pt-2 text-[11.5px] font-medium text-ink3">{header}</div>
+                  <div className="px-4 pb-1 pt-2 text-meta font-medium text-ink3">{header}</div>
                 )}
                 <div
                   role="option"
@@ -376,13 +376,13 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
                   onMouseMove={() => i !== at && setAt(i)}
                   onClick={() => run(e)}
                   onKeyDown={() => {}}
-                  className={`mx-1.5 flex h-9 cursor-default items-center gap-3 rounded-md px-2.5 text-[13.5px] ${
+                  className={`mx-1.5 flex h-9 cursor-default items-center gap-3 rounded-md px-2.5 text-ui ${
                     i === at ? "bg-hover text-ink" : "text-ink2"
                   }`}
                 >
                   <span className="flex w-4 justify-center">{e.icon}</span>
                   <span className="min-w-0 flex-1 truncate">{e.label}</span>
-                  {e.hint && <span className="shrink-0 text-[12px] text-ink3">{e.hint}</span>}
+                  {e.hint && <span className="shrink-0 text-meta text-ink3">{e.hint}</span>}
                   {e.keys && (
                     <span className="flex shrink-0 gap-1">
                       {keyLabels(e.keys).map((k, j) => (
