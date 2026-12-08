@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, api } from "../lib/api";
 import { formatDue, formatTime } from "../lib/dates";
+import { sendOnEnter } from "../lib/composerKeys";
 import { keyLabels } from "../lib/keys";
 import { useGo, usePath } from "../lib/nav";
 import {
@@ -358,14 +359,14 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
               }
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+              // Cmd/Ctrl+Enter files the line as typed; otherwise the shared composer keys.
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 addAsTyped();
-              } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                send();
               } else if (e.key === "Escape") {
                 e.currentTarget.blur();
+              } else {
+                sendOnEnter(e, send);
               }
             }}
             className={`relative block w-full resize-none bg-transparent text-transparent caret-[rgb(var(--accent))] outline-none placeholder:text-chalk2 ${field}`}
