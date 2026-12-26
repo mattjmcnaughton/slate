@@ -5,6 +5,8 @@ Rules the app relies on (decided in the v1 scope):
 - FIXED: completing a run moves the task to the first occurrence strictly after
   both the current due date and today. Missed runs are skipped, not replayed.
 - AFTER_COMPLETION: the next date is the completion date plus one interval.
+- Lapsing (habits): a run not done by its date is missed, and the task moves to
+  the first run on or after today (``lapse``).
 - When the series has ended (UNTIL passed or COUNT used up), ``next_due``
   returns None and the app marks the task done for good.
 
@@ -233,6 +235,32 @@ def occurrences(rec: Recurrence, *, start: date, end: date) -> list[date]:
         return []
     found = _series(rec, start).between(_midnight(start), _midnight(end), inc=True)
     return [d.date() for d in found]
+
+
+def lapse(
+    rec: Recurrence, *, current_due: date, today: date, completed_runs: int = 0
+) -> tuple[list[date], date | None]:
+    """The runs missed before ``today`` and the date the series moves to.
+
+    For a run due ``current_due`` that was not done. FIXED: the current due date
+    plus every occurrence after it and before today are missed, and the next due
+    is the first occurrence on or after today. AFTER_COMPLETION: the series keeps
+    its spacing, stepping one interval from the missed date until it reaches
+    today. The next date is None when the series has ended.
+    """
+    if current_due >= today:
+        return [], current_due
+    if rec.mode is RecurrenceMode.AFTER_COMPLETION:
+        parts = _parts(rec.rrule)
+        until = _until(parts)
+        missed: list[date] = []
+        day = current_due
+        while day < today and (until is None or day <= until):
+            missed.append(day)
+            day = _step(parts, day)
+        return missed, day if _within_bounds(parts, day, completed_runs) else None
+    later = occurrences(rec, start=current_due + timedelta(days=1), end=today - timedelta(days=1))
+    return [current_due, *later], first_on_or_after(rec, today)
 
 
 def first_on_or_after(rec: Recurrence, day: date) -> date | None:

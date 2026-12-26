@@ -97,6 +97,7 @@ class TaskRow(Out):
         default=None,
         description="agent:<id> (an agent in get_overview's agents) or user:<id> (the person).",
     )
+    source_note_id: UUID | None = None
 
 
 class CommentRow(Out):
@@ -235,6 +236,11 @@ class TaskFields(In):
         max_length=120,
         description="Who works on it: 'me' (the agent you act as), 'owner' (the person), an "
         "agent's id or exact name from get_overview's agents, or 'none' to unassign.",
+    )
+    source_note_id: UUID | None = Field(
+        default=None,
+        description="New tasks only: the note (non-actionable item) this task is made from. "
+        "The note stays; both are linked.",
     )
     source_text: str | None = Field(
         default=None,

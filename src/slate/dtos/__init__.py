@@ -229,6 +229,10 @@ class LabelOut(Model):
 # --- item types ------------------------------------------------------------------
 
 KIND_KEY = r"^[a-z][a-z0-9_-]{0,39}$"
+LAPSE_MISSED = (
+    "Missed days lapse: a repeating item's runs not done by their date are logged as "
+    "missed and it moves to today, instead of staying overdue. Habits have it on."
+)
 
 
 class ItemTypeIn(Model):
@@ -241,6 +245,7 @@ class ItemTypeIn(Model):
     actionable: bool = Field(
         default=True, description="Actionable types have a status, due date, priority, and repeat."
     )
+    lapse_missed: bool = Field(default=False, description=LAPSE_MISSED)
     position: int = 0
 
 
@@ -248,6 +253,7 @@ class ItemTypePatch(Model):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = Field(default=None, max_length=2000)
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    lapse_missed: bool | None = Field(default=None, description=LAPSE_MISSED)
     position: int | None = None
 
 
@@ -258,6 +264,7 @@ class ItemTypeOut(Model):
     description: str
     color: str
     actionable: bool
+    lapse_missed: bool
     position: int
 
 
@@ -293,6 +300,10 @@ class TaskIn(Model):
         "Overrides due_date and due_time.",
     )
     assignee: AssigneeIn | None = None
+    source_note_id: UUID | None = Field(
+        default=None,
+        description="The note (a non-actionable item) this task is made from; both get linked.",
+    )
 
 
 class TaskPatch(Model):
@@ -321,6 +332,18 @@ class TaskPatch(Model):
     assignee: AssigneeIn | None = Field(default=None, description="Send null to unassign.")
 
 
+class TaskLinkOut(Model):
+    id: UUID
+    key: str
+    title: str
+    status: TaskStatus
+
+
+class StreakOut(Model):
+    current: int = Field(description="Runs done in a row, back from the latest; a miss resets it.")
+    best: int
+
+
 class TaskOut(Model):
     id: UUID
     number: int
@@ -344,6 +367,17 @@ class TaskOut(Model):
     comment_count: int = 0
     subtask_count: int = 0
     open_subtask_count: int = 0
+    source_note_id: UUID | None = None
+    source_note: TaskLinkOut | None = Field(
+        default=None, description="The note this was made from. Single-task responses only."
+    )
+    tasks_from_note: list[TaskLinkOut] = Field(
+        default=[], description="For a note: tasks made from it. Single-task responses only."
+    )
+    streak: StreakOut | None = Field(
+        default=None,
+        description="For a repeating item of a lapse type (a habit). Single-task responses only.",
+    )
     created_at: datetime
     updated_at: datetime
 

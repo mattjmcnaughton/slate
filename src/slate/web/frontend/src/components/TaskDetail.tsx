@@ -1,13 +1,14 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useTaskActions } from "../lib/actions";
 import { describeActivity } from "../lib/activity";
-import type { Activity, Comment, Task } from "../lib/api";
+import type { Activity, Comment, Task, TaskLink } from "../lib/api";
 import { formatDue, formatRelative, formatTime } from "../lib/dates";
 import { keyLabels } from "../lib/keys";
 import {
   useActivity,
   useCommentMutations,
   useComments,
+  useCreateTask,
   useItemTypes,
   useLookups,
   usePatchTask,
@@ -28,6 +29,8 @@ import {
   IconCalendar,
   IconClose,
   IconInbox,
+  IconNote,
+  IconPlus,
   IconRepeat,
   IconTrash,
   PriorityIcon,
@@ -167,6 +170,8 @@ function DeleteButton({ task }: { task: Task }) {
 
 function DetailBody({ task }: { task: Task }) {
   const toggle = useToggleComplete();
+  const types = useItemTypes().data ?? [];
+  const isNote = types.find((t) => t.key === task.kind)?.actionable === false;
   return (
     <div className="px-5 pt-4 desk:px-6">
       <div className="flex items-start gap-3">
@@ -181,7 +186,13 @@ function DetailBody({ task }: { task: Task }) {
         <Title task={task} />
       </div>
       <Properties task={task} />
+      {isNote && (
+        <div className="mt-3">
+          <MakeTaskButton note={task} />
+        </div>
+      )}
       <Description task={task} />
+      {isNote && <TasksFromNote links={task.tasks_from_note ?? []} />}
       {!task.parent_id && <Subtasks task={task} />}
       <Timeline task={task} />
     </div>
@@ -384,7 +395,87 @@ function Properties({ task }: { task: Task }) {
           />
         </PropRow>
       )}
+      {task.source_note && (
+        <PropRow label="From note">
+          <button
+            type="button"
+            onClick={() => useUI.getState().openDetail(task.source_note?.id as string)}
+            className="inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-ui text-ink hover:bg-hover"
+          >
+            <IconNote size={14} className="shrink-0 text-ink3" />
+            <span className="truncate">{task.source_note.title}</span>
+          </button>
+        </PropRow>
+      )}
     </div>
+  );
+}
+
+/** "12 days in a row" for a daily habit, "12 in a row" for other rhythms. */
+export function streakText(task: Pick<Task, "streak" | "recurrence">): string | null {
+  const s = task.streak;
+  if (!s) return null;
+  const daily = /^FREQ=DAILY(;INTERVAL=1)?$/.test(task.recurrence?.rrule ?? "");
+  const unit = daily ? (s.current === 1 ? " day" : " days") : "";
+  const now = s.current ? `${s.current}${unit} in a row` : "No streak yet";
+  return s.best > s.current ? `${now} · best ${s.best}` : now;
+}
+
+/** On a note: make an actionable item from it and open it. The note stays where it is. */
+export function MakeTaskButton({ note }: { note: Task }) {
+  const create = useCreateTask();
+  return (
+    <button
+      type="button"
+      className="btn btn-sm"
+      disabled={create.isPending}
+      onClick={() =>
+        create.mutate(
+          {
+            title: note.title,
+            kind: "task",
+            source_note_id: note.id,
+            project_id: note.project_id,
+            area_id: note.area_id,
+          },
+          { onSuccess: (made) => useUI.getState().openDetail(made.id) },
+        )
+      }
+    >
+      <IconPlus size={13} />
+      Make a task
+    </button>
+  );
+}
+
+export function TasksFromNote({ links }: { links: TaskLink[] }) {
+  if (!links.length) return null;
+  return (
+    <section className="mt-6">
+      <h3 className="mb-1 text-ui font-semibold">Tasks from this note</h3>
+      <div className="overflow-hidden rounded-md border border-line">
+        {links.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => useUI.getState().openDetail(t.id)}
+            className="flex h-row w-full items-center gap-2.5 border-b border-line px-3 text-left text-ui last:border-b-0 hover:bg-hover"
+          >
+            <StatusIcon status={t.status} />
+            <span className="w-[52px] shrink-0 text-meta tabular-nums text-ink3">{t.key}</span>
+            <span
+              className={`min-w-0 flex-1 truncate ${
+                t.status === "done" || t.status === "canceled"
+                  ? "text-ink3 line-through"
+                  : "text-ink"
+              }`}
+            >
+              {t.title}
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -439,7 +530,9 @@ function RepeatField({ task, onClear }: { task: Task; onClear: () => void }) {
       </button>
       {task.recurrence && (
         <>
-          <span className="text-meta text-ink3">{task.completed_runs} done</span>
+          <span className="text-meta tabular-nums text-ink3">
+            {streakText(task) ?? `${task.completed_runs} done`}
+          </span>
           <button
             type="button"
             onClick={onClear}

@@ -11,6 +11,7 @@ from slate.scheduling.parser import parse_quick_add, parse_schedule
 from slate.scheduling.recurrence import (
     describe,
     first_on_or_after,
+    lapse,
     next_due,
     occurrences,
 )
@@ -38,6 +39,7 @@ __all__ = [
     "TokenKind",
     "describe",
     "first_on_or_after",
+    "lapse",
     "next_due",
     "occurrences",
     "parse_quick_add",

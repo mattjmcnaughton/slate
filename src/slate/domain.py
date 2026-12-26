@@ -106,7 +106,8 @@ class ItemType:
     ``key`` is a stable slug that items refer to; ``name`` and ``description``
     can change. The description tells the agent what belongs in this type.
     Actionable types have a status, due date, priority, and repeat; the others
-    (notes) only have a title, body, labels, and a place.
+    (notes) only have a title, body, labels, and a place. With ``lapse_missed``
+    (habits), a repeating item's missed runs lapse instead of staying overdue.
     """
 
     key: str
@@ -114,6 +115,7 @@ class ItemType:
     description: str = ""
     color: str = "#6b7280"
     actionable: bool = True
+    lapse_missed: bool = False
     position: int = 0
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
@@ -141,6 +143,18 @@ def default_item_types() -> list[ItemType]:
             color="#b7791f",
             actionable=False,
             position=1,
+        ),
+        ItemType(
+            key="habit",
+            name="Habit",
+            description=(
+                "Something done regularly to build a routine, such as stretching, reading, "
+                "or a daily walk. It repeats; a missed day lapses instead of piling up as "
+                "overdue, and done days build a streak."
+            ),
+            color="#1f7880",
+            lapse_missed=True,
+            position=2,
         ),
     ]
 
@@ -175,6 +189,7 @@ class Task:
     assignee_user_id: UUID | None = None
     assignee_agent_id: UUID | None = None
     position: int = 0
+    source_note_id: UUID | None = None  # the note this was made from
     number: int | None = None  # per workspace; the key is SLT-<number>
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
@@ -209,9 +224,10 @@ class Comment:
 class Activity:
     """One entry in a task's history.
 
-    ``kind`` is one of: created, updated, status, completed_run, completed,
-    reopened, commented, assigned, unassigned. ``data`` holds kind-specific
-    details, such as ``{"field": "due_date", "from": "2026-11-20", "to": "2026-11-21"}``.
+    ``kind`` is one of: created, updated, status, completed_run, missed_run,
+    completed, reopened, commented, assigned, unassigned, made_task (on a note),
+    made_from_note. ``data`` holds kind-specific details, such as
+    ``{"field": "due_date", "from": "2026-11-20", "to": "2026-11-21"}``.
     When an agent made the change, ``data["via"]`` says which kind (``agent`` for
     the sidebar, ``mcp``, or a background agent's key) and ``data["agent_id"]``
     names the MCP client's ``Agent``.

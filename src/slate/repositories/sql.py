@@ -83,7 +83,7 @@ _SIMPLE = {
     "item_types": (
         ItemTypeRow,
         ItemType,
-        ("key", "name", "description", "color", "actionable", "position"),
+        ("key", "name", "description", "color", "actionable", "lapse_missed", "position"),
     ),
     "comments": (CommentRow, Comment, ("task_id", "body", "via", "agent_id")),
     "agents": (AgentRow, Agent, ("name", "client_id")),
@@ -141,6 +141,7 @@ def _task_to_entity(row: TaskRow, label_ids: list[UUID]) -> Task:
         assignee_user_id=row.assignee_user_id,
         assignee_agent_id=row.assignee_agent_id,
         position=row.position,
+        source_note_id=row.source_note_id,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -162,6 +163,7 @@ def _fill_task_row(row: TaskRow, t: Task) -> None:
         "assignee_user_id",
         "assignee_agent_id",
         "position",
+        "source_note_id",
     ):
         setattr(row, f, getattr(t, f))
     row.status = str(t.status)
@@ -430,6 +432,13 @@ class SqlTaskRepository(_Owned):
             )
         ).scalars()
         ids = [id, *child_ids]
+        # Tasks made from a deleted note stay; their link is cleared here rather
+        # than by the foreign key (a composite SET NULL would null workspace_id).
+        await self.s.execute(
+            update(TaskRow)
+            .where(TaskRow.workspace_id == self.ws, TaskRow.source_note_id.in_(ids))
+            .values(source_note_id=None)
+        )
         for model in (TaskLabelRow, CommentRow, ActivityRow):
             await self.s.execute(
                 delete(model).where(model.workspace_id == self.ws, model.task_id.in_(ids))
