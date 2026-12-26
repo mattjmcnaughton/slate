@@ -770,7 +770,7 @@ function GeneralTab() {
           </Row>
           <Row
             label="API keys"
-            hint="For agents and scripts: send Authorization: Bearer <key>. Keys act as you, in your workspace."
+            hint="For agents and scripts: send Authorization: Bearer <key>. Keys act as you, in your workspace. Apps such as claude.ai can instead sign in at /mcp; they appear here as OAuth."
           >
             <ApiKeys />
           </Row>
@@ -919,8 +919,13 @@ function ApiKeys() {
         <ul className="divide-y divide-line rounded-md border border-line">
           {live.map((k) => (
             <li key={k.id} className="flex items-center gap-3 px-3 py-2 text-ui">
-              <span className="flex-1 truncate">{k.name}</span>
-              <span className="chip">{k.kind === "rest" ? "REST" : "MCP"}</span>
+              <span className="min-w-0 flex-1 truncate">
+                {k.name}
+                {k.client_id && <span className="text-ink3"> · {new URL(k.client_id).host}</span>}
+              </span>
+              <span className="chip" title={k.client_id ? "Connected by signing in" : undefined}>
+                {k.client_id ? "OAuth" : k.kind === "rest" ? "REST" : "MCP"}
+              </span>
               <span className="w-28 text-meta text-ink3">
                 {k.last_used_at ? `used ${formatShort(k.last_used_at.slice(0, 10))}` : "never used"}
               </span>
@@ -929,7 +934,7 @@ function ApiKeys() {
                 onClick={() => revoke.mutate(k.id)}
                 className="text-meta text-ink3 hover:text-red-500"
               >
-                Revoke
+                {k.client_id ? "Disconnect" : "Revoke"}
               </button>
             </li>
           ))}

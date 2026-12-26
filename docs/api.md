@@ -12,8 +12,9 @@ routes also accept keys such as `SLT-12`. Another workspace's id answers 404.
 effect on the next request. Keys cannot manage keys, change settings, change the
 assistant, or apply Pending changes: those need a browser session.
 
-**MCP.** AI clients (Claude Code, Codex, Amp) connect to `/mcp` (Streamable HTTP)
-with an **MCP** key. MCP keys work only there, and REST keys are refused there.
+**MCP.** AI clients connect to `/mcp` (Streamable HTTP) by signing in with OAuth
+(claude.ai, the Claude apps, Claude Code) or with an **MCP** key. Both work only
+there, and REST keys are refused there.
 The MCP tools are the same 13 the sidebar assistant uses.
 
 **Agent mode.** Writes from the assistant and MCP clients follow your workspace's
@@ -114,6 +115,13 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | POST | `/api/labels` | Create Label |
 | PATCH | `/api/labels/{label_id}` | Patch Label |
 | DELETE | `/api/labels/{label_id}` | Delete Label |
+
+## Mcp oauth
+
+| Method | Path | Summary |
+| --- | --- | --- |
+| GET | `/api/oauth/consent` | Get Consent: The pending connection request this browser started, for the /connect page. |
+| POST | `/api/oauth/consent` | Answer Consent: Approve (a one-time code) or deny; the browser then goes back to the client. |
 
 ## Pending changes
 

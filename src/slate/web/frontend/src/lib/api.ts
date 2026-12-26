@@ -278,6 +278,22 @@ export interface ApiKey {
   created_at: string;
   last_used_at: string | null;
   revoked_at: string | null;
+  /** Set on an OAuth connection: the MCP client's metadata URL. */
+  client_id?: string | null;
+}
+
+/** A pending OAuth request from an MCP client, answered on /connect. */
+export interface ConsentRequest {
+  id: string;
+  client_name: string;
+  client_id: string;
+  client_host: string;
+  redirect_host: string;
+  /** Every redirect goes to this device, so any local program could use this name. */
+  loopback_only: boolean;
+  account_name: string;
+  account_email: string | null;
+  expires_at: string;
 }
 
 /** Returned once, at creation: `secret` is never shown again. */
@@ -520,6 +536,9 @@ export const api = {
   createApiKey: (body: { name: string; kind?: ApiKeyKind }) =>
     post<ApiKeyCreated>("/api/api-keys", body),
   revokeApiKey: (id: string) => del(`/api/api-keys/${id}`),
+  consent: () => get<ConsentRequest>("/api/oauth/consent"),
+  answerConsent: (id: string, approve: boolean) =>
+    post<{ redirect_to: string }>("/api/oauth/consent", { id, approve }),
 
   agentSettings: () => get<AgentSettings>("/api/agent/settings"),
   patchAgentSettings: (body: Partial<Pick<AgentSettings, "enabled" | "mode" | "instructions">>) =>

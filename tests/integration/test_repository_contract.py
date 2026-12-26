@@ -7,7 +7,7 @@ TEST_POSTGRES_URL is set (for example postgresql+asyncpg://localhost/slate_test)
 from __future__ import annotations
 
 import os
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy.exc import IntegrityError
@@ -16,10 +16,13 @@ from slate.clock import FixedClock
 from slate.db import make_engine, make_sessionmaker, run_migrations
 from slate.domain import (
     Account,
+    ApiKey,
+    ApiKeyKind,
     Area,
     Comment,
     ItemType,
     Label,
+    OAuthCode,
     Project,
     Task,
     TaskFilter,
@@ -366,3 +369,65 @@ async def test_item_types(raw_factory):
     async with raw_factory(ws_b) as uow:
         assert await uow.item_types.get_by_key("habit") is None
         assert [t.key for t in await uow.item_types.list()] == ["task", "note"]
+
+
+async def test_oauth_codes_redeem_once_and_refresh_tokens_rotate_once(raw_factory):
+    """The single-use guarantees of OAuth rest on these two conditional writes."""
+    ws = await new_workspace(raw_factory, "oauth")
+    async with raw_factory() as uow:
+        user_id = (await uow.workspaces.get(ws)).owner_id
+        code = await uow.oauth_codes.add(
+            OAuthCode(
+                "c1",
+                user_id,
+                ws,
+                "https://app/cimd",
+                "App",
+                "http://127.0.0.1/cb",
+                "x" * 43,
+                NOW + timedelta(seconds=60),
+            )
+        )
+        key = await uow.api_keys.add(
+            ApiKey(
+                user_id,
+                ws,
+                "App",
+                "a1",
+                ApiKeyKind.MCP,
+                client_id="https://app/cimd",
+                expires_at=NOW + timedelta(hours=1),
+                refresh_digest="r1",
+                refresh_expires_at=NOW + timedelta(days=30),
+            )
+        )
+        await uow.commit()
+    async with raw_factory() as uow:
+        assert (await uow.oauth_codes.redeem("c1", NOW)).used_at == NOW
+        assert await uow.oauth_codes.redeem("c1", NOW) is None
+        await uow.oauth_codes.link(code.id, key.id)
+        assert await uow.oauth_codes.count_since(user_id, NOW - timedelta(hours=1)) == 1
+        await uow.commit()
+    async with raw_factory() as uow:
+        assert (await uow.oauth_codes.get_by_digest("c1")).api_key_id == key.id
+        args = {
+            "digest": "a2",
+            "new_refresh_digest": "r2",
+            "expires_at": NOW,
+            "refresh_expires_at": NOW + timedelta(days=30),
+        }
+        assert await uow.api_keys.rotate("r1", "https://other/cimd", NOW, **args) is None
+        rotated = await uow.api_keys.rotate("r1", "https://app/cimd", NOW, **args)
+        assert (rotated.digest, rotated.refresh_digest, rotated.previous_refresh_digest) == (
+            "a2",
+            "r2",
+            "r1",
+        )
+        assert await uow.api_keys.rotate("r1", "https://app/cimd", NOW, **args) is None
+        await uow.commit()
+    async with raw_factory() as uow:
+        assert (await uow.api_keys.get_by_digest("a2")).client_id == "https://app/cimd"
+        await uow.api_keys.revoke_by_previous_refresh("r1", NOW)
+        await uow.commit()
+    async with raw_factory() as uow:
+        assert (await uow.api_keys.get_by_digest("a2")).revoked_at == NOW

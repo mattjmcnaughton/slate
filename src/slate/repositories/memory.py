@@ -25,6 +25,7 @@ from slate.domain import (
     ItemType,
     Label,
     ModelKey,
+    OAuthCode,
     PendingChange,
     PendingStatus,
     Project,
@@ -37,6 +38,7 @@ from slate.repositories.base import NotFoundError
 from slate.repositories.filtering import matches, sort_tasks
 
 if TYPE_CHECKING:
+    from datetime import datetime
     from uuid import UUID
 
     from slate.clock import Clock
@@ -392,8 +394,76 @@ class MemoryApiKeyRepository:
     async def update(self, key: ApiKey) -> ApiKey:
         if key.id not in self.rows:
             raise NotFoundError(f"api key {key.id}")
-        self.rows[key.id] = copy.deepcopy(key)
-        return copy.deepcopy(key)
+        stored = self.rows[key.id]
+        stored.name, stored.last_used_at, stored.revoked_at = (
+            key.name,
+            key.last_used_at,
+            key.revoked_at,
+        )
+        return copy.deepcopy(stored)
+
+    async def rotate(
+        self,
+        refresh_digest: str,
+        client_id: str,
+        now: datetime,
+        *,
+        digest: str,
+        new_refresh_digest: str,
+        expires_at: datetime,
+        refresh_expires_at: datetime,
+    ) -> ApiKey | None:
+        for k in self.rows.values():
+            if (
+                k.refresh_digest == refresh_digest
+                and k.client_id == client_id
+                and k.revoked_at is None
+                and k.refresh_expires_at is not None
+                and k.refresh_expires_at > now
+            ):
+                k.digest, k.expires_at = digest, expires_at
+                k.previous_refresh_digest = refresh_digest
+                k.refresh_digest, k.refresh_expires_at = new_refresh_digest, refresh_expires_at
+                return copy.deepcopy(k)
+        return None
+
+    async def revoke_by_previous_refresh(self, refresh_digest: str, now: datetime) -> None:
+        for k in self.rows.values():
+            if k.previous_refresh_digest == refresh_digest and k.revoked_at is None:
+                k.revoked_at = now
+
+
+class MemoryOAuthCodeRepository:
+    def __init__(self, db: MemoryDatabase, clock: Clock) -> None:
+        self.rows: dict[UUID, OAuthCode] = db.table("oauth_codes")
+        self.clock = clock
+
+    async def add(self, code: OAuthCode) -> OAuthCode:
+        c = copy.deepcopy(code)
+        c.created_at = c.created_at or self.clock.now()
+        self.rows[c.id] = c
+        return copy.deepcopy(c)
+
+    async def redeem(self, code_digest: str, now: datetime) -> OAuthCode | None:
+        for c in self.rows.values():
+            if c.code_digest == code_digest and c.used_at is None and c.expires_at > now:
+                c.used_at = now
+                return copy.deepcopy(c)
+        return None
+
+    async def get_by_digest(self, code_digest: str) -> OAuthCode | None:
+        found = next((c for c in self.rows.values() if c.code_digest == code_digest), None)
+        return copy.deepcopy(found)
+
+    async def count_since(self, user_id: UUID, since: datetime) -> int:
+        return sum(
+            1
+            for c in self.rows.values()
+            if c.user_id == user_id and c.created_at is not None and c.created_at > since
+        )
+
+    async def link(self, code_id: UUID, api_key_id: UUID) -> None:
+        self.rows[code_id].api_key_id = api_key_id
 
 
 class MemoryModelKeyRepository:
@@ -424,6 +494,7 @@ class MemoryUnitOfWork:
         self.workspaces = MemoryWorkspaceRepository(db, clock)
         self.api_keys = MemoryApiKeyRepository(db, clock)
         self.model_keys = MemoryModelKeyRepository(db, clock)
+        self.oauth_codes = MemoryOAuthCodeRepository(db, clock)
         self.areas = MemoryAreaRepository(db, clock, workspace_id)
         self.projects = MemoryProjectRepository(db, clock, workspace_id)
         self.labels = MemoryLabelRepository(db, clock, workspace_id)

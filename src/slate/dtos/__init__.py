@@ -33,7 +33,7 @@ class ApiKeyIn(Model):
     name: str = Field(min_length=1, max_length=120)
     kind: ApiKeyKind = Field(
         default=ApiKeyKind.REST,
-        description="rest works on /api; mcp is reserved for a future /mcp endpoint.",
+        description="rest works on /api; mcp works only at /mcp.",
     )
 
 
@@ -44,10 +44,37 @@ class ApiKeyOut(Model):
     created_at: datetime
     last_used_at: datetime | None
     revoked_at: datetime | None
+    client_id: str | None = Field(
+        default=None,
+        description="Set on an OAuth connection: the MCP client's metadata URL.",
+    )
 
 
 class ApiKeyCreated(ApiKeyOut):
     secret: str = Field(description="Shown once. Send as Authorization: Bearer <secret>.")
+
+
+class ConsentOut(Model):
+    """A pending OAuth request from an MCP client, for the /connect page."""
+
+    id: str
+    client_name: str
+    client_id: str
+    client_host: str
+    redirect_host: str
+    loopback_only: bool
+    account_name: str
+    account_email: str | None
+    expires_at: datetime
+
+
+class ConsentIn(Model):
+    id: str
+    approve: bool
+
+
+class ConsentResult(Model):
+    redirect_to: str = Field(description="Where the browser goes next: back to the client.")
 
 
 class SettingsOut(Model):

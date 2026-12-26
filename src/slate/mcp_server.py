@@ -1,9 +1,12 @@
-"""MCP at /mcp: the agent tool catalog over Streamable HTTP, for mcp API keys only.
+"""MCP at /mcp: the agent tool catalog over Streamable HTTP, for mcp keys only.
 
-Clients send ``Authorization: Bearer <mcp key>``. The key is checked against the
-database on every request, so revoking it takes effect on the next call. REST
-keys and browser sessions are refused here, and /api refuses mcp keys, so an
-MCP client cannot use REST to get around the workspace's Agent mode.
+Clients send ``Authorization: Bearer <token>``: an MCP key made in Settings, or the
+access token of an OAuth connection (``services/oauth.py``), which is an mcp key
+too. Either is checked against the database on every request, so revoking takes
+effect on the next call. REST keys and browser sessions are refused here, and
+/api refuses mcp keys, so an MCP client cannot use REST to get around the
+workspace's Agent mode. Every 401 points the client at Slate's OAuth metadata
+(RFC 9728), which is how claude.ai and Claude Code find the sign-in.
 """
 
 from __future__ import annotations
@@ -37,7 +40,7 @@ if TYPE_CHECKING:
 
 INSTRUCTIONS = """\
 Slate is a task manager. These tools read and change the tasks, projects, areas, \
-and labels in the workspace of the person who created your API key.
+and labels in the workspace of the person who connected you.
 
 - Call get_overview first: it has today's date, the ids you need, and the Agent mode.
 - get_overview's how_i_work is the person's own description of how they triage, \
@@ -54,7 +57,7 @@ approval. You cannot apply pending changes or change settings.
 
 
 class KeyVerifier(TokenVerifier):
-    """Accepts only live mcp-kind API keys."""
+    """Accepts only live mcp-kind keys, including OAuth connections."""
 
     def __init__(self, container: Container) -> None:
         super().__init__()
@@ -103,7 +106,7 @@ class CatalogMCPTool(Tool):
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
         token = get_access_token()
         if token is None:
-            raise MCPToolError("unauthorized: Send an MCP API key.")
+            raise MCPToolError("unauthorized: Sign in with OAuth or send an MCP key.")
         claims = token.claims
         user = User(
             id=UUID(claims["user_id"]),
@@ -143,16 +146,39 @@ def create_mcp_server(container: Container) -> FastMCP:
 
 
 class _NoStore:
-    def __init__(self, app: Any) -> None:
-        self.app = app
+    """Keeps caches off protocol responses, and makes every 401 an OAuth discovery
+    challenge for this origin (RFC 9728 §5.1), as accanto does."""
+
+    def __init__(self, app: Any, container: Container) -> None:
+        self.app, self.container = app, container
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        from starlette.requests import Request
+
+        from slate.deps import public_base
+        from slate.services.oauth import SCOPE
+
+        request = Request(scope)
+        has_token = "authorization" in request.headers
+
         async def no_store(message: dict) -> None:
             if message["type"] == "http.response.start":
+                status = message["status"]
+                replaced = {b"cache-control"} | ({b"www-authenticate"} if status == 401 else set())
                 headers = [
-                    (k, v) for k, v in message.get("headers", []) if k.lower() != b"cache-control"
+                    (k, v) for k, v in message.get("headers", []) if k.lower() not in replaced
                 ]
-                message = {**message, "headers": [*headers, (b"cache-control", b"no-store")]}
+                headers.append((b"cache-control", b"no-store"))
+                if status == 401:
+                    base = public_base(request, self.container)
+                    params = [
+                        f'resource_metadata="{base}/.well-known/oauth-protected-resource/mcp"',
+                        f'scope="{SCOPE}"',
+                    ]
+                    if has_token:
+                        params.insert(0, 'error="invalid_token"')
+                    headers.append((b"www-authenticate", ("Bearer " + ", ".join(params)).encode()))
+                message = {**message, "headers": headers}
             await send(message)
 
         await self.app(scope, receive, no_store)
@@ -163,5 +189,5 @@ def create_mcp_app(container: Container) -> Any:
     app = create_mcp_server(container).http_app(
         path="/mcp", stateless_http=True, json_response=True
     )
-    app.add_middleware(_NoStore)
+    app.add_middleware(_NoStore, container=container)
     return app

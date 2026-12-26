@@ -21,6 +21,7 @@ from slate.auth import (
 )
 from slate.clock import Clock, FixedClock, SystemClock
 from slate.repositories.memory import MemoryUnitOfWorkFactory
+from slate.services.oauth import HttpMetadataFetcher, MetadataFetcher
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -51,6 +52,8 @@ class Container:
     # Where the provider sends the browser after sign-out; must be one of its
     # Allowed Logout URLs. "" means this request's own base URL.
     public_url: str = ""
+    # Fetches MCP clients' OAuth metadata documents (services/oauth.py); tests fake it.
+    oauth_clients: MetadataFetcher = field(default_factory=HttpMetadataFetcher)
     # Run in order at startup (migrations, seeding); each gets the container.
     startup: list[Callable[[Container], Awaitable[None]]] = field(default_factory=list)
     shutdown: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
@@ -109,6 +112,8 @@ def build_container(settings: Settings) -> Container:
             clock=clock,
             uow_factory=uow_factory,
             authenticator=DevAuthenticator(),
+            # Signs the parked OAuth request for MCP clients (routers/oauth.py).
+            signer=URLSafeTimedSerializer(__import__("secrets").token_urlsafe(48)),
             startup=startup,
             shutdown=shutdown,
             secure_cookies=False,

@@ -1,15 +1,57 @@
 # Connecting AI clients over MCP
 
 Slate serves its agent tools at `https://slate.mattjmcnaughton.com/mcp`
-(Streamable HTTP, stateless). Create an **MCP** key in Settings → API keys; it
-works only at `/mcp`, and REST keys are refused there. Revoking the key stops the
-client on its next call.
+(Streamable HTTP, stateless). A client connects in one of two ways:
 
+- **Sign in with OAuth.** Give the client the URL alone. It finds Slate's OAuth
+  server from the 401, opens Slate's approval page (`/connect`), and you sign in
+  and **Approve**. Works for claude.ai and the Claude apps, Claude Code, and Amp.
+  The connection is listed in Settings → API keys as **OAuth**; **Disconnect**
+  stops it on its next call. A connection unused for 30 days ends on its own.
+- **An MCP key.** Create an **MCP** key in Settings → API keys and send it as
+  `Authorization: Bearer <key>`, for clients without OAuth or for scripts.
+
+Both work only at `/mcp`: REST keys are refused there, and `/api` refuses them.
 Writes follow your workspace's Agent mode (Settings → Assistant): in `suggest`
 they become Pending changes you apply in Slate; in `apply` they run at once.
-Deletes always wait for you. No key can apply Pending changes or change settings.
+Deletes always wait for you. No key or connection can apply Pending changes or
+change settings.
+
+## How OAuth works
+
+Slate is its own OAuth 2.1 authorization server for `/mcp`, the same design as
+aleph and koach (koach ADR 0011); the code is `services/oauth.py` and
+`routers/oauth.py`.
+
+- Discovery: `/.well-known/oauth-protected-resource` (RFC 9728, also under
+  `/mcp`) and `/.well-known/oauth-authorization-server` (RFC 8414). Every 401
+  from `/mcp` names the first in `WWW-Authenticate`.
+- Clients identify themselves with a Client ID Metadata Document: the
+  `client_id` is an HTTPS URL Slate fetches (public addresses only, 5 KB, 5 s, no
+  redirects). There is no dynamic client registration.
+- Authorization code with PKCE (S256 only), public clients, one scope `mcp`.
+  Loopback redirect URIs may use any port. Requests last 10 minutes, codes 60
+  seconds and work once; at most 10 approvals an hour.
+- A connection is an `mcp` row in `api_keys` with the client's ID. Access tokens
+  last an hour; refresh tokens rotate on each use and last 30 days from the last
+  one. A replayed refresh token or code revokes the connection. Only SHA-256
+  digests are stored.
+
+## claude.ai and the Claude apps
+
+Settings → Connectors → Add custom connector, with
+`https://slate.mattjmcnaughton.com/mcp`. The Claude phone app then uses it from
+the same account.
 
 ## Claude Code
+
+With OAuth, add the URL, then run `/mcp` in Claude Code to sign in:
+
+```sh
+claude mcp add --transport http slate https://slate.mattjmcnaughton.com/mcp
+```
+
+With a key:
 
 ```sh
 claude mcp add --transport http slate https://slate.mattjmcnaughton.com/mcp \
@@ -28,7 +70,8 @@ bearer_token_env_var = "SLATE_MCP_KEY"
 
 ## Amp
 
-In Amp settings (`amp.mcpServers`):
+Add the URL with no header to sign in with OAuth, or, with a key, in Amp
+settings (`amp.mcpServers`):
 
 ```json
 "slate": {

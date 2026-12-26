@@ -346,6 +346,31 @@ class ApiKey:
     created_at: datetime | None = None
     last_used_at: datetime | None = None
     revoked_at: datetime | None = None
+    # Set only on an OAuth connection (services/oauth.py): an mcp key an MCP client
+    # got by signing in. ``digest`` is its access token's; the refresh token rotates.
+    client_id: str | None = None  # the client's metadata document URL
+    expires_at: datetime | None = None  # the access token's
+    refresh_digest: str | None = None
+    previous_refresh_digest: str | None = None
+    refresh_expires_at: datetime | None = None
+
+
+@dataclass
+class OAuthCode:
+    """An approved OAuth authorization request: a one-time code, stored as its digest."""
+
+    code_digest: str
+    user_id: UUID
+    workspace_id: UUID
+    client_id: str
+    client_name: str
+    redirect_uri: str
+    code_challenge: str
+    expires_at: datetime
+    used_at: datetime | None = None
+    api_key_id: UUID | None = None  # the connection it created
+    id: UUID = field(default_factory=new_id)
+    created_at: datetime | None = None
 
 
 @dataclass(frozen=True)
