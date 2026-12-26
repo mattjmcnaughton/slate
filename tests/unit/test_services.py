@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from slate.clock import FixedClock
-from slate.domain import Area, Project, Task, TaskStatus, Workspace, new_id
+from slate.domain import Area, Project, Task, TaskFilter, TaskStatus, Workspace, new_id
 from slate.repositories.memory import MemoryUnitOfWorkFactory
 from slate.scheduling import Recurrence, RecurrenceMode
 from slate.services.agenda import build_agenda, project_progress
@@ -113,3 +113,177 @@ async def test_notes_have_no_schedule_and_a_task_becoming_a_note_drops_it(svc):
     assert (note.kind, note.due_date, note.recurrence, note.priority) == ("note", None, None, 0)
     with pytest.raises(ValidationError):
         await svc.update(t.id, {"priority": 1})
+
+
+async def test_an_item_has_at_most_one_assignee_and_assigning_is_logged(svc):
+    from slate.domain import Agent
+
+    owner = (await svc.uow.workspaces.get(svc.uow.workspace_id)).owner_id
+    bot = await svc.uow.agents.add(Agent(name="Claude Code"))
+    t = await svc.create(Task(title="Fix the bug", assignee_agent_id=bot.id))
+    with pytest.raises(ValidationError):
+        await svc.update(t.id, {"assignee_user_id": owner})  # the agent is still set
+    with pytest.raises(ValidationError):
+        await svc.update(t.id, {"assignee_agent_id": new_id()})  # no such agent
+    with pytest.raises(ValidationError):
+        await svc.update(t.id, {"assignee_agent_id": None, "assignee_user_id": new_id()})
+    svc.via, svc.agent_id = "mcp", bot.id
+    moved = await svc.update(t.id, {"assignee_agent_id": None, "assignee_user_id": owner})
+    assert (moved.assignee_user_id, moved.assignee_agent_id) == (owner, None)
+    svc.via = svc.agent_id = None
+    await svc.update(t.id, {"assignee_user_id": None})
+    log = [(a.kind, a.data) for a in await svc.uow.activity.list_for_task(t.id)]
+    assert log == [
+        ("created", {}),
+        ("assigned", {"to": f"agent:{bot.id}"}),
+        (
+            "assigned",
+            {
+                "to": f"user:{owner}",
+                "from": f"agent:{bot.id}",
+                "via": "mcp",
+                "agent_id": str(bot.id),
+            },
+        ),
+        ("unassigned", {"from": f"user:{owner}"}),
+    ]
+
+
+async def test_comments_record_the_agent_that_wrote_them(svc):
+    from slate.domain import Agent
+
+    bot = await svc.uow.agents.add(Agent(name="Claude Code"))
+    t = await svc.create(Task(title="Fix the bug"))
+    mine = await svc.add_comment(t.id, "Looks done")
+    svc.via, svc.agent_id = "mcp", bot.id
+    theirs = await svc.add_comment(t.id, "Fixed in abc123")
+    assert (mine.via, mine.agent_id) == (None, None)
+    assert (theirs.via, theirs.agent_id) == ("mcp", bot.id)
+
+
+# --- habits: missed runs lapse ----------------------------------------------------
+
+
+async def _missed(svc, task_id):
+    return [a.data for a in await svc.uow.activity.list_for_task(task_id) if a.kind == "missed_run"]
+
+
+async def test_daily_habit_missed_for_three_days_rolls_to_today(svc):
+    t = await svc.create(
+        Task(title="Stretch", kind="habit", due_date=date(2026, 11, 18), recurrence=DAILY)
+    )
+    ag = await build_agenda(svc.uow, date(2026, 11, 21), date(2026, 11, 21), date(2026, 11, 23))
+    assert ag.overdue == []
+    assert [x.title for x in ag.days[0].tasks] == ["Stretch"]
+    assert (await svc.get(t.id)).due_date == date(2026, 11, 21)
+    assert await _missed(svc, t.id) == [
+        {"due": "2026-11-18"},
+        {"due": "2026-11-19"},
+        {"due": "2026-11-20", "next": "2026-11-21"},
+    ]
+    # Reading again changes nothing.
+    await svc.list(TaskFilter())
+    assert len(await _missed(svc, t.id)) == 3
+    # Today's run can still be done, and the habit moves on to tomorrow.
+    done = await svc.complete(t.id)
+    assert done.due_date == date(2026, 11, 22) and done.status == TaskStatus.TODO
+    assert await svc.streak(done) == (1, 1)
+
+
+async def test_fixed_habit_lapses_to_the_next_run_on_or_after_today(svc):
+    rec = Recurrence("FREQ=WEEKLY;BYDAY=MO,TH", RecurrenceMode.FIXED, date(2026, 11, 2))
+    t = await svc.create(
+        Task(title="Gym", kind="habit", due_date=date(2026, 11, 16), recurrence=rec)
+    )
+    # Missed Mon 16 and Thu 19; Saturday the 21st is not a run, so it moves to Mon 23.
+    assert (await svc.get(t.id)).due_date == date(2026, 11, 23)
+    assert [m["due"] for m in await _missed(svc, t.id)] == ["2026-11-16", "2026-11-19"]
+
+
+async def test_after_completion_habit_keeps_its_spacing_when_it_lapses(svc):
+    rec = Recurrence("FREQ=DAILY;INTERVAL=3", RecurrenceMode.AFTER_COMPLETION, date(2026, 11, 1))
+    t = await svc.create(
+        Task(title="Run", kind="habit", due_date=date(2026, 11, 15), recurrence=rec)
+    )
+    assert [x.title for x in await svc.list(TaskFilter(due_after=date(2026, 11, 21)))] == ["Run"]
+    assert (await svc.get(t.id)).due_date == date(2026, 11, 21)
+    assert [m["due"] for m in await _missed(svc, t.id)] == ["2026-11-15", "2026-11-18"]
+    # Completing counts from today, as after-completion rules do.
+    assert (await svc.complete(t.id)).due_date == date(2026, 11, 24)
+
+
+async def test_repeating_task_of_a_type_without_lapse_stays_overdue(svc):
+    t = await svc.create(Task(title="Water plants", due_date=date(2026, 11, 18), recurrence=DAILY))
+    ag = await build_agenda(svc.uow, date(2026, 11, 21), date(2026, 11, 21), date(2026, 11, 21))
+    assert [x.title for x in ag.overdue] == ["Water plants"]
+    assert (await svc.get(t.id)).due_date == date(2026, 11, 18)
+    assert await _missed(svc, t.id) == []
+    assert await svc.streak(t) is None
+
+
+async def test_many_missed_runs_are_logged_as_one_entry(svc):
+    rec = Recurrence("FREQ=DAILY", RecurrenceMode.FIXED, date(2026, 10, 1))
+    t = await svc.create(
+        Task(title="Read", kind="habit", due_date=date(2026, 10, 22), recurrence=rec)
+    )
+    await svc.list(TaskFilter())
+    assert await _missed(svc, t.id) == [
+        {"due": "2026-10-22", "through": "2026-11-20", "count": 30, "next": "2026-11-21"}
+    ]
+
+
+async def test_turning_lapse_on_for_a_type_lapses_its_items(svc):
+    t = await svc.create(Task(title="Floss", due_date=date(2026, 11, 20), recurrence=DAILY))
+    task_type = await svc.uow.item_types.get_by_key("task")
+    task_type.lapse_missed = True
+    await svc.uow.item_types.update(task_type)
+    assert (await svc.get(t.id)).due_date == date(2026, 11, 21)
+
+
+async def test_streak_breaks_on_a_missed_run_but_not_on_today(svc, clock):
+    t = await svc.create(
+        Task(title="Stretch", kind="habit", due_date=date(2026, 11, 21), recurrence=DAILY)
+    )
+    await svc.complete(t.id)  # Sat 21
+    clock.advance(days=1)
+    await svc.complete(t.id)  # Sun 22
+    clock.advance(days=1)
+    # Mon 23 is due today and not done yet: the streak still stands.
+    assert await svc.streak(await svc.get(t.id)) == (2, 2)
+    clock.advance(days=1)
+    # Tue 24: Monday lapsed.
+    assert await svc.streak(await svc.get(t.id)) == (0, 2)
+    await svc.complete(t.id)  # Tue 24
+    assert await svc.streak(await svc.get(t.id)) == (1, 2)
+    for _ in range(2):
+        clock.advance(days=1)
+        await svc.complete(t.id)
+    assert await svc.streak(await svc.get(t.id)) == (3, 3)
+
+
+# --- notes: tasks made from a note ----------------------------------------------------
+
+
+async def test_task_made_from_a_note_links_both_ways(svc):
+    note = await svc.create(Task(title="Stoic ideas", kind="note"))
+    task = await svc.create(Task(title="Read Seneca", source_note_id=note.id))
+    assert task.source_note_id == note.id
+    kinds = {a.kind: a.data for a in await svc.uow.activity.list_for_task(task.id)}
+    assert kinds["made_from_note"] == {"note_id": str(note.id), "key": f"SLT-{note.number}"}
+    kinds = {a.kind: a.data for a in await svc.uow.activity.list_for_task(note.id)}
+    assert kinds["made_task"] == {"task_id": str(task.id), "key": f"SLT-{task.number}"}
+
+    await svc.delete(note.id)
+    kept = await svc.get(task.id)
+    assert kept.title == "Read Seneca" and kept.source_note_id is None
+
+
+async def test_only_a_note_in_this_workspace_can_be_a_source(clock):
+    factory = MemoryUnitOfWorkFactory(clock)
+    mine, other = [await factory().workspaces.add(Workspace(owner_id=new_id())) for _ in "ab"]
+    svc = TaskService(factory(mine.id), clock)
+    theirs = await TaskService(factory(other.id), clock).create(Task(title="Note", kind="note"))
+    actionable = await svc.create(Task(title="A task"))
+    for source in (actionable.id, theirs.id, new_id()):
+        with pytest.raises(ValidationError):
+            await svc.create(Task(title="x", source_note_id=source))

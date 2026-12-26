@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Self
 from slate.domain import (
     Account,
     Activity,
+    Agent,
     AgentMessage,
     AgentMode,
     ApiKey,
@@ -180,6 +181,30 @@ class MemoryItemTypeRepository(_Repo[ItemType]):
         await super().delete(id)
 
 
+class MemoryAgentRepository(_Repo[Agent]):
+    name = "agents"
+
+    def _client_taken(self, e: Agent) -> bool:
+        return e.client_id is not None and any(
+            a.client_id == e.client_id and a.id != e.id for a in self.mine(self.name)
+        )
+
+    def _before_add(self, e: Any) -> None:
+        if self._client_taken(e):
+            raise ValueError("an agent already has this client_id")
+
+    async def update(self, entity: Agent) -> Agent:
+        if self._client_taken(entity):
+            raise ValueError("an agent already has this client_id")
+        return await super().update(entity)
+
+    async def get_by_client_id(self, client_id: str) -> Agent | None:
+        return next((a for a in self._all() if a.client_id == client_id), None)
+
+    async def list(self) -> builtins.list[Agent]:
+        return sorted(self._all(), key=lambda a: (a.created_at, a.id))
+
+
 class MemoryTaskRepository(_Repo[Task]):
     name = "tasks"
 
@@ -208,6 +233,9 @@ class MemoryTaskRepository(_Repo[Task]):
 
     async def delete(self, id: UUID) -> None:
         await super().delete(id)
+        for row in self.mine(self.name):
+            if row.source_note_id == id:
+                row.source_note_id = None
         for child in [t.id for t in self.mine(self.name) if t.parent_id == id]:
             await self.delete(child)
         for name in ("comments", "activity"):
@@ -400,6 +428,7 @@ class MemoryApiKeyRepository:
             key.last_used_at,
             key.revoked_at,
         )
+        stored.agent_id = key.agent_id
         return copy.deepcopy(stored)
 
     async def rotate(
@@ -499,6 +528,7 @@ class MemoryUnitOfWork:
         self.projects = MemoryProjectRepository(db, clock, workspace_id)
         self.labels = MemoryLabelRepository(db, clock, workspace_id)
         self.item_types = MemoryItemTypeRepository(db, clock, workspace_id)
+        self.agents = MemoryAgentRepository(db, clock, workspace_id)
         self.tasks = MemoryTaskRepository(db, clock, workspace_id)
         self.comments = MemoryCommentRepository(db, clock, workspace_id)
         self.activity = MemoryActivityRepository(db, clock, workspace_id)

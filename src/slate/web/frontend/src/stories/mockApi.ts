@@ -15,12 +15,14 @@ import type {
   FieldChange,
   ItemTypeOut,
   Label,
+  McpAgent,
   ModelKeyView,
   ParseResult,
   PendingChange,
   Project,
   Recurrence,
   Task,
+  TaskLink,
   TaskStatus,
   Token,
 } from "../lib/api";
@@ -40,6 +42,7 @@ interface Db {
   conversation: AgentMessage[];
   itemTypes: ItemTypeOut[];
   agents: BackgroundAgent[];
+  mcpAgents: McpAgent[];
   apiKeys: ApiKey[];
   seq: number;
 }
@@ -52,6 +55,13 @@ export const pid = (n: number) => uuid(2, n);
 export const aid = (n: number) => uuid(3, n);
 export const lid = (n: number) => uuid(4, n);
 const oid = (n: number) => uuid(5, n);
+/** Named MCP agents: mid(1) is Claude Code. */
+export const mid = (n: number) => uuid(10, n);
+/** The signed-in person's id (GET /api/me). */
+export const ME = "matt";
+const claude = { kind: "agent" as const, id: mid(1), name: "Claude Code" };
+const amp = { kind: "agent" as const, id: mid(3), name: "Amp" };
+const matt = { kind: "user" as const, id: ME, name: "Matt" };
 
 function localToday(): string {
   const d = new Date();
@@ -92,6 +102,7 @@ function task(id: number, title: string, extra: Partial<Task> = {}): Task {
     comment_count: 0,
     subtask_count: 0,
     open_subtask_count: 0,
+    source_note_id: null,
     created_at: ago(24 * 5 + id),
     updated_at: ago(id),
     ...extra,
@@ -177,7 +188,9 @@ function demo(): Db {
       due_date: d(0),
       due_time: "07:00:00",
       recurrence: rec("FREQ=DAILY", "every day", "07:00:00"),
-      completed_runs: 12,
+      completed_runs: 40,
+      streak: { current: 12, best: 21 },
+      created_at: ago(24 * 60),
     }),
     task(9, "Weekly review", {
       priority: 3,
@@ -209,6 +222,7 @@ function demo(): Db {
       parent_key: "SLT-10",
       due_date: d(1),
       label_ids: [lid(4)],
+      assignee: matt,
     }),
     task(13, "Buy paint and rollers", { project_id: pid(1), due_date: d(-1), label_ids: [lid(1)] }),
     task(14, "Paint the walls", { project_id: pid(1), due_date: d(6) }),
@@ -247,24 +261,40 @@ function demo(): Db {
       due_date: d(1),
       label_ids: [lid(3)],
       comment_count: 1,
+      assignee: matt,
     }),
     task(25, "Headcount request", { project_id: pid(3), priority: 2, due_date: d(4) }),
-    task(26, "Offsite agenda", { project_id: pid(3), due_date: d(8) }),
-    task(27, "Collect team input", { project_id: pid(3), status: "done", completed_at: ago(26) }),
+    // Made from the note "Offsite ideas" (SLT-46).
+    task(26, "Offsite agenda", { project_id: pid(3), due_date: d(8), source_note_id: tid(46) }),
+    task(27, "Collect team input", {
+      project_id: pid(3),
+      status: "done",
+      completed_at: ago(26),
+      source_note_id: tid(46),
+    }),
     task(28, "1:1 with Priya", {
       project_id: pid(3),
       due_date: d(0),
       due_time: "14:30:00",
       label_ids: [lid(2)],
     }),
+    // Agents work their own queue over MCP (see Settings → Agents).
     task(29, "Natural-language parser", {
       project_id: pid(4),
       status: "in_progress",
       priority: 1,
       label_ids: [lid(3)],
+      assignee: claude,
+      description: "Dates and repeats in words: “next fri 5pm”, “every! 3 days”.",
+      created_at: ago(30),
     }),
-    task(30, "Import from Todoist", { project_id: pid(4), due_date: d(7) }),
-    task(31, "Import from Linear", { project_id: pid(4), due_date: d(9) }),
+    task(30, "Import from Todoist", {
+      project_id: pid(4),
+      due_date: d(7),
+      priority: 2,
+      assignee: claude,
+    }),
+    task(31, "Import from Linear", { project_id: pid(4), due_date: d(9), assignee: amp }),
     task(32, "MCP server", { project_id: pid(4), status: "backlog" }),
     task(33, "Deploy to an Amp Box", { project_id: pid(4), status: "done", completed_at: ago(40) }),
     task(34, "Clean out the garage", {
@@ -322,12 +352,20 @@ function demo(): Db {
     [10, "Narrowed to the white zellige or the green subway.", 48],
     [10, "Green subway is 3 weeks out; zellige ships Monday.", 20],
     [24, "Start from last quarter's retro notes.", 6],
-  ].map(([task_id, body, h], i) => ({
+    [29, "Start with dates; repeats can wait.", 26],
+    [
+      29,
+      "Pushed `parser/dates` with weekdays, month names, and times. 214 tests pass. Next: `every!` repeats, which count from completion.",
+      1.5,
+      mid(1),
+    ],
+  ].map(([task_id, body, h, agent], i) => ({
     id: oid(i + 1),
     task_id: tid(task_id as number),
     body: body as string,
     created_at: ago(h as number),
     updated_at: ago(h as number),
+    ...(agent ? { via: "mcp", agent_id: agent as string } : {}),
   }));
   const activity: Activity[] = tasks.map((t) => ({
     id: t.id,
@@ -351,6 +389,59 @@ function demo(): Db {
       data: { field: "priority", from: 3, to: 2 },
       created_at: ago(36),
     },
+    // SLT-29: you hand it to Claude Code, which takes it from there over MCP.
+    {
+      id: oid(102),
+      task_id: tid(29),
+      kind: "assigned",
+      data: { to: `agent:${mid(1)}` },
+      created_at: ago(27),
+    },
+    ...(
+      [
+        [103, "status", { field: "status", from: "todo", to: "in_progress" }, 3],
+        [104, "updated", { field: "label_ids", from: [], to: [lid(3)] }, 2.9],
+        [105, "updated", { field: "description" }, 2],
+      ] as const
+    ).map(([n, kind, data, h]) => ({
+      id: oid(n),
+      task_id: tid(29),
+      kind,
+      data: { ...data, via: "mcp", agent_id: mid(1) },
+      via: "mcp",
+      agent_id: mid(1),
+      created_at: ago(h),
+    })),
+    {
+      id: oid(106),
+      task_id: tid(29),
+      kind: "updated",
+      data: { field: "priority", from: 2, to: 1, via: "triage" },
+      via: "triage",
+      created_at: ago(1),
+    },
+    // Stretch: a missed day 13 days ago broke the streak; 12 done since.
+    {
+      id: oid(102),
+      task_id: tid(8),
+      kind: "missed_run",
+      data: { due: d(-13), next: d(-12) },
+      created_at: ago(24 * 12 + 1),
+    },
+    ...[2, 1].map((n) => ({
+      id: oid(102 + n),
+      task_id: tid(8),
+      kind: "completed_run",
+      data: { due: d(-n), next: d(-n + 1) },
+      created_at: ago(24 * n - 1),
+    })),
+    ...[26, 27].map((n) => ({
+      id: oid(104 + n),
+      task_id: tid(n),
+      kind: "made_from_note",
+      data: { note_id: tid(46), key: "SLT-46" },
+      created_at: ago(24 * 5 + n),
+    })),
   );
   return {
     areas: [
@@ -394,9 +485,76 @@ function demo(): Db {
     ...assistantData(),
     itemTypes: ITEM_TYPES.map((t) => ({ ...t })),
     agents: AGENTS.map((a) => ({ ...a, budget: { ...a.budget } })),
+    mcpAgents: MCP_AGENTS(),
     seq: 1000,
   };
 }
+
+/** Named MCP agents and their connections (an OAuth sign-in or an MCP key). */
+const MCP_AGENTS = (): McpAgent[] => [
+  {
+    id: mid(1),
+    name: "Claude Code",
+    client_id: "https://claude.ai/oauth/claude-code-client-metadata",
+    client_host: "claude.ai",
+    created_at: ago(24 * 9),
+    open_assigned_count: 0,
+    connections: [
+      {
+        id: uuid(6, 3),
+        name: "Claude Code",
+        kind: "oauth",
+        created_at: ago(24 * 2),
+        last_used_at: ago(0.3),
+        revoked_at: null,
+      },
+      {
+        id: uuid(6, 4),
+        name: "Claude Code (old laptop)",
+        kind: "oauth",
+        created_at: ago(24 * 9),
+        last_used_at: ago(24 * 3),
+        revoked_at: ago(24 * 2),
+      },
+    ],
+  },
+  {
+    id: mid(2),
+    name: "Claude Desktop",
+    client_id: null,
+    client_host: null,
+    created_at: ago(24 * 6),
+    open_assigned_count: 0,
+    connections: [
+      {
+        id: uuid(6, 1),
+        name: "Claude Desktop",
+        kind: "manual",
+        created_at: ago(24 * 6),
+        last_used_at: ago(3),
+        revoked_at: null,
+      },
+    ],
+  },
+  {
+    id: mid(3),
+    name: "Amp",
+    client_id: "https://ampcode.com/.well-known/oauth-client",
+    client_host: "ampcode.com",
+    created_at: ago(24),
+    open_assigned_count: 0,
+    connections: [
+      {
+        id: uuid(6, 5),
+        name: "Amp",
+        kind: "oauth",
+        created_at: ago(24),
+        last_used_at: ago(5),
+        revoked_at: null,
+      },
+    ],
+  },
+];
 
 /** A short assistant exchange that drafted changes, plus keys, for the assistant and Settings. */
 function assistantData() {
@@ -433,14 +591,37 @@ function assistantData() {
       tasks: [{ title: "Pick up tile at the hardware store", project_id: pid(1), priority: 2 }],
     }),
     change(3, "delete_task", "Delete SLT-17 “Replace cabinet handles”", { ref: "SLT-17" }),
-    change(
-      4,
-      "save_tasks",
-      "Add 3 tasks to Q1 planning",
-      { tasks: [{}, {}, {}] },
-      "applied",
-      "mcp",
-    ),
+    {
+      ...change(
+        4,
+        "save_tasks",
+        "Add 3 tasks to Q1 planning",
+        { tasks: [{}, {}, {}] },
+        "applied",
+        "mcp",
+      ),
+      agent_id: mid(2),
+    },
+    {
+      ...change(
+        5,
+        "save_tasks",
+        "New task: Parse “every!” repeats that count from completion",
+        {
+          tasks: [
+            {
+              title: "Parse “every!” repeats that count from completion",
+              parent: "SLT-29",
+              assignee: `agent:${mid(1)}`,
+            },
+          ],
+        },
+        "pending",
+        "mcp",
+      ),
+      agent_id: mid(1),
+      created_at: ago(1.4),
+    },
   ];
   const msg = (n: number, role: AgentMessage["role"], content: string, ids: string[] = []) => ({
     id: uuid(8, n),
@@ -467,6 +648,17 @@ function assistantData() {
       created_at: ago(24 * 6),
       last_used_at: ago(3),
       revoked_at: null,
+      agent_id: mid(2),
+    },
+    {
+      id: uuid(6, 3),
+      name: "Claude Code",
+      kind: "mcp",
+      created_at: ago(24 * 2),
+      last_used_at: ago(0.3),
+      revoked_at: null,
+      client_id: "https://claude.ai/oauth/claude-code-client-metadata",
+      agent_id: mid(1),
     },
     {
       id: uuid(6, 2),
@@ -600,6 +792,7 @@ const emptyDb = (): Db => ({
   pending: [],
   conversation: [],
   apiKeys: [],
+  mcpAgents: [],
   itemTypes: ITEM_TYPES.slice(0, 2).map((t) => ({ ...t })),
   agents: AGENTS.map((a) => ({ ...a, budget: { used: 0, cap: a.budget.cap } })),
   seq: 1,
@@ -674,13 +867,20 @@ function projectsWithProgress(): Project[] {
   });
 }
 
+const link = (t: Task): TaskLink => ({ id: t.id, key: t.key, title: t.title, status: t.status });
+
 function withCounts(t: Task): Task {
   const subs = db.tasks.filter((s) => s.parent_id === t.id);
+  const note = t.source_note_id ? db.tasks.find((x) => x.id === t.source_note_id) : undefined;
+  const lapses = db.itemTypes.find((x) => x.key === t.kind)?.lapse_missed && t.recurrence;
   return {
     ...t,
     subtask_count: subs.length,
     open_subtask_count: subs.filter((s) => !closed(s.status)).length,
     comment_count: db.comments.filter((c) => c.task_id === t.id).length,
+    source_note: note ? link(note) : null,
+    tasks_from_note: db.tasks.filter((x) => x.source_note_id === t.id).map(link),
+    streak: lapses ? (t.streak ?? { current: 0, best: 0 }) : null,
   };
 }
 
@@ -723,6 +923,11 @@ function listTasks(q: URLSearchParams): Task[] {
     if (q.get("has_due") === "true" && !t.due_date) return false;
     if (q.get("has_due") === "false" && t.due_date) return false;
     if (q.get("recurring") === "true" && !t.recurrence) return false;
+    const who = q.get("assignee");
+    if (who === "unassigned" && t.assignee) return false;
+    if (who && who !== "unassigned" && `${t.assignee?.kind}:${t.assignee?.id}` !== who) {
+      return false;
+    }
     const text = q.get("q")?.toLowerCase();
     if (text && !t.title.toLowerCase().includes(text)) return false;
     return true;
@@ -874,6 +1079,16 @@ function findTask(ref: string): Task {
   return t;
 }
 
+/** An assignee as the server returns it, with its current name. */
+function assigneeOut(ref: unknown): Task["assignee"] {
+  if (!ref || typeof ref !== "object") return null;
+  const { kind, id } = ref as { kind: "user" | "agent"; id: string };
+  if (kind === "user") return { kind, id, name: "Matt" };
+  const agent = db.mcpAgents.find((a) => a.id === id);
+  if (!agent) throw new Reply(422, { detail: `Unknown agent ${id}` });
+  return { kind, id, name: agent.name };
+}
+
 function save(t: Task, patch: Partial<Task>): Task {
   Object.assign(t, patch, { updated_at: new Date().toISOString() });
   return withCounts(t);
@@ -884,6 +1099,15 @@ function create(fields: Partial<Task> & { title: string }): Task {
   if (t.project_id) t.area_id = null;
   if (t.parent_id) t.parent_key = db.tasks.find((x) => x.id === t.parent_id)?.key ?? null;
   db.tasks.push(t);
+  const now = new Date().toISOString();
+  const log = (task_id: string, kind: string, data: Record<string, unknown> = {}) =>
+    db.activity.push({ id: oid(++db.seq), task_id, kind, data, created_at: now });
+  log(t.id, "created");
+  const note = t.source_note_id ? findTask(t.source_note_id) : undefined;
+  if (note) {
+    log(t.id, "made_from_note", { note_id: note.id, key: note.key });
+    log(note.id, "made_task", { task_id: t.id, key: t.key });
+  }
   return withCounts(t);
 }
 
@@ -896,7 +1120,7 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
   switch (at) {
     case "GET me":
       return {
-        id: "matt",
+        id: ME,
         workspace_id: "ws",
         name: "Matt",
         email: "matt@example.com",
@@ -926,7 +1150,7 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
     case "GET tasks":
       return listTasks(q);
     case "POST tasks":
-      return create(body as unknown as Task);
+      return create({ ...(body as unknown as Task), assignee: assigneeOut(body.assignee) });
     case "POST tasks/:ref": {
       // POST /api/tasks/quick-add
       const p = parse(String(body.text ?? ""));
@@ -961,17 +1185,27 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
       return save(t, {
         ...(rest as Partial<Task>),
         ...(clear_recurrence ? { recurrence: null } : {}),
+        ...("assignee" in body ? { assignee: assigneeOut(body.assignee) } : {}),
       });
     }
-    case "DELETE tasks/:ref":
-      db.tasks = db.tasks.filter((t) => t !== findTask(ref));
+    case "DELETE tasks/:ref": {
+      const gone = findTask(ref);
+      db.tasks = db.tasks.filter((t) => t !== gone);
+      for (const t of db.tasks) if (t.source_note_id === gone.id) t.source_note_id = null;
       return undefined;
+    }
     case "POST tasks/:ref/complete": {
       const t = findTask(ref);
       const s = t.recurrence ? (step(t.recurrence) ?? 30) : null;
+      const current = (t.streak?.current ?? 0) + 1;
+      const streak = { current, best: Math.max(current, t.streak?.best ?? 0) };
       const done =
         s !== null && t.due_date
-          ? save(t, { due_date: addDays(t.due_date, s), completed_runs: t.completed_runs + 1 })
+          ? save(t, {
+              due_date: addDays(t.due_date, s),
+              completed_runs: t.completed_runs + 1,
+              streak,
+            })
           : save(t, { status: "done", completed_at: new Date().toISOString() });
       const open = db.tasks.filter((x) => x.parent_id === t.id && !closed(x.status)).length;
       return { task: done, open_subtasks: open };
@@ -1031,6 +1265,7 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
       const t = {
         id: uuid(9, ++db.seq),
         actionable: true,
+        lapse_missed: false,
         position: db.itemTypes.length,
         description: "",
         color: "#6b7280",
@@ -1092,6 +1327,44 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
     case "POST agent/transcribe":
       if (!modelKey.provider) throw keyRequired();
       return { text: "Pick up the tile samples Saturday and call the plumber about the faucet" };
+    case "GET mcp-agents":
+      return db.mcpAgents.map((a) => ({
+        ...a,
+        open_assigned_count: db.tasks.filter(
+          (t) => t.assignee?.kind === "agent" && t.assignee.id === a.id && !closed(t.status),
+        ).length,
+      }));
+    case "PATCH mcp-agents/:ref": {
+      const a = db.mcpAgents.find((x) => x.id === ref);
+      if (!a) throw new Reply(404, { detail: "agent not found" });
+      a.name = String(body.name);
+      for (const t of db.tasks) if (t.assignee?.id === a.id) t.assignee.name = a.name;
+      return a;
+    }
+    case "PATCH api-keys/:ref": {
+      const k = db.apiKeys.find((x) => x.id === ref);
+      for (const c of db.mcpAgents.flatMap((a) => a.connections)) {
+        if (c.id === ref) c.name = String(body.name);
+      }
+      if (k) k.name = String(body.name);
+      return k ?? { id: ref, name: body.name };
+    }
+    case "GET oauth/:ref":
+      return {
+        id: "req-1",
+        client_name: "Claude Code",
+        client_id: "https://claude.ai/oauth/claude-code-client-metadata",
+        client_host: "claude.ai",
+        redirect_host: "localhost:53682",
+        loopback_only: true,
+        account_name: "Matt",
+        account_email: "matt@example.com",
+        expires_at: new Date(Date.now() + 9 * 60_000).toISOString(),
+        agents: db.mcpAgents.map((a) => ({ id: a.id, name: a.name })),
+        suggested_agent_id: db.mcpAgents.some((a) => a.id === mid(1)) ? mid(1) : null,
+      };
+    case "POST oauth/:ref":
+      return { redirect_to: "#connected" };
     case "GET api-keys":
       return db.apiKeys;
     case "POST api-keys": {
@@ -1160,6 +1433,7 @@ export const ITEM_TYPES: ItemTypeOut[] = [
     description: "Something to do, with an end. Starts with a verb.",
     color: "#2f6fde",
     actionable: true,
+    lapse_missed: false,
     position: 0,
   },
   {
@@ -1170,6 +1444,7 @@ export const ITEM_TYPES: ItemTypeOut[] = [
       "Something to remember, not to do: decisions, ideas, things people said. Never has a date.",
     color: "#b7791f",
     actionable: false,
+    lapse_missed: false,
     position: 1,
   },
   {
@@ -1180,6 +1455,7 @@ export const ITEM_TYPES: ItemTypeOut[] = [
       "Small things I want to do most days, like stretching. Missing one is fine; never mark these overdue.",
     color: "#1f7880",
     actionable: true,
+    lapse_missed: true,
     position: 2,
   },
   {
@@ -1190,6 +1466,7 @@ export const ITEM_TYPES: ItemTypeOut[] = [
       "Deliberate practice with a session plan, such as piano or long runs. Keep what I worked on in the description.",
     color: "#7a4bb0",
     actionable: true,
+    lapse_missed: false,
     position: 3,
   },
 ];

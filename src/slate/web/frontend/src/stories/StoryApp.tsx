@@ -63,6 +63,7 @@ const RESET: Partial<UIState> = {
   quickAdd: false,
   inlineQuickAdd: null,
   menu: null,
+  assigneeFilter: null,
   confirm: null,
   shortcuts: false,
   page: {},

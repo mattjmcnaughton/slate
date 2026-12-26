@@ -42,7 +42,8 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | Method | Path | Summary |
 | --- | --- | --- |
 | GET | `/api/api-keys` | List Api Keys |
-| POST | `/api/api-keys` | Create Api Key |
+| POST | `/api/api-keys` | Create Api Key: An mcp key acts as a named agent: ``agent_id``, a new ``agent_name``, or by default a new agent named after the key. |
+| PATCH | `/api/api-keys/{key_id}` | Rename Api Key: Rename a key or an MCP connection. |
 | DELETE | `/api/api-keys/{key_id}` | Revoke Api Key |
 
 ## Areas
@@ -116,11 +117,18 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | PATCH | `/api/labels/{label_id}` | Patch Label |
 | DELETE | `/api/labels/{label_id}` | Delete Label |
 
+## Mcp agents
+
+| Method | Path | Summary |
+| --- | --- | --- |
+| GET | `/api/mcp-agents` | List Mcp Agents: Named agents MCP connections act as, with their connections and open assigned items. |
+| PATCH | `/api/mcp-agents/{agent_id}` | Rename Mcp Agent |
+
 ## Mcp oauth
 
 | Method | Path | Summary |
 | --- | --- | --- |
-| GET | `/api/oauth/consent` | Get Consent: The pending connection request this browser started, for the /connect page. |
+| GET | `/api/oauth/consent` | Get Consent: The pending connection request this browser started, for the /connect page, with the agents it could act as and the one it joins by default. |
 | POST | `/api/oauth/consent` | Answer Consent: Approve (a one-time code) or deny; the browser then goes back to the client. |
 
 ## Pending changes

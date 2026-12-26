@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from slate.deps import BrowserUserDep, ContainerDep, ServiceDep, UserDep
 from slate.domain import (
     DEFAULT_KIND,
+    ApiKeyKind,
     Area,
     ItemType,
     Label,
@@ -26,12 +27,18 @@ from slate.dtos import (
     ActivityOut,
     AgendaDayOut,
     AgendaOut,
+    AgentConnectionOut,
+    AgentOut,
+    AgentPatch,
     ApiKeyCreated,
     ApiKeyIn,
     ApiKeyOut,
+    ApiKeyPatch,
     AreaIn,
     AreaOut,
     AreaPatch,
+    AssigneeIn,
+    AssigneeOut,
     CommentIn,
     CommentOut,
     CompleteOut,
@@ -51,14 +58,17 @@ from slate.dtos import (
     RecurrenceOut,
     SettingsOut,
     SettingsPatch,
+    StreakOut,
     TaskIn,
+    TaskLinkOut,
     TaskOut,
     TaskPatch,
     TokenOut,
     UserOut,
 )
 from slate.repositories.base import NotFoundError
-from slate.services.accounts import issue_key, revoke_key
+from slate.services import agents as agent_service
+from slate.services.accounts import issue_key, rename_key, revoke_key
 from slate.services.agenda import build_agenda, project_progress
 from slate.services.tasks import TaskService, ValidationError
 
@@ -81,26 +91,70 @@ def _rec(rec) -> RecurrenceOut | None:  # noqa: ANN001
     )
 
 
-async def present_tasks(svc: TaskService, tasks: list[Task]) -> list[TaskOut]:
+async def _assignees(svc: TaskService, tasks: list[Task]) -> dict[UUID, AssigneeOut]:
+    """Each assigned task's assignee with its current name."""
+    uow, out = svc.uow, {}
+    agents = {a.id: a for a in await uow.agents.list()} if tasks else {}
+    people: dict[UUID, str] = {}
+    for t in tasks:
+        if t.assignee_agent_id is not None and t.assignee_agent_id in agents:
+            agent = agents[t.assignee_agent_id]
+            out[t.id] = AssigneeOut(kind="agent", id=agent.id, name=agent.name)
+        elif (uid := t.assignee_user_id) is not None:
+            if uid not in people:
+                account = await uow.users.get(uid)
+                people[uid] = account.name if account else "Someone"
+            out[t.id] = AssigneeOut(kind="user", id=uid, name=people[uid])
+    return out
+
+
+def _assignee_changes(a: AssigneeIn | None) -> dict[str, Any]:
+    return {
+        "assignee_user_id": a.id if a and a.kind == "user" else None,
+        "assignee_agent_id": a.id if a and a.kind == "agent" else None,
+    }
+
+
+def _link(t: Task) -> TaskLinkOut:
+    return TaskLinkOut(id=t.id, key=task_key(t.number or 0), title=t.title, status=t.status)
+
+
+async def present_tasks(
+    svc: TaskService, tasks: list[Task], *, detail: bool = False
+) -> list[TaskOut]:
+    """Tasks as the API shows them; ``detail`` adds note links and the streak."""
     ids = [t.id for t in tasks]
+    assignees = await _assignees(svc, tasks)
     comments = await svc.uow.comments.count_by_task(ids)
     children = await svc.uow.tasks.list(TaskFilter(include_closed=True, has_due=None))
     subs: dict[UUID, list[Task]] = {}
     numbers = {c.id: c.number or 0 for c in children}
+    by_id = {c.id: c for c in children}
     for c in children:
         if c.parent_id is not None:
             subs.setdefault(c.parent_id, []).append(c)
     out = []
     for t in tasks:
         kids = subs.get(t.id, [])
+        extra: dict[str, Any] = {}
+        if detail:
+            note = by_id.get(t.source_note_id) if t.source_note_id else None
+            streak = await svc.streak(t)
+            extra = {
+                "source_note": _link(note) if note else None,
+                "tasks_from_note": [_link(c) for c in children if c.source_note_id == t.id],
+                "streak": StreakOut(current=streak[0], best=streak[1]) if streak else None,
+            }
         out.append(
             TaskOut(
                 **{k: v for k, v in asdict(t).items() if k not in ("recurrence",)},
+                **extra,
                 key=task_key(t.number or 0),
                 parent_key=task_key(numbers[t.parent_id])
                 if t.parent_id is not None and t.parent_id in numbers
                 else None,
                 recurrence=_rec(t.recurrence),
+                assignee=assignees.get(t.id),
                 comment_count=comments.get(t.id, 0),
                 subtask_count=len(kids),
                 open_subtask_count=sum(1 for k in kids if not k.is_closed),
@@ -110,7 +164,7 @@ async def present_tasks(svc: TaskService, tasks: list[Task]) -> list[TaskOut]:
 
 
 async def present_task(svc: TaskService, t: Task) -> TaskOut:
-    return (await present_tasks(svc, [t]))[0]
+    return (await present_tasks(svc, [t], detail=True))[0]
 
 
 async def _not_found(fn, *a, **kw) -> Any:  # noqa: ANN001
@@ -161,10 +215,48 @@ async def list_api_keys(svc: ServiceDep, user: BrowserUserDep) -> list:
     return await svc.uow.api_keys.list_for_user(user.id)
 
 
-@router.post("/api-keys", response_model=ApiKeyCreated, status_code=201, tags=["api keys"])
+@router.post(
+    "/api-keys",
+    response_model=ApiKeyCreated,
+    status_code=201,
+    tags=["api keys"],
+    responses={422: {"description": "An unknown agent, or an agent for a REST key"}},
+)
 async def create_api_key(body: ApiKeyIn, svc: ServiceDep, user: BrowserUserDep) -> ApiKeyCreated:
-    issued = await issue_key(svc.uow, user.id, user.workspace_id, body.name, body.kind)
+    """An mcp key acts as a named agent: ``agent_id``, a new ``agent_name``, or by
+    default a new agent named after the key."""
+    agent_id = None
+    if body.kind == ApiKeyKind.MCP:
+        if body.agent_id is not None and await svc.uow.agents.get(body.agent_id) is None:
+            raise HTTPException(422, "Unknown agent")
+        agent = await agent_service.join(
+            svc.uow,
+            client_id=None,
+            default_name=body.name,
+            agent_id=body.agent_id,
+            agent_name=body.agent_name,
+        )
+        agent_id = agent.id
+    elif body.agent_id is not None or body.agent_name is not None:
+        raise HTTPException(422, "Only MCP keys act as an agent")
+    issued = await issue_key(svc.uow, user.id, user.workspace_id, body.name, body.kind, agent_id)
     return ApiKeyCreated(**asdict(issued.key), secret=issued.secret)
+
+
+@router.patch(
+    "/api-keys/{key_id}",
+    response_model=ApiKeyOut,
+    tags=["api keys"],
+    responses={404: {"description": "Not found in your workspace"}},
+)
+async def rename_api_key(
+    key_id: UUID, body: ApiKeyPatch, svc: ServiceDep, user: BrowserUserDep
+) -> Any:
+    """Rename a key or an MCP connection."""
+    key = await rename_key(svc.uow, user.id, key_id, agent_service.clean_name(body.name))
+    if key is None:
+        raise HTTPException(404, "API key not found")
+    return key
 
 
 @router.delete(
@@ -179,6 +271,53 @@ async def revoke_api_key(
     if not await revoke_key(svc.uow, user.id, key_id, container.clock):
         raise HTTPException(404, "API key not found")
     return Response(status_code=204)
+
+
+# --- MCP agents (browser session only; /api/agents is the background agents) ---
+
+
+def _present_agent(summary: agent_service.AgentSummary) -> AgentOut:
+    a = summary.agent
+    return AgentOut(
+        id=a.id,
+        name=a.name,
+        client_id=a.client_id,
+        client_host=agent_service.client_host(a.client_id),
+        created_at=a.created_at or datetime.now(UTC),
+        connections=[
+            AgentConnectionOut(
+                id=k.id,
+                name=k.name,
+                kind="oauth" if k.client_id else "manual",
+                created_at=k.created_at or datetime.now(UTC),
+                last_used_at=k.last_used_at,
+                revoked_at=k.revoked_at,
+            )
+            for k in summary.connections
+        ],
+        open_assigned_count=summary.open_assigned,
+    )
+
+
+@router.get("/mcp-agents", response_model=list[AgentOut], tags=["mcp agents"])
+async def list_mcp_agents(svc: ServiceDep, user: BrowserUserDep) -> list[AgentOut]:
+    """Named agents MCP connections act as, with their connections and open assigned items."""
+    return [_present_agent(s) for s in await agent_service.list_agents(svc.uow, user.id)]
+
+
+@router.patch(
+    "/mcp-agents/{agent_id}",
+    response_model=AgentOut,
+    tags=["mcp agents"],
+    responses={404: {"description": "Not found in your workspace"}},
+)
+async def rename_mcp_agent(
+    agent_id: UUID, body: AgentPatch, svc: ServiceDep, user: BrowserUserDep
+) -> AgentOut:
+    if await agent_service.rename(svc.uow, agent_id, body.name) is None:
+        raise HTTPException(404, "agent not found")
+    summaries = await agent_service.list_agents(svc.uow, user.id)
+    return _present_agent(next(s for s in summaries if s.agent.id == agent_id))
 
 
 # --- areas ---------------------------------------------------------------------------
@@ -420,6 +559,13 @@ async def list_tasks(
     due_after: date | None = None,
     has_due: bool | None = None,
     recurring: bool | None = None,
+    assignee: Annotated[
+        str | None,
+        Query(
+            pattern=r"^(unassigned|(user|agent):[0-9a-fA-F-]{36})$",
+            description="unassigned, user:<id>, or agent:<id>",
+        ),
+    ] = None,
     q: str | None = None,
     include_closed: bool = False,
     sort: Annotated[str, Query(pattern="^(due|priority|created|updated|position)$")] = "due",
@@ -440,6 +586,11 @@ async def list_tasks(
         due_after=due_after,
         has_due=has_due,
         recurring=recurring,
+        unassigned=assignee == "unassigned",
+        assignee_user_id=UUID(assignee[5:]) if assignee and assignee.startswith("user:") else None,
+        assignee_agent_id=UUID(assignee[6:])
+        if assignee and assignee.startswith("agent:")
+        else None,
         q=q,
         include_closed=include_closed,
         sort=sort,
@@ -465,7 +616,8 @@ async def _apply_due_string(svc: TaskService, text: str) -> dict[str, Any]:
 
 @router.post("/tasks", response_model=TaskOut, status_code=201, tags=["tasks"])
 async def create_task(body: TaskIn, svc: ServiceDep) -> TaskOut:
-    data = body.model_dump(exclude={"due_string"})
+    data = body.model_dump(exclude={"due_string", "assignee"})
+    data.update(_assignee_changes(body.assignee))
     if body.due_string:
         data.update(await _apply_due_string(svc, body.due_string))
     task = await _not_found(svc.create, Task(**data))
@@ -518,7 +670,7 @@ async def get_task(ref: str, svc: ServiceDep) -> TaskOut:
     responses={404: {"description": "Not found in your workspace"}},
 )
 async def patch_task(ref: str, body: TaskPatch, svc: ServiceDep) -> TaskOut:
-    sent = body.model_fields_set - {"due_string", "clear_recurrence"}
+    sent = body.model_fields_set - {"due_string", "clear_recurrence", "assignee"}
     nullable = {"project_id", "area_id", "parent_id", "due_date", "due_time"}
     changes: dict[str, Any] = {}
     for k in sent:
@@ -532,6 +684,8 @@ async def patch_task(ref: str, body: TaskPatch, svc: ServiceDep) -> TaskOut:
         changes.update(await _apply_due_string(svc, body.due_string))
     if body.clear_recurrence:
         changes["recurrence"] = None
+    if "assignee" in body.model_fields_set:
+        changes.update(_assignee_changes(body.assignee))
     if "label_ids" in changes and changes["label_ids"] is None:
         changes["label_ids"] = []
     if "project_id" in changes and changes["project_id"] is not None:
@@ -625,9 +779,20 @@ async def delete_comment(comment_id: UUID, svc: ServiceDep) -> Response:
     tags=["tasks"],
     responses={404: {"description": "Not found in your workspace"}},
 )
-async def list_activity(ref: str, svc: ServiceDep) -> list:
+async def list_activity(ref: str, svc: ServiceDep) -> list[ActivityOut]:
     task = await _not_found(svc.get, ref)
-    return await svc.uow.activity.list_for_task(task.id)
+    return [
+        ActivityOut(
+            id=a.id,
+            task_id=a.task_id,
+            kind=a.kind,
+            data=a.data,
+            via=a.data.get("via"),
+            agent_id=a.data.get("agent_id"),
+            created_at=a.created_at or task.created_at,
+        )
+        for a in await svc.uow.activity.list_for_task(task.id)
+    ]
 
 
 # --- agenda and parsing ----------------------------------------------------------------

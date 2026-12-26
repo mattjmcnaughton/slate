@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { DeskParams, SlateParams } from "./StoryApp";
-import { pid, tid } from "./mockApi";
+import { mid, pid, tid } from "./mockApi";
 
 /**
  * The app as it ships: the agent is home, every list opens beside it as a side panel,
@@ -62,6 +62,24 @@ export const AgentAndItemDetail = view(
   {},
   { ui: { detailId: tid(10), selectedId: tid(10) } },
 );
+/** A habit: missed days lapse instead of going overdue, and done days count as a streak. */
+export const HabitDetail = view(
+  "/types/habit",
+  {},
+  { ui: { detailId: tid(8), selectedId: tid(8) } },
+);
+export const HabitDetailDark = dark(HabitDetail);
+export const HabitDetailPhone = phone(
+  view("/types/habit", {}, { ui: { detailId: tid(8), selectedId: tid(8) } }),
+);
+/** A note makes tasks and lists the ones made from it. */
+export const NoteWithTasks = view(`/notes/${tid(46)}`);
+/** A task made from a note links back to it. */
+export const TaskFromNote = view(
+  `/projects/${pid(3)}`,
+  {},
+  { ui: { detailId: tid(26), selectedId: tid(26) } },
+);
 /** Rows the size of real rows hold the layout until the data lands. */
 export const PanelLoading = view("/today", {}, { scenario: "loading" });
 export const TodayPhone = phone(view("/today"));
@@ -85,6 +103,7 @@ export const ReviewQueueEmpty = view("/review", { quiet: true });
 
 // --- Settings -----------------------------------------------------------------------------
 
+/** Habits ship with Slate: missed days lapse. */
 export const SettingsTypes = view("/settings/types/habit");
 export const SettingsTypesDark = dark(SettingsTypes);
 /** Notes have no status or due date. */
@@ -110,3 +129,41 @@ export const SettingsGeneral = view("/settings/general");
 export const CommandPalette = view("/", {}, { ui: { palette: "commands" } });
 export const CommandPaletteDark = dark(CommandPalette);
 export const QuickAdd = view("/today", { byHand: true }, { ui: { quickAdd: true } });
+
+// --- MCP agents and assignees ---------------------------------------------------------------
+
+/** Claude Code works SLT-29 from its queue: its changes and comment carry its name in marigold. */
+export const AgentAttributedDetail = view(
+  `/projects/${pid(4)}`,
+  { byHand: true },
+  { ui: { detailId: tid(29), selectedId: tid(29) } },
+);
+export const AgentAttributedDetailDark = dark(AgentAttributedDetail);
+export const AgentAttributedDetailPhone = phone(
+  view(`/projects/${pid(4)}`, {}, { ui: { detailId: tid(29) } }),
+);
+/** A assigns: people, then the named agents MCP clients act as. */
+export const AssigneeMenu = view(
+  `/projects/${pid(4)}`,
+  { byHand: true },
+  {
+    ui: {
+      detailId: tid(32),
+      selectedId: tid(32),
+      menu: { kind: "assignee", taskIds: [tid(32)], anchor: { x: 760, y: 190 } },
+    },
+  },
+);
+/** All items, filtered to Claude Code's queue (subtasks included). */
+export const AllItemsByAgent = view(
+  "/all",
+  { byHand: true },
+  { ui: { assigneeFilter: `agent:${mid(1)}` } },
+);
+/** A draft from a named agent names it, instead of “An MCP client”. */
+export const ReviewFromNamedAgent = view("/review", { quiet: true, byHand: true });
+/** Named agents with their connections; revoked ones stay, muted. Names rename in place. */
+export const SettingsConnectedAgents = view("/settings/agents");
+/** An MCP client's sign-in, with Act as: the agent it joined before, another, or a new one. */
+export const ConnectActAs = view("/connect");
+export const ConnectActAsPhone = phone(ConnectActAs);

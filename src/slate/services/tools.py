@@ -5,8 +5,12 @@ single entry point for agents, and it is where the workspace's Agent mode is
 enforced (not in any prompt):
 
 - reads run;
-- writes run now in ``apply`` mode and become Pending changes in ``suggest`` mode;
+- writes run now in ``apply`` mode and become Pending changes in ``suggest`` mode,
+  except an MCP agent's work on its own queue (``runs_without_review``);
 - deletes always become Pending changes.
+
+MCP calls carry the connection's named agent (``ToolContext.agent_id``), which is
+recorded on activity, comments, and Pending changes.
 
 A write is checked (``prepare``) before it is stored as a Pending change, so the
 caller hears about an unknown task or project at once. Applying re-validates,
@@ -43,7 +47,7 @@ from slate.domain import (
 )
 from slate.dtos import tools as t
 from slate.repositories.base import NotFoundError
-from slate.services.tasks import TaskService, ValidationError
+from slate.services.tasks import TaskService, ValidationError, assignee_ref
 
 if TYPE_CHECKING:
     from slate.auth import User
@@ -67,6 +71,7 @@ class ToolContext:
     clock: Clock
     user: User
     origin: str  # agent (the sidebar) | mcp
+    agent_id: UUID | None = None  # the MCP connection's named agent
 
 
 Draft = tuple[str, BaseModel]  # (summary, input for one Pending change)
@@ -103,13 +108,69 @@ def task_row(task: Task, numbers: dict[UUID, int] | None = None) -> t.TaskRow:
         due_time=task.due_time,
         repeat=task.recurrence.text if task.recurrence else None,
         parent_key=task_key(parent) if parent else None,
+        assignee=assignee_ref(task),
+        source_note_id=task.source_note_id,
     )
 
 
 def _pending_row(p: PendingChange) -> t.PendingRow:
     return t.PendingRow(
-        id=p.id, tool=p.tool, origin=p.origin, status=str(p.status), summary=p.summary
+        id=p.id,
+        tool=p.tool,
+        origin=p.origin,
+        status=str(p.status),
+        summary=p.summary,
+        agent_id=p.agent_id,
     )
+
+
+# --- assignees -----------------------------------------------------------------------
+
+
+async def _owner_id(svc: TaskService) -> UUID:
+    ws_id = svc.uow.workspace_id
+    ws = await svc.uow.workspaces.get(ws_id) if ws_id else None
+    if ws is None:
+        raise ValidationError("No workspace")
+    return ws.owner_id
+
+
+def _require_agent(svc: TaskService) -> UUID:
+    if svc.agent_id is None:
+        raise ToolError(
+            "no_agent", "Only an MCP connection acts as an agent with a queue; you have none."
+        )
+    return svc.agent_id
+
+
+async def _resolve_assignee(svc: TaskService, value: str) -> str:
+    """An assignee in words as ``agent:<id>``, ``user:<id>``, or ``none``."""
+    v = value.strip()
+    low = v.lower()
+    if low in ("none", "unassigned", ""):
+        return "none"
+    if low == "me":
+        return f"agent:{_require_agent(svc)}"
+    owner = await _owner_id(svc)
+    if low == "owner" or low in (f"user:{owner}", str(owner)):
+        return f"user:{owner}"
+    agents = await svc.uow.agents.list()
+    bare = low.removeprefix("agent:")
+    for a in agents:
+        if str(a.id) == bare:
+            return f"agent:{a.id}"
+    named = [a for a in agents if a.name.lower() == low]
+    if len(named) == 1:
+        return f"agent:{named[0].id}"
+    raise ValidationError("Unknown assignee; use 'me', 'owner', or an agent from get_overview")
+
+
+def _assignee_fields(ref: str) -> dict[str, Any]:
+    kind, _, value = ref.partition(":")
+    return {
+        "assignee_user_id": UUID(value) if kind == "user" else None,
+        "assignee_agent_id": UUID(value) if kind == "agent" else None,
+    }
 
 
 # --- reads ---------------------------------------------------------------------------
@@ -118,8 +179,10 @@ def _pending_row(p: PendingChange) -> t.PendingRow:
 async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
     uow = svc.uow
     today = await svc.today()
+    await svc.lapse_missed()
     settings = await uow.settings.get()
     open_tasks = await uow.tasks.list(TaskFilter(sort="due"))
+    agents = await uow.agents.list()
     return t.Overview(
         today=today,
         timezone=settings.timezone,
@@ -145,12 +208,21 @@ async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
         inbox=[task_row(x) for x in open_tasks if x.is_inbox and x.parent_id is None][:50],
         open_task_count=len(open_tasks),
         pending_change_count=len(await uow.pending_changes.list(PendingStatus.PENDING)),
+        agents=[t.AgentRow(id=a.id, name=a.name) for a in agents],
+        my_agent=next(
+            (t.AgentRow(id=a.id, name=a.name) for a in agents if a.id == svc.agent_id), None
+        ),
     )
 
 
 async def find_tasks(svc: TaskService, a: t.FindTasks) -> t.TaskList:
+    who = _assignee_fields(await _resolve_assignee(svc, a.assignee)) if a.assignee else {}
     found = await svc.list(
         TaskFilter(
+            **who,
+            unassigned=who.get("assignee_user_id") is None
+            and who.get("assignee_agent_id") is None
+            and bool(a.assignee),
             q=a.q,
             project_id=a.project_id,
             area_id=a.area_id,
@@ -184,6 +256,14 @@ async def get_task(svc: TaskService, a: t.TaskRef) -> t.TaskDetail:
     )
 
 
+async def my_queue(svc: TaskService, _: t.Empty) -> t.TaskList:
+    limit = 100
+    found = await svc.list(
+        TaskFilter(assignee_agent_id=_require_agent(svc), sort="priority", limit=limit + 1)
+    )
+    return t.TaskList(tasks=[task_row(x) for x in found[:limit]], truncated=len(found) > limit)
+
+
 async def list_pending_changes(svc: TaskService, _: t.Empty) -> t.PendingList:
     rows = await svc.uow.pending_changes.list(PendingStatus.PENDING)
     return t.PendingList(pending_changes=[_pending_row(p) for p in rows])
@@ -201,6 +281,10 @@ async def _check_refs(svc: TaskService, f: t.TaskFields) -> None:
     for lid in f.label_ids or []:
         if await uow.labels.get(lid) is None:
             raise ValidationError("Unknown label id; read get_overview for ids")
+    if f.source_note_id is not None:
+        if f.ref is not None:
+            raise ValidationError("source_note_id is only for new tasks")
+        await svc.source_note(f.source_note_id)
 
 
 async def _prepare_task(svc: TaskService, f: t.TaskFields) -> t.TaskFields:
@@ -228,6 +312,8 @@ async def _prepare_task(svc: TaskService, f: t.TaskFields) -> t.TaskFields:
         elif parsed.due is not None:
             update["due_date"], update["due_time"] = parsed.due.date, parsed.due.time
         update["due_string"] = None
+    if f.assignee is not None:
+        update["assignee"] = await _resolve_assignee(svc, f.assignee)
     repeat = update.get("repeat_string") or f.repeat_string
     if repeat:
         parsed = await svc.parse_schedule(repeat)
@@ -260,6 +346,8 @@ async def _save_one(svc: TaskService, f: t.TaskFields) -> Task:
                 due_date=None if f.clear_due else f.due_date,
                 due_time=None if f.clear_due else f.due_time,
                 recurrence=recurrence,
+                **_assignee_fields(f.assignee or "none"),
+                source_note_id=f.source_note_id,
             )
         )
     sent = f.model_fields_set
@@ -285,6 +373,8 @@ async def _save_one(svc: TaskService, f: t.TaskFields) -> Task:
         changes["due_date"] = changes["due_time"] = None
     if recurrence is not None:
         changes["recurrence"] = recurrence
+    if "assignee" in sent:
+        changes.update(_assignee_fields(f.assignee or "none"))
     return await svc.update(f.ref, changes)
 
 
@@ -333,6 +423,25 @@ async def complete_task(svc: TaskService, a: t.TaskRef) -> t.WriteResult:
         summary=f"Completed {task_key(task.number or 0)}{note}",
         tasks=[task_row(task)],
     )
+
+
+async def claim(svc: TaskService, a: t.TaskRef) -> t.WriteResult:
+    task = await svc.update(
+        a.ref,
+        {
+            "assignee_agent_id": _require_agent(svc),
+            "assignee_user_id": None,
+            "status": TaskStatus.IN_PROGRESS,
+        },
+    )
+    return t.WriteResult(
+        outcome="applied", summary=f"Claimed {task_key(task.number or 0)}", tasks=[task_row(task)]
+    )
+
+
+async def _prepare_claim(svc: TaskService, a: t.TaskRef) -> t.TaskRef:
+    _require_agent(svc)
+    return await _prepare_ref(svc, a)
 
 
 async def reopen_task(svc: TaskService, a: t.TaskRef) -> t.WriteResult:
@@ -509,7 +618,8 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "find_tasks",
         "read",
-        "Search and filter tasks. Open tasks only unless include_closed or status says otherwise.",
+        "Search and filter tasks. Open tasks only unless include_closed or status says otherwise. "
+        "assignee filters by who works on it.",
         t.FindTasks,
         find_tasks,
     ),
@@ -519,6 +629,14 @@ CATALOG: tuple[CatalogTool, ...] = (
         "One task with its description, subtasks, and latest comments.",
         t.TaskRef,
         get_task,
+    ),
+    CatalogTool(
+        "my_queue",
+        "read",
+        "Your queue: open items assigned to the agent you act as, most urgent first, then by "
+        "due date. Work these, claim to start one, and complete_task when done.",
+        t.Empty,
+        my_queue,
     ),
     CatalogTool(
         "list_pending_changes",
@@ -532,7 +650,8 @@ CATALOG: tuple[CatalogTool, ...] = (
         "write",
         "Create or update one or many tasks in one call (omit ref to create). Use due_string "
         "and repeat_string for dates in words; never compute dates yourself. A missing date "
-        "stays empty: never default it to today.",
+        "stays empty: never default it to today. assignee gives the item to 'me' (you), "
+        "'owner' (the person), or an agent by id or name; 'none' unassigns.",
         t.SaveTasks,
         save_tasks,
         _prepare_save_tasks,
@@ -546,6 +665,16 @@ CATALOG: tuple[CatalogTool, ...] = (
         complete_task,
         _prepare_ref,
         _one_task("Complete"),
+    ),
+    CatalogTool(
+        "claim",
+        "write",
+        "Start an item: assign it to you and move it to In progress. On your own items this "
+        "runs at once even in suggest mode.",
+        t.TaskRef,
+        claim,
+        _prepare_claim,
+        _one_task("Claim"),
     ),
     CatalogTool(
         "reopen_task",
@@ -632,10 +761,48 @@ def _reject(e: Exception) -> ToolError:
     return ToolError("failed", "The operation could not be completed.")
 
 
-def _service(uow: Any, ctx: ToolContext, via: str) -> TaskService:
+def _service(uow: Any, ctx: ToolContext, via: str, agent_id: UUID | None = None) -> TaskService:
     svc = TaskService(uow, ctx.clock)
     svc.via = via
+    svc.agent_id = agent_id
     return svc
+
+
+# Writes an agent may make on items assigned to it without review in suggest mode.
+OWN_QUEUE_TOOLS = frozenset({"claim", "complete_task", "reopen_task", "add_comment"})
+OWN_QUEUE_FIELDS = frozenset({"ref", "status", "assignee"})
+
+
+async def runs_without_review(svc: TaskService, tool_name: str, args: BaseModel) -> bool:
+    """Whether a prepared write from an MCP agent skips review in suggest mode.
+
+    An agent works its own queue without asking: it may ``claim``,
+    ``complete_task``, ``reopen_task``, ``add_comment`` on, or ``save_tasks``
+    the status (and the assignee, to itself) of, items already assigned to it.
+    Anything else, including any field besides status, a new item, an item
+    assigned to someone else, or a mix, follows the Agent mode. Deletes never
+    reach here: they always wait for approval.
+    """
+    agent_id = svc.agent_id
+    if agent_id is None:
+        return False
+
+    async def mine(ref: str) -> bool:
+        return (await svc.get(ref)).assignee_agent_id == agent_id
+
+    if tool_name in OWN_QUEUE_TOOLS and isinstance(args, t.TaskRef | t.AddComment):
+        return await mine(args.ref)
+    if tool_name != "save_tasks" or not isinstance(args, t.SaveTasks):
+        return False
+    for f in args.tasks:
+        sent = f.model_fields_set - {"source_text"}
+        if f.ref is None or not sent <= OWN_QUEUE_FIELDS:
+            return False
+        if "assignee" in sent and f.assignee != f"agent:{agent_id}":
+            return False
+        if not await mine(f.ref):
+            return False
+    return True
 
 
 def _input_json(a: BaseModel) -> dict[str, Any]:
@@ -650,13 +817,15 @@ async def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any]) -> B
     try:
         args = tool.input.model_validate(arguments)
         async with ctx.uow_factory(ctx.user.workspace_id) as uow:
-            svc = _service(uow, ctx, ctx.origin)
+            svc = _service(uow, ctx, ctx.origin, ctx.agent_id)
             if tool.kind == "read":
                 return await tool.run(svc, args)
             assert tool.prepare and tool.drafts
             mode = (await uow.settings.get()).agent_mode
             args = await tool.prepare(svc, args)
-            if tool.kind == "delete" or mode != AgentMode.APPLY:
+            if tool.kind == "delete" or (
+                mode != AgentMode.APPLY and not await runs_without_review(svc, name, args)
+            ):
                 ids = []
                 drafts = await tool.drafts(svc, args)
                 for summary, draft in drafts:
@@ -667,6 +836,7 @@ async def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any]) -> B
                             summary=summary,
                             origin=ctx.origin,
                             created_by=ctx.user.id,
+                            agent_id=ctx.agent_id,
                         )
                     )
                     ids.append(p.id)
@@ -700,7 +870,7 @@ async def apply_pending(
         tool = TOOLS[p.tool]
         try:
             args = tool.input.model_validate(edited if edited is not None else p.input)
-            result = await tool.run(_service(uow, ctx, p.origin), args)
+            result = await tool.run(_service(uow, ctx, p.origin, p.agent_id), args)
         except Exception as e:
             raise _reject(e) from None
         p.status = PendingStatus.APPLIED
@@ -759,6 +929,7 @@ def pending_json(p: PendingChange) -> dict[str, Any]:
         "id": str(p.id),
         "tool": p.tool,
         "origin": p.origin,
+        "agent_id": str(p.agent_id) if p.agent_id else None,
         "status": str(p.status),
         "summary": p.summary,
         "reason": d.get("reason"),

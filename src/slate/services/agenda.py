@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from slate.domain import Project, Task, TaskFilter, TaskStatus
 from slate.scheduling import occurrences
+from slate.services.tasks import lapse_missed
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -42,8 +43,10 @@ async def build_agenda(uow: UnitOfWork, today: date, start: date, end: date) -> 
 
     Each fixed repeating task appears once, on its real due date; its later
     runs inside the window appear as ghosts. After-completion rules have no
-    ghosts because their later dates depend on when you finish.
+    ghosts because their later dates depend on when you finish. Habits (lapse
+    types) are rolled forward first, so they are never overdue.
     """
+    await lapse_missed(uow, today)
     open_due = await uow.tasks.list(TaskFilter(has_due=True, due_before=end, sort="due"))
     days = {
         start + timedelta(days=i): AgendaDay(start + timedelta(days=i))

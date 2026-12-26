@@ -15,6 +15,8 @@ import {
   useCreateTask,
   useItemTypes,
   useLookups,
+  useMcpAgents,
+  useMe,
   usePatchTask,
   useTask,
   useTasks,
@@ -26,9 +28,19 @@ import { composer } from "./Composer";
 import { TypeTile, plural } from "./ItemType";
 import { Markdown } from "./Markdown";
 import { QuickAdd } from "./QuickAdd";
+import { MakeTaskButton, TasksFromNote } from "./TaskDetail";
 import { Empty, type Group, RowsSkeleton, TaskGroups, usePageContext } from "./TaskList";
 import { ProgressBar } from "./TaskMeta";
-import { Dot, IconBack, IconBoard, IconClose, IconList, IconRepeat, STATUSES } from "./icons";
+import {
+  Dot,
+  IconAssign,
+  IconBack,
+  IconBoard,
+  IconClose,
+  IconList,
+  IconRepeat,
+  STATUSES,
+} from "./icons";
 
 // The board pulls in dnd-kit; most visits never open it.
 const Board = lazy(() => import("./Board").then((m) => ({ default: m.Board })));
@@ -261,15 +273,54 @@ export function InboxPanel() {
   );
 }
 
+/** Who to show in All items: anyone, nobody yet, you, or one agent. */
+function AssigneeFilter() {
+  const value = useUI((s) => s.assigneeFilter);
+  const me = useMe().data;
+  const agents = useMcpAgents().data ?? [];
+  return (
+    <label className="flex items-center gap-0.5 text-meta text-ink3">
+      <IconAssign size={14} />
+      <span className="sr-only">Assignee</span>
+      <select
+        value={value ?? ""}
+        onChange={(e) => useUI.getState().setAssigneeFilter(e.target.value || null)}
+        className={`h-11 max-w-[11rem] truncate rounded-md bg-transparent px-1 text-ui outline-none hover:bg-hover desk:h-7 ${
+          value ? "font-medium text-ink" : "text-ink2"
+        }`}
+      >
+        <option value="">Anyone</option>
+        <option value="unassigned">Unassigned</option>
+        {me && <option value={`user:${me.id}`}>{me.name} (you)</option>}
+        {agents.length > 0 && (
+          <optgroup label="Agents">
+            {agents.map((a) => (
+              <option key={a.id} value={`agent:${a.id}`}>
+                {a.name}
+              </option>
+            ))}
+          </optgroup>
+        )}
+      </select>
+    </label>
+  );
+}
+
 export function AllPanel() {
-  const { data } = useTasks(LISTS.all);
+  const assignee = useUI((s) => s.assigneeFilter);
+  // An assignee's items include subtasks: they are assigned on their own.
+  const { data } = useTasks(assignee ? { assignee, sort: "due" } : LISTS.all);
   const compact = useCompact();
   usePageContext({}, []);
   const types = useItemTypes().data ?? [];
   const passive = new Set(types.filter((t) => !t.actionable).map((t) => t.key));
   const actionable = (data ?? []).filter((t) => !passive.has(t.kind));
   return (
-    <PanelFrame title="All items" sub={data ? `${data.length} open` : undefined}>
+    <PanelFrame
+      title="All items"
+      sub={data ? `${data.length} open` : undefined}
+      actions={<AssigneeFilter />}
+    >
       <AddLine />
       {data ? (
         <TaskGroups
@@ -288,7 +339,13 @@ export function AllPanel() {
                 tasks: (data ?? []).filter((x) => x.kind === t.key),
               })),
           ]}
-          empty={<Empty title="Nothing open" body="Add the first item above." />}
+          empty={
+            assignee ? (
+              <Empty title="Nothing assigned" body="No open items match this assignee." />
+            ) : (
+              <Empty title="Nothing open" body="Add the first item above." />
+            )
+          }
         />
       ) : (
         <RowsSkeleton />
@@ -620,7 +677,9 @@ export function NotePanel({ id }: { id: string }) {
             )}
           </button>
         )}
+        <TasksFromNote links={note.tasks_from_note ?? []} />
         <div className="mt-6 flex gap-2">
+          <MakeTaskButton note={note} />
           <button
             type="button"
             className="btn btn-sm"

@@ -10,6 +10,7 @@ import os
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 
 from slate.clock import FixedClock
@@ -28,8 +29,9 @@ from slate.domain import (
     TaskFilter,
     TaskStatus,
     Workspace,
+    new_id,
 )
-from slate.models import Base
+from slate.models import Base, UTCDateTime
 from slate.repositories.base import NotFoundError
 from slate.repositories.memory import MemoryUnitOfWorkFactory
 from slate.repositories.sql import SqlUnitOfWorkFactory
@@ -347,28 +349,178 @@ async def test_migrations_match_the_models(backend, tmp_path):
 
 
 async def test_item_types(raw_factory):
-    """New workspaces start with task and note; types filter tasks and stay per workspace."""
+    """New workspaces start with task, note, and habit; types filter tasks, per workspace."""
     ws_a = await new_workspace(raw_factory, "a")
     ws_b = await new_workspace(raw_factory, "b")
     async with raw_factory(ws_a) as uow:
-        assert [(t.key, t.actionable) for t in await uow.item_types.list()] == [
-            ("task", True),
-            ("note", False),
+        assert [(t.key, t.actionable, t.lapse_missed) for t in await uow.item_types.list()] == [
+            ("task", True, False),
+            ("note", False, False),
+            ("habit", True, True),
         ]
-        habit = await uow.item_types.add(ItemType(key="habit", name="Habit", position=2))
+        habit = await uow.item_types.add(ItemType(key="practice", name="Practice", position=3))
         await uow.tasks.add(Task(title="Read Stoics", kind="note"))
-        await uow.tasks.add(Task(title="Stretch", kind="habit"))
+        await uow.tasks.add(Task(title="Stretch", kind="practice"))
         await uow.tasks.add(Task(title="Pay rent"))
         await uow.commit()
     async with raw_factory(ws_a) as uow:
-        notes = await uow.tasks.list(TaskFilter(kinds=("note", "habit"), sort="created"))
+        notes = await uow.tasks.list(TaskFilter(kinds=("note", "practice"), sort="created"))
         assert [t.title for t in notes] == ["Read Stoics", "Stretch"]
-        assert (await uow.item_types.get_by_key("habit")).id == habit.id
+        assert (await uow.item_types.get_by_key("practice")).id == habit.id
         with pytest.raises(ValueError):
             await uow.item_types.delete(habit.id)
     async with raw_factory(ws_b) as uow:
-        assert await uow.item_types.get_by_key("habit") is None
-        assert [t.key for t in await uow.item_types.list()] == ["task", "note"]
+        assert await uow.item_types.get_by_key("practice") is None
+        assert [t.key for t in await uow.item_types.list()] == ["task", "note", "habit"]
+
+
+async def test_lapse_flag_and_note_links_persist_and_deleting_a_note_keeps_its_tasks(
+    uow_factory,
+):
+    async with uow_factory() as uow:
+        practice = await uow.item_types.add(
+            ItemType(key="practice", name="Practice", lapse_missed=True)
+        )
+        practice.lapse_missed = False
+        await uow.item_types.update(practice)
+        note = await uow.tasks.add(Task(title="Stoic ideas", kind="note"))
+        task = await uow.tasks.add(Task(title="Read Seneca", source_note_id=note.id))
+        await uow.tasks.add(Task(title="Sub", parent_id=task.id, source_note_id=note.id))
+        await uow.commit()
+    async with uow_factory() as uow:
+        assert (await uow.item_types.get_by_key("practice")).lapse_missed is False
+        assert (await uow.item_types.get_by_key("habit")).lapse_missed is True
+        assert (await uow.tasks.get(task.id)).source_note_id == note.id
+        await uow.tasks.delete(note.id)
+        await uow.commit()
+    async with uow_factory() as uow:
+        kept = await uow.tasks.list(TaskFilter(sort="created"))
+        assert [(t.title, t.source_note_id) for t in kept] == [
+            ("Read Seneca", None),
+            ("Sub", None),
+        ]
+
+
+@pytest.mark.parametrize("backend", [b for b in BACKENDS if b != "memory"])
+async def test_migration_adds_habit_to_existing_workspaces(backend, tmp_path):
+    """0011 adds Habit after each workspace's types; an existing habit type gets the flag."""
+    from alembic import command
+    from alembic.config import Config
+
+    from slate.db import MIGRATIONS_DIR
+
+    def upgrade_to(target: str):
+        def run(connection) -> None:  # noqa: ANN001
+            cfg = Config()
+            cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
+            cfg.attributes["connection"] = connection
+            command.upgrade(cfg, target)
+
+        return run
+
+    ts = UTCDateTime()
+    users = sa.table(
+        "users",
+        *(sa.column(c, sa.Uuid()) for c in ("id",)),
+        *(sa.column(c, sa.String()) for c in ("issuer", "subject", "name")),
+        *(sa.column(c, ts) for c in ("created_at", "last_login_at")),
+    )
+    workspaces = sa.table(
+        "workspaces",
+        *(sa.column(c, sa.Uuid()) for c in ("id", "owner_id")),
+        *(sa.column(c, sa.String()) for c in ("name", "timezone", "agent_mode")),
+        sa.column("agent_instructions", sa.Text()),
+        sa.column("next_task_number", sa.Integer()),
+        sa.column("agent_enabled", sa.Boolean()),
+        sa.column("created_at", ts),
+    )
+    item_types = sa.table(
+        "item_types",
+        *(sa.column(c, sa.Uuid()) for c in ("id", "workspace_id")),
+        *(sa.column(c, sa.String()) for c in ("key", "name", "color")),
+        sa.column("description", sa.Text()),
+        sa.column("actionable", sa.Boolean()),
+        sa.column("position", sa.Integer()),
+        *(sa.column(c, ts) for c in ("created_at", "updated_at")),
+    )
+    url = (
+        f"sqlite+aiosqlite:///{tmp_path / 'm.db'}"
+        if backend == "sqlite"
+        else os.environ["TEST_POSTGRES_URL"]
+    )
+    engine = make_engine(url)
+    try:
+        if backend == "postgres":
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.drop_all)
+                await conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
+        async with engine.begin() as conn:
+            await conn.run_sync(upgrade_to("0010_mcp_oauth"))
+            # Workspaces as 0010 left them: 0007 gave each the default types.
+            for subject in ("a", "b"):
+                user, ws = new_id(), new_id()
+                await conn.execute(
+                    users.insert().values(
+                        id=user,
+                        issuer="i",
+                        subject=subject,
+                        name=subject,
+                        created_at=NOW,
+                        last_login_at=NOW,
+                    )
+                )
+                await conn.execute(
+                    workspaces.insert().values(
+                        id=ws,
+                        owner_id=user,
+                        name="P",
+                        timezone="UTC",
+                        next_task_number=1,
+                        agent_enabled=False,
+                        agent_mode="suggest",
+                        agent_instructions="",
+                        created_at=NOW,
+                    )
+                )
+                types = [("task", True, 0), ("note", False, 1)]
+                types += [("habit", True, 5)] if subject == "b" else [("ref", False, 4)]
+                for key, actionable, position in types:
+                    await conn.execute(
+                        item_types.insert().values(
+                            id=new_id(),
+                            workspace_id=ws,
+                            key=key,
+                            name=key,
+                            description="",
+                            color="#000000",
+                            actionable=actionable,
+                            position=position,
+                            created_at=NOW,
+                            updated_at=NOW,
+                        )
+                    )
+        await run_migrations(engine)
+        async with engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    sa.text(
+                        "SELECT u.subject, t.key, t.name, t.lapse_missed, t.position"
+                        " FROM item_types t JOIN workspaces w ON w.id = t.workspace_id"
+                        " JOIN users u ON u.id = w.owner_id ORDER BY u.subject, t.position"
+                    )
+                )
+            ).all()
+        assert [(r[0], r[1], r[2], bool(r[3]), r[4]) for r in rows] == [
+            ("a", "task", "task", False, 0),
+            ("a", "note", "note", False, 1),
+            ("a", "ref", "ref", False, 4),
+            ("a", "habit", "Habit", True, 5),
+            ("b", "task", "task", False, 0),
+            ("b", "note", "note", False, 1),
+            ("b", "habit", "habit", True, 5),
+        ]
+    finally:
+        await engine.dispose()
 
 
 async def test_oauth_codes_redeem_once_and_refresh_tokens_rotate_once(raw_factory):
@@ -431,3 +583,225 @@ async def test_oauth_codes_redeem_once_and_refresh_tokens_rotate_once(raw_factor
         await uow.commit()
     async with raw_factory() as uow:
         assert (await uow.api_keys.get_by_digest("a2")).revoked_at == NOW
+
+
+async def test_agents_attribution_and_assignees(raw_factory):
+    """Agents are per workspace with one per client; tasks, comments, pending changes,
+    and keys keep the agent they name; tasks filter by assignee."""
+    from slate.domain import Agent, PendingChange
+
+    ws_a = await new_workspace(raw_factory, "a")
+    ws_b = await new_workspace(raw_factory, "b")
+    async with raw_factory() as uow:
+        owner = (await uow.workspaces.get(ws_a)).owner_id
+    async with raw_factory(ws_a) as uow:
+        claude = await uow.agents.add(Agent(name="Claude Code", client_id="https://c/cimd"))
+        manual = await uow.agents.add(Agent(name="Script"))
+        mine = await uow.tasks.add(Task(title="Fix bug", assignee_agent_id=claude.id))
+        await uow.tasks.add(Task(title="Call mom", assignee_user_id=owner))
+        await uow.tasks.add(Task(title="Loose end"))
+        await uow.comments.add(
+            Comment(task_id=mine.id, body="On it", via="mcp", agent_id=claude.id)
+        )
+        await uow.pending_changes.add(
+            PendingChange("save_tasks", {}, "x", "mcp", owner, agent_id=claude.id)
+        )
+        await uow.api_keys.add(
+            ApiKey(owner, ws_a, "Claude Code", "d1", ApiKeyKind.MCP, agent_id=claude.id)
+        )
+        await uow.commit()
+    async with raw_factory(ws_a) as uow:
+        assert [a.name for a in await uow.agents.list()] == ["Claude Code", "Script"]
+        assert (await uow.agents.get_by_client_id("https://c/cimd")).id == claude.id
+        renamed = await uow.agents.get(manual.id)
+        renamed.name = "Nightly script"
+        assert (await uow.agents.update(renamed)).name == "Nightly script"
+
+        def listed(**kw):
+            return uow.tasks.list(TaskFilter(sort="created", **kw))
+
+        assert titles(await listed(assignee_agent_id=claude.id)) == ["Fix bug"]
+        assert titles(await listed(assignee_user_id=owner)) == ["Call mom"]
+        assert titles(await listed(unassigned=True)) == ["Loose end"]
+        assert (await uow.tasks.get(mine.id)).assignee_agent_id == claude.id
+        [comment] = await uow.comments.list_for_task(mine.id)
+        assert (comment.via, comment.agent_id) == ("mcp", claude.id)
+        assert (await uow.pending_changes.list())[0].agent_id == claude.id
+        key = await uow.api_keys.get_by_digest("d1")
+        assert key.agent_id == claude.id
+        key.agent_id = manual.id
+        assert (await uow.api_keys.update(key)).agent_id == manual.id
+    async with raw_factory(ws_a) as uow:
+        with pytest.raises((ValueError, IntegrityError)):
+            await uow.agents.add(Agent(name="Again", client_id="https://c/cimd"))
+            await uow.commit()
+    async with raw_factory(ws_b) as uow:
+        assert await uow.agents.list() == []
+        assert await uow.agents.get(claude.id) is None
+        # Another workspace may have its own agent for the same client.
+        await uow.agents.add(Agent(name="Claude Code", client_id="https://c/cimd"))
+        await uow.commit()
+
+
+async def test_database_allows_one_assignee(raw_factory):
+    if isinstance(raw_factory, MemoryUnitOfWorkFactory):
+        pytest.skip("the check constraint lives in SQL; TaskService enforces it everywhere")
+    from slate.domain import Agent
+
+    ws = await new_workspace(raw_factory, "a")
+    async with raw_factory() as uow:
+        owner = (await uow.workspaces.get(ws)).owner_id
+    async with raw_factory(ws) as uow:
+        agent = await uow.agents.add(Agent(name="Bot"))
+        await uow.commit()
+    async with raw_factory(ws) as uow:
+        with pytest.raises((ValueError, IntegrityError)):
+            await uow.tasks.add(
+                Task(title="both", assignee_user_id=owner, assignee_agent_id=agent.id)
+            )
+            await uow.commit()
+
+
+@pytest.mark.parametrize("backend", [b for b in BACKENDS if b != "memory"])
+async def test_agents_migration_backfills_existing_mcp_keys(backend, tmp_path):
+    """0011 gives every mcp key an agent: one per OAuth client per workspace, one per
+    manual key. Tasks, comments, and activity survive the table rebuilds."""
+    from uuid import UUID
+
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import Uuid, column, insert, table
+
+    from slate.db import MIGRATIONS_DIR
+    from slate.domain import new_id
+    from slate.models import TS
+
+    url = (
+        f"sqlite+aiosqlite:///{tmp_path / 'm.db'}"
+        if backend == "sqlite"
+        else os.environ["TEST_POSTGRES_URL"]
+    )
+    engine = make_engine(url)
+
+    def upgrade(conn, target: str) -> None:
+        cfg = Config()
+        cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, target)
+
+    user, ws, task = new_id(), new_id(), new_id()
+    oauth1, oauth2, manual, rest = new_id(), new_id(), new_id(), new_id()
+    try:
+        if backend == "postgres":
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.drop_all)
+                await conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
+        async with engine.begin() as conn:
+            await conn.run_sync(upgrade, "0010_mcp_oauth")
+
+            async def put(table_name: str, /, **values) -> None:
+                cols = [
+                    column(k, Uuid() if isinstance(v, UUID) else TS if k.endswith("_at") else None)
+                    for k, v in values.items()
+                ]
+                await conn.execute(insert(table(table_name, *cols)).values(**values))
+
+            stamps = {"created_at": NOW}
+            await put(
+                "users", id=user, issuer="i", subject="s", name="Me", last_login_at=NOW, **stamps
+            )
+            await put(
+                "workspaces",
+                id=ws,
+                owner_id=user,
+                name="P",
+                timezone="UTC",
+                next_task_number=2,
+                agent_enabled=False,
+                agent_mode="suggest",
+                agent_instructions="",
+                **stamps,
+            )
+            await put(
+                "item_types",
+                id=new_id(),
+                workspace_id=ws,
+                key="task",
+                name="Task",
+                description="",
+                color="#000000",
+                actionable=True,
+                position=0,
+                updated_at=NOW,
+                **stamps,
+            )
+            for key_id, name, kind, client in [
+                (oauth1, "Claude", "mcp", "https://claude.ai/cimd"),
+                (oauth2, "Claude (new)", "mcp", "https://claude.ai/cimd"),
+                (manual, "Script", "mcp", None),
+                (rest, "Zapier", "rest", None),
+            ]:
+                await put(
+                    "api_keys",
+                    id=key_id,
+                    user_id=user,
+                    workspace_id=ws,
+                    name=name,
+                    digest=key_id.hex,
+                    kind=kind,
+                    client_id=client,
+                    **stamps,
+                )
+            await put(
+                "tasks",
+                id=task,
+                workspace_id=ws,
+                number=1,
+                title="Keep me",
+                description="",
+                kind="task",
+                status="todo",
+                priority=0,
+                completed_runs=0,
+                position=0,
+                updated_at=NOW,
+                **stamps,
+            )
+            await put(
+                "comments",
+                id=new_id(),
+                workspace_id=ws,
+                task_id=task,
+                body="hi",
+                updated_at=NOW,
+                **stamps,
+            )
+            await put(
+                "activity",
+                id=new_id(),
+                workspace_id=ws,
+                task_id=task,
+                kind="created",
+                data="{}",
+                **stamps,
+            )
+        await run_migrations(engine)
+
+        factory = SqlUnitOfWorkFactory(make_sessionmaker(engine), FixedClock(NOW))
+        async with factory(ws) as uow:
+            agents = {a.id: a for a in await uow.agents.list()}
+            keys = {k.id: k for k in await uow.api_keys.list_for_user(user)}
+            assert sorted((a.name, a.client_id) for a in agents.values()) == [
+                ("Claude (new)", "https://claude.ai/cimd"),
+                ("Script", None),
+            ]
+            assert keys[oauth1].agent_id == keys[oauth2].agent_id is not None
+            script = keys[manual].agent_id
+            assert script is not None and agents[script].name == "Script"
+            assert keys[rest].agent_id is None
+            kept = await uow.tasks.get(task)
+            assert kept is not None and kept.assignee_agent_id is None
+            assert len(await uow.comments.list_for_task(task)) == 1
+            assert len(await uow.activity.list_for_task(task)) == 1
+    finally:
+        await engine.dispose()

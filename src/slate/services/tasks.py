@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import builtins
 from dataclasses import replace
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -16,6 +16,7 @@ from slate.domain import (
     Task,
     TaskFilter,
     TaskStatus,
+    task_key,
 )
 from slate.repositories.base import NotFoundError
 from slate.scheduling import (
@@ -25,6 +26,7 @@ from slate.scheduling import (
     Recurrence,
     ScheduleResult,
     first_on_or_after,
+    lapse,
     next_due,
     parse_quick_add,
     parse_schedule,
@@ -67,6 +69,81 @@ def _jsonable(v: Any) -> Any:
     return str(v) if hasattr(v, "value") else v
 
 
+# More missed runs than this in one lapse are logged as one entry with a count.
+MISSED_LOG_LIMIT = 7
+
+
+async def lapse_missed(uow: UnitOfWork, today: date) -> None:
+    """Roll open repeating items of lapse types (habits) that are past due to today.
+
+    Each run missed before today is logged as ``missed_run`` and the item moves to
+    its first run on or after today, so habits are never overdue. Runs lazily
+    before the reads that show due work (task reads, the agenda, the agent's
+    overview), in the caller's unit of work. Idempotent: afterwards no such item
+    is due before today, so the next call finds nothing and does one cheap query.
+    """
+    kinds = tuple(t.key for t in await uow.item_types.list() if t.lapse_missed)
+    if not kinds:
+        return
+    stale = await uow.tasks.list(
+        TaskFilter(kinds=kinds, recurring=True, due_before=today - timedelta(days=1))
+    )
+    for task in stale:
+        await _lapse(uow, task, today)
+
+
+async def _lapse(uow: UnitOfWork, task: Task, today: date) -> Task:
+    assert task.recurrence is not None and task.due_date is not None
+    missed, nxt = lapse(
+        task.recurrence,
+        current_due=task.due_date,
+        today=today,
+        completed_runs=task.completed_runs,
+    )
+    entries: list[dict[str, Any]] = [{"due": d.isoformat()} for d in missed]
+    if len(missed) > MISSED_LOG_LIMIT:
+        entries = [
+            {"due": missed[0].isoformat(), "through": missed[-1].isoformat(), "count": len(missed)}
+        ]
+    if entries:
+        entries[-1]["next"] = _jsonable(nxt)
+    for data in entries:
+        await uow.activity.add(Activity(task_id=task.id, kind="missed_run", data=data))
+    if nxt is None:
+        # The series ended without its last runs being done.
+        prev = task.status
+        task.status = TaskStatus.CANCELED
+        task.completed_at = None
+        saved = await uow.tasks.update(task)
+        await uow.activity.add(
+            Activity(
+                task_id=task.id,
+                kind="status",
+                data={"field": "status", "from": str(prev), "to": str(task.status)},
+            )
+        )
+        return saved
+    task.due_date = nxt
+    task.due_time = task.recurrence.time or task.due_time
+    return await uow.tasks.update(task)
+
+
+def streak_of(activity: list[Activity]) -> tuple[int, int]:
+    """(current, best) runs done in a row, from ``completed_run`` and ``missed_run``.
+
+    ``activity`` is oldest first. A missed run breaks the streak; a run that is
+    due today and not done yet has not been missed, so it does not.
+    """
+    current = best = 0
+    for a in activity:
+        if a.kind == "completed_run":
+            current += 1
+            best = max(best, current)
+        elif a.kind == "missed_run":
+            current = 0
+    return current, best
+
+
 TRACKED = (
     "title",
     "description",
@@ -80,15 +157,29 @@ TRACKED = (
     "due_time",
     "recurrence",
     "label_ids",
+    "assignee_user_id",
+    "assignee_agent_id",
 )
+ASSIGNEE = ("assignee_user_id", "assignee_agent_id")
+
+
+def assignee_ref(task: Task) -> str | None:
+    """``user:<id>`` or ``agent:<id>``: who a task is assigned to, as one value."""
+    if task.assignee_agent_id is not None:
+        return f"agent:{task.assignee_agent_id}"
+    if task.assignee_user_id is not None:
+        return f"user:{task.assignee_user_id}"
+    return None
 
 
 class TaskService:
     def __init__(self, uow: UnitOfWork, clock: Clock) -> None:
         self.uow = uow
         self.clock = clock
-        # Who made the change when an agent did (agent | mcp); logged on activity.
+        # Who made the change when an agent did (agent | mcp | a background agent's
+        # key) and, for an MCP client, its Agent; logged on activity and comments.
         self.via: str | None = None
+        self.agent_id: UUID | None = None
 
     # --- time ---------------------------------------------------------------
 
@@ -127,10 +218,29 @@ class TaskService:
         task = await (tasks.get(key) if isinstance(key, UUID) else tasks.get_by_number(key))
         if task is None:
             raise NotFoundError(f"task {ref}")
+        if task.recurrence is not None and task.due_date is not None and not task.is_closed:
+            today = await self.today()
+            if task.due_date < today:
+                item_type = await self.uow.item_types.get_by_key(task.kind)
+                if item_type is not None and item_type.lapse_missed:
+                    task = await _lapse(self.uow, task, today)
         return task
 
     async def list(self, f: TaskFilter) -> builtins.list[Task]:
+        await self.lapse_missed()
         return await self.uow.tasks.list(f)
+
+    async def lapse_missed(self) -> None:
+        await lapse_missed(self.uow, await self.today())
+
+    async def streak(self, task: Task) -> tuple[int, int] | None:
+        """(current, best) for a repeating item of a lapse type; None for others."""
+        if task.recurrence is None:
+            return None
+        item_type = await self.uow.item_types.get_by_key(task.kind)
+        if item_type is None or not item_type.lapse_missed:
+            return None
+        return streak_of(await self.uow.activity.list_for_task(task.id))
 
     # --- writes -------------------------------------------------------------
 
@@ -139,6 +249,7 @@ class TaskService:
             raise ValidationError("Title is required")
         if t.priority not in (0, 1, 2, 3, 4):
             raise ValidationError("Priority must be 0-4")
+        await self._validate_assignee(t)
         item_type = await self.uow.item_types.get_by_key(t.kind)
         if item_type is None:
             raise ValidationError(f"Unknown type {t.kind}")
@@ -168,10 +279,24 @@ class TaskService:
             if t.recurrence is not None:
                 raise ValidationError("Subtasks cannot repeat")
 
+    async def _validate_assignee(self, t: Task) -> None:
+        if t.assignee_user_id is not None and t.assignee_agent_id is not None:
+            raise ValidationError("An item has one assignee: a person or an agent")
+        agent_id = t.assignee_agent_id
+        if agent_id is not None and await self.uow.agents.get(agent_id) is None:
+            raise ValidationError(f"Unknown agent {agent_id}")
+        if t.assignee_user_id is not None:
+            ws_id = self.uow.workspace_id
+            ws = await self.uow.workspaces.get(ws_id) if ws_id else None
+            if ws is None or ws.owner_id != t.assignee_user_id:
+                raise ValidationError("Only people in this workspace can be assigned")
+
     async def _log(self, task_id: UUID, kind: str, data: dict | None = None, at=None) -> None:
         data = dict(data or {})
         if self.via:
             data["via"] = self.via
+        if self.agent_id:
+            data["agent_id"] = str(self.agent_id)
         await self.uow.activity.add(Activity(task_id=task_id, kind=kind, data=data, created_at=at))
 
     async def create(self, task: Task) -> Task:
@@ -180,11 +305,32 @@ class TaskService:
             if task.due_time is None:
                 task.due_time = task.recurrence.time
         await self._validate(task)
+        note = await self.source_note(task.source_note_id)
         if task.status in CLOSED_STATUSES and task.completed_at is None:
             task.completed_at = self.clock.now()
         created = await self.uow.tasks.add(task)
         await self._log(created.id, "created", at=created.created_at)
+        if assignee_ref(created):
+            await self._log(created.id, "assigned", {"to": assignee_ref(created)})
+        if note is not None:
+            key, note_key = task_key(created.number or 0), task_key(note.number or 0)
+            await self._log(
+                created.id, "made_from_note", {"note_id": str(note.id), "key": note_key}
+            )
+            await self._log(note.id, "made_task", {"task_id": str(created.id), "key": key})
         return created
+
+    async def source_note(self, note_id: UUID | None) -> Task | None:
+        """The note a new task is made from; only a non-actionable item can be one."""
+        if note_id is None:
+            return None
+        note = await self.uow.tasks.get(note_id)
+        if note is None:
+            raise ValidationError(f"Unknown note {note_id}")
+        item_type = await self.uow.item_types.get_by_key(note.kind)
+        if item_type is None or item_type.actionable:
+            raise ValidationError("A task can only be made from a note")
+        return note
 
     async def update(self, ref: TaskRef, changes: dict[str, Any]) -> Task:
         """Apply ``changes`` (field name -> new value) and log what changed.
@@ -219,7 +365,15 @@ class TaskService:
             after.completed_at = self.clock.now() if after.status in CLOSED_STATUSES else None
         await self._validate(after)
         saved = await self.uow.tasks.update(after)
+        if assignee_ref(before) != assignee_ref(saved):
+            if assignee_ref(saved):
+                data = {"to": assignee_ref(saved), "from": assignee_ref(before)}
+                await self._log(saved.id, "assigned", data)
+            else:
+                await self._log(saved.id, "unassigned", {"from": assignee_ref(before)})
         for field in TRACKED:
+            if field in ASSIGNEE:
+                continue
             old, new = getattr(before, field), getattr(saved, field)
             if old != new:
                 kind = "status" if field == "status" else "updated"
@@ -294,6 +448,14 @@ class TaskService:
         task = await self.get(ref)
         if not body.strip():
             raise ValidationError("Comment is empty")
-        c = await self.uow.comments.add(Comment(task_id=task.id, body=body, created_at=created_at))
+        c = await self.uow.comments.add(
+            Comment(
+                task_id=task.id,
+                body=body,
+                via=self.via,
+                agent_id=self.agent_id,
+                created_at=created_at,
+            )
+        )
         await self._log(task.id, "commented", {"comment_id": str(c.id)}, at=c.created_at)
         return c

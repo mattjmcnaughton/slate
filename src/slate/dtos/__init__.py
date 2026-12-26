@@ -7,6 +7,7 @@ sending ``"due_date": null`` clears the date, leaving it out keeps it.
 from __future__ import annotations
 
 from datetime import date, datetime, time
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -35,6 +36,19 @@ class ApiKeyIn(Model):
         default=ApiKeyKind.REST,
         description="rest works on /api; mcp works only at /mcp.",
     )
+    agent_id: UUID | None = Field(
+        default=None, description="mcp keys: an existing agent this key acts as."
+    )
+    agent_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+        description="mcp keys: a new agent's name. With neither, a new agent named after the key.",
+    )
+
+
+class ApiKeyPatch(Model):
+    name: str = Field(min_length=1, max_length=120)
 
 
 class ApiKeyOut(Model):
@@ -48,10 +62,16 @@ class ApiKeyOut(Model):
         default=None,
         description="Set on an OAuth connection: the MCP client's metadata URL.",
     )
+    agent_id: UUID | None = Field(default=None, description="mcp keys: the agent it acts as.")
 
 
 class ApiKeyCreated(ApiKeyOut):
     secret: str = Field(description="Shown once. Send as Authorization: Bearer <secret>.")
+
+
+class ConsentAgentOut(Model):
+    id: UUID
+    name: str
 
 
 class ConsentOut(Model):
@@ -66,11 +86,50 @@ class ConsentOut(Model):
     account_name: str
     account_email: str | None
     expires_at: datetime
+    agents: list[ConsentAgentOut] = Field(
+        default=[], description="The workspace's agents, for the Act as choice."
+    )
+    suggested_agent_id: UUID | None = Field(
+        default=None,
+        description="The agent this client joins by default; none means a new agent "
+        "named after the client.",
+    )
 
 
 class ConsentIn(Model):
     id: str
     approve: bool
+    agent_id: UUID | None = Field(default=None, description="Act as this existing agent.")
+    agent_name: str | None = Field(
+        default=None, min_length=1, max_length=120, description="Act as a new agent named this."
+    )
+
+
+class AgentConnectionOut(Model):
+    id: UUID
+    name: str
+    kind: Literal["oauth", "manual"] = Field(
+        description="oauth: an MCP client that signed in; manual: an MCP key from Settings."
+    )
+    created_at: datetime
+    last_used_at: datetime | None
+    revoked_at: datetime | None
+
+
+class AgentOut(Model):
+    """A named identity MCP connections act as."""
+
+    id: UUID
+    name: str
+    client_id: str | None = Field(description="The MCP client's metadata URL, if it signed in.")
+    client_host: str | None
+    created_at: datetime
+    connections: list[AgentConnectionOut] = Field(description="Newest first, revoked included.")
+    open_assigned_count: int
+
+
+class AgentPatch(Model):
+    name: str = Field(min_length=1, max_length=120)
 
 
 class ConsentResult(Model):
@@ -170,6 +229,10 @@ class LabelOut(Model):
 # --- item types ------------------------------------------------------------------
 
 KIND_KEY = r"^[a-z][a-z0-9_-]{0,39}$"
+LAPSE_MISSED = (
+    "Missed days lapse: a repeating item's runs not done by their date are logged as "
+    "missed and it moves to today, instead of staying overdue. Habits have it on."
+)
 
 
 class ItemTypeIn(Model):
@@ -182,6 +245,7 @@ class ItemTypeIn(Model):
     actionable: bool = Field(
         default=True, description="Actionable types have a status, due date, priority, and repeat."
     )
+    lapse_missed: bool = Field(default=False, description=LAPSE_MISSED)
     position: int = 0
 
 
@@ -189,6 +253,7 @@ class ItemTypePatch(Model):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = Field(default=None, max_length=2000)
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    lapse_missed: bool | None = Field(default=None, description=LAPSE_MISSED)
     position: int | None = None
 
 
@@ -199,10 +264,22 @@ class ItemTypeOut(Model):
     description: str
     color: str
     actionable: bool
+    lapse_missed: bool
     position: int
 
 
 # --- tasks -----------------------------------------------------------------------
+
+
+class AssigneeIn(Model):
+    """Who works on an item: the workspace's person or a named agent."""
+
+    kind: Literal["user", "agent"]
+    id: UUID
+
+
+class AssigneeOut(AssigneeIn):
+    name: str
 
 
 class TaskIn(Model):
@@ -221,6 +298,11 @@ class TaskIn(Model):
         default=None,
         description="Natural-language date or repeat, such as 'next fri 5pm' or 'every weekday'. "
         "Overrides due_date and due_time.",
+    )
+    assignee: AssigneeIn | None = None
+    source_note_id: UUID | None = Field(
+        default=None,
+        description="The note (a non-actionable item) this task is made from; both get linked.",
     )
 
 
@@ -247,6 +329,19 @@ class TaskPatch(Model):
         "repeating task; a repeat ('every mon') replaces the schedule.",
     )
     clear_recurrence: bool = False
+    assignee: AssigneeIn | None = Field(default=None, description="Send null to unassign.")
+
+
+class TaskLinkOut(Model):
+    id: UUID
+    key: str
+    title: str
+    status: TaskStatus
+
+
+class StreakOut(Model):
+    current: int = Field(description="Runs done in a row, back from the latest; a miss resets it.")
+    best: int
 
 
 class TaskOut(Model):
@@ -268,9 +363,21 @@ class TaskOut(Model):
     recurrence: RecurrenceOut | None
     completed_runs: int
     completed_at: datetime | None
+    assignee: AssigneeOut | None = None
     comment_count: int = 0
     subtask_count: int = 0
     open_subtask_count: int = 0
+    source_note_id: UUID | None = None
+    source_note: TaskLinkOut | None = Field(
+        default=None, description="The note this was made from. Single-task responses only."
+    )
+    tasks_from_note: list[TaskLinkOut] = Field(
+        default=[], description="For a note: tasks made from it. Single-task responses only."
+    )
+    streak: StreakOut | None = Field(
+        default=None,
+        description="For a repeating item of a lapse type (a habit). Single-task responses only.",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -290,6 +397,11 @@ class CommentOut(Model):
     id: UUID
     task_id: UUID
     body: str
+    via: str | None = Field(
+        default=None,
+        description="Written by an agent: agent (the sidebar), mcp, or a background agent's key.",
+    )
+    agent_id: UUID | None = Field(default=None, description="The MCP client's agent.")
     created_at: datetime
     updated_at: datetime
 
@@ -299,6 +411,11 @@ class ActivityOut(Model):
     task_id: UUID
     kind: str
     data: dict
+    via: str | None = Field(
+        default=None,
+        description="Made by an agent: agent (the sidebar), mcp, or a background agent's key.",
+    )
+    agent_id: UUID | None = Field(default=None, description="The MCP client's agent.")
     created_at: datetime
 
 

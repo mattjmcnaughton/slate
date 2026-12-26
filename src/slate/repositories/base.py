@@ -6,7 +6,7 @@ in ``tests/integration/test_repository_contract.py`` run against both.
 
 A unit of work is opened for one workspace (``uow_factory(workspace_id)``).
 Every owned repository (areas, projects, labels, tasks, comments, activity,
-settings) reads and writes only that workspace: an id from another workspace
+settings, agents) reads and writes only that workspace: an id from another workspace
 behaves exactly like an id that does not exist. ``users``, ``workspaces``,
 ``api_keys``, and ``oauth_codes`` are not workspace-scoped; sign-in and key checks use them from a
 unit of work opened without a workspace.
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from slate.domain import (
         Account,
         Activity,
+        Agent,
         AgentMessage,
         ApiKey,
         Area,
@@ -87,6 +88,25 @@ class ItemTypeRepository(EntityRepository["ItemType"], Protocol):
         ...
 
     async def get_by_key(self, key: str) -> ItemType | None: ...
+
+
+class AgentRepository(Protocol):
+    """The workspace's named agents (MCP identities). Agents are never deleted."""
+
+    async def get(self, id: UUID) -> Agent | None: ...
+    async def get_by_client_id(self, client_id: str) -> Agent | None: ...
+    async def list(self) -> builtins.list[Agent]:
+        """Oldest first."""
+        ...
+
+    async def add(self, agent: Agent, /) -> Agent:
+        """Refused when another agent of the workspace has its client_id (ValueError
+        in memory, IntegrityError in SQL): check ``get_by_client_id`` first."""
+        ...
+
+    async def update(self, agent: Agent, /) -> Agent:
+        """Saves name and client_id."""
+        ...
 
 
 class TaskRepository(EntityRepository["Task"], Protocol):
@@ -173,7 +193,7 @@ class ApiKeyRepository(Protocol):
         ...
 
     async def update(self, key: ApiKey) -> ApiKey:
-        """Saves name, last_used_at, and revoked_at."""
+        """Saves name, last_used_at, revoked_at, and agent_id."""
         ...
 
     async def rotate(
@@ -227,6 +247,11 @@ class UnitOfWork(Protocol):
     """Repositories are read-only members so implementations may narrow their types."""
 
     @property
+    def workspace_id(self) -> UUID | None:
+        """The workspace this unit of work was opened for, if any."""
+        ...
+
+    @property
     def users(self) -> UserRepository: ...
     @property
     def workspaces(self) -> WorkspaceRepository: ...
@@ -244,6 +269,8 @@ class UnitOfWork(Protocol):
     def labels(self) -> LabelRepository: ...
     @property
     def item_types(self) -> ItemTypeRepository: ...
+    @property
+    def agents(self) -> AgentRepository: ...
     @property
     def tasks(self) -> TaskRepository: ...
     @property

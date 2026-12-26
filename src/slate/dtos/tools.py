@@ -93,6 +93,11 @@ class TaskRow(Out):
     due_time: time | None
     repeat: Untrusted | None = None
     parent_key: str | None = None
+    assignee: str | None = Field(
+        default=None,
+        description="agent:<id> (an agent in get_overview's agents) or user:<id> (the person).",
+    )
+    source_note_id: UUID | None = None
 
 
 class CommentRow(Out):
@@ -113,6 +118,12 @@ class PendingRow(Out):
     origin: str
     status: str
     summary: Untrusted
+    agent_id: UUID | None = None
+
+
+class AgentRow(Out):
+    id: UUID
+    name: Untrusted
 
 
 class Overview(Out):
@@ -132,6 +143,13 @@ class Overview(Out):
     inbox: list[TaskRow]
     open_task_count: int
     pending_change_count: int
+    agents: list[AgentRow] = Field(
+        description="Named agents items can be assigned to; MCP clients act as one."
+    )
+    my_agent: AgentRow | None = Field(
+        description="The agent you act as; your queue is what is assigned to it. None for "
+        "the Slate sidebar, which has no queue."
+    )
 
 
 class TaskList(Out):
@@ -171,6 +189,11 @@ class FindTasks(In):
     due_before: date | None = None
     due_after: date | None = None
     include_closed: bool = False
+    assignee: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Only items assigned to 'me', 'owner', an agent (id or name), or 'unassigned'.",
+    )
     limit: int = Field(default=50, ge=1, le=200)
 
 
@@ -207,6 +230,17 @@ class TaskFields(In):
     clear_due: bool = Field(default=False, description="Remove the due date.")
     repeat_string: str | None = Field(
         default=None, description="Repeat rule in words, such as 'every weekday at 9am'."
+    )
+    assignee: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Who works on it: 'me' (the agent you act as), 'owner' (the person), an "
+        "agent's id or exact name from get_overview's agents, or 'none' to unassign.",
+    )
+    source_note_id: UUID | None = Field(
+        default=None,
+        description="New tasks only: the note (non-actionable item) this task is made from. "
+        "The note stays; both are linked.",
     )
     source_text: str | None = Field(
         default=None,
