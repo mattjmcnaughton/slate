@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
-import { ApiError, type ConsentRequest, api } from "../lib/api";
+import { type ActAs, ApiError, type ConsentRequest, api } from "../lib/api";
 import { signOut } from "./Palette";
+import { Avatar } from "./People";
 import { IconCheck, IconClose, Mark } from "./icons";
 
 /**
@@ -86,11 +87,11 @@ export function Connect() {
       : "Connect · Slate";
   }, [consent.data]);
 
-  const respond = async (approve: boolean) => {
+  const respond = async (approve: boolean, actAs: ActAs = {}) => {
     if (!consent.data || answer) return;
     setAnswer(approve ? "approve" : "deny");
     try {
-      const { redirect_to } = await api.answerConsent(consent.data.id, approve);
+      const { redirect_to } = await api.answerConsent(consent.data.id, approve, actAs);
       window.location.assign(redirect_to);
     } catch (err) {
       setAnswer(null);
@@ -163,14 +164,89 @@ function Pair({ name }: { name: string }) {
   );
 }
 
+const NEW = "new";
+const CUSTOM = "custom";
+
+/**
+ * Who the connection acts as: the agent this client joined before, another agent, or a
+ * new one. Changes it makes carry the agent's name, and the agent's queue is its own.
+ */
+function ActAsField({
+  request,
+  value,
+  name,
+  onChange,
+  onName,
+}: {
+  request: ConsentRequest;
+  value: string;
+  name: string;
+  onChange: (v: string) => void;
+  onName: (v: string) => void;
+}) {
+  const agents = request.agents ?? [];
+  const shown =
+    value === CUSTOM
+      ? name.trim() || "New agent"
+      : value === NEW
+        ? request.client_name
+        : (agents.find((a) => a.id === value)?.name ?? request.client_name);
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 items-center gap-2">
+        <Avatar name={shown} agent size={20} />
+        <select
+          aria-label="Act as"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="field h-9 min-w-0 flex-1 truncate font-medium text-ink"
+        >
+          {agents.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+              {a.id === request.suggested_agent_id ? " (used before)" : ""}
+            </option>
+          ))}
+          {!request.suggested_agent_id && (
+            <option value={NEW}>New agent: {request.client_name}</option>
+          )}
+          <option value={CUSTOM}>New agent named…</option>
+        </select>
+      </div>
+      {value === CUSTOM && (
+        <input
+          // biome-ignore lint/a11y/noAutofocus: chosen to type a name
+          autoFocus
+          aria-label="New agent name"
+          placeholder="Such as Claude Code (laptop)"
+          maxLength={120}
+          value={name}
+          onChange={(e) => onName(e.target.value)}
+          className="field h-9"
+        />
+      )}
+    </div>
+  );
+}
+
 function Request({
   request,
   onAnswer,
 }: {
   request: ConsentRequest;
-  onAnswer: (approve: boolean) => void;
+  onAnswer: (approve: boolean, actAs?: ActAs) => void;
 }) {
   const app = request.client_name;
+  const [actAs, setActAs] = useState(request.suggested_agent_id ?? NEW);
+  const [agentName, setAgentName] = useState("");
+  const choice = (): ActAs =>
+    actAs === CUSTOM
+      ? agentName.trim()
+        ? { agent_name: agentName.trim() }
+        : {}
+      : actAs === NEW
+        ? {}
+        : { agent_id: actAs };
   return (
     <>
       <Card>
@@ -194,6 +270,18 @@ function Request({
               {request.account_email && (
                 <span className="block truncate text-ink3">{request.account_email}</span>
               )}
+            </Row>
+            <Row label="Act as">
+              <ActAsField
+                request={request}
+                value={actAs}
+                name={agentName}
+                onChange={setActAs}
+                onName={setAgentName}
+              />
+              <span className="mt-1.5 block text-meta text-ink3">
+                Its changes show this agent’s name, and items assigned to it are its queue.
+              </span>
             </Row>
           </dl>
 
@@ -231,7 +319,8 @@ function Request({
           <button
             type="button"
             className="btn-primary h-10 flex-1 text-body"
-            onClick={() => onAnswer(true)}
+            disabled={actAs === CUSTOM && !agentName.trim()}
+            onClick={() => onAnswer(true, choice())}
           >
             Approve
           </button>

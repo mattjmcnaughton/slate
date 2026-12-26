@@ -5,7 +5,7 @@ import { type Binding, createDispatcher } from "../lib/keys";
 import { useGo } from "../lib/nav";
 import { findTask } from "../lib/queries";
 import { useDesk } from "../stores/desk";
-import { anyLayerOpen, targetIds, useUI } from "../stores/ui";
+import { type MenuKind, anyLayerOpen, targetIds, useUI } from "../stores/ui";
 import { Keys } from "./Overlays";
 
 /**
@@ -24,8 +24,7 @@ export function useGlobalKeys(extra?: () => Binding[]) {
     const ui = () => useUI.getState();
     const free = () => !anyLayerOpen();
     const hasTarget = () => free() && targetIds().length > 0;
-    const menu = (kind: "status" | "priority" | "labels" | "due" | "project") => () =>
-      ui().openMenu({ kind, taskIds: targetIds() });
+    const menu = (kind: MenuKind) => () => ui().openMenu({ kind, taskIds: targetIds() });
     const go = (to: string) => () => {
       ui().closeDetail();
       navigate(to);
@@ -82,6 +81,7 @@ export function useGlobalKeys(extra?: () => Binding[]) {
       { keys: "d", when: hasTarget, run: menu("due") },
       { keys: "l", when: hasTarget, run: menu("labels") },
       { keys: "m", when: hasTarget, run: menu("project") },
+      { keys: "a", when: hasTarget, run: menu("assignee") },
       {
         keys: "backspace",
         when: hasTarget,

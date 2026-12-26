@@ -141,6 +141,7 @@ const SHEET: { title: string; rows: [string, string][] }[] = [
       ["d", "Due date"],
       ["l", "Labels"],
       ["m", "Move to project"],
+      ["a", "Assign"],
       ["v", "List or board"],
       ["backspace", "Delete"],
     ],

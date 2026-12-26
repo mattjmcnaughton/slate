@@ -6,6 +6,7 @@ import {
   type BackgroundAgent,
   type BackgroundAgentPatch,
   type ItemTypeOut,
+  type McpAgent,
   api,
 } from "../lib/api";
 import { formatRelative, formatShort } from "../lib/dates";
@@ -19,10 +20,12 @@ import {
   useApiKeys,
   useItemTypeMutations,
   useItemTypes,
+  useMcpAgents,
   useMe,
   usePatchAgent,
   usePatchAgentSettings,
   usePatchSettings,
+  useRenameMcpAgent,
   useRunAgent,
   useSettings,
 } from "../lib/queries";
@@ -42,6 +45,7 @@ import {
 import { Markdown } from "./Markdown";
 import { ModelKeySection } from "./ModelKey";
 import { signOut } from "./Palette";
+import { Avatar } from "./People";
 import { ModeSeg, modeDoes } from "./Review";
 import { IconBack, IconPlus, StatusIcon } from "./icons";
 
@@ -687,8 +691,158 @@ function AgentsTab() {
             on this server yet.
           </p>
         )}
+        <McpAgents />
       </div>
     </div>
+  );
+}
+
+/** A name that turns into a field on click: Enter saves, Esc puts it back. */
+function RenameInline({
+  value,
+  label,
+  onSave,
+  className = "",
+}: {
+  value: string;
+  label: string;
+  onSave: (name: string) => void;
+  className?: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  if (draft === null) {
+    return (
+      <button
+        type="button"
+        title={`Rename ${value}`}
+        aria-label={`Rename ${label} ${value}`}
+        onClick={() => setDraft(value)}
+        className={`-mx-1 min-w-0 truncate rounded px-1 text-left hover:bg-hover ${className}`}
+      >
+        {value}
+      </button>
+    );
+  }
+  const save = () => {
+    const name = draft.trim();
+    if (name && name !== value) onSave(name);
+    setDraft(null);
+  };
+  return (
+    <input
+      // biome-ignore lint/a11y/noAutofocus: opened by a click to rename
+      autoFocus
+      aria-label={`${label} name`}
+      value={draft}
+      maxLength={120}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") save();
+        else if (e.key === "Escape") {
+          e.stopPropagation();
+          setDraft(null);
+        }
+      }}
+      className={`${inputCls} min-w-0 flex-1`}
+    />
+  );
+}
+
+/**
+ * Named agents MCP clients act as. Every change one makes carries its name, and items
+ * assigned to it are its queue. Reconnecting the same client joins the same agent.
+ */
+function McpAgents() {
+  const agents = useMcpAgents().data;
+  return (
+    <section className="pt-8">
+      <h3 className="text-body font-semibold text-ink">Connected agents</h3>
+      <p className="mt-1 max-w-[62ch] text-ui text-ink3">
+        Each MCP client acts as a named agent. What it changes is marked with its name, and items
+        assigned to it are its queue. Reconnecting joins the same agent. Click a name to rename it.
+      </p>
+      {agents && agents.length === 0 && (
+        <p className="mt-4 rounded-md border border-dashed border-line2 px-3 py-3 text-ui text-ink3">
+          No agents yet. Sign in from Claude Code or another MCP client at{" "}
+          <code className="font-mono text-meta">{window.location.origin}/mcp</code>, or create an
+          MCP key in General.
+        </p>
+      )}
+      <ul className="mt-3 space-y-3">
+        {agents?.map((a) => (
+          <McpAgentCard key={a.id} agent={a} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function McpAgentCard({ agent }: { agent: McpAgent }) {
+  const rename = useRenameMcpAgent();
+  const { rename: renameKey } = useApiKeyMutations();
+  const go = useGo();
+  const live = agent.connections.filter((c) => !c.revoked_at).length;
+  return (
+    <li className="rounded-lg border border-line">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5">
+        <Avatar name={agent.name} agent size={28} />
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center text-body font-semibold text-accent-ink">
+            <RenameInline
+              value={agent.name}
+              label="agent"
+              onSave={(name) => rename.mutate({ id: agent.id, name })}
+            />
+          </div>
+          <div className="text-meta text-ink3">
+            {agent.client_host ?? "MCP key"} · {live} live connection{live === 1 ? "" : "s"}
+          </div>
+        </div>
+        <button
+          type="button"
+          className="btn-ghost btn-sm"
+          onClick={() => {
+            useUI.getState().setAssigneeFilter(`agent:${agent.id}`);
+            go("/all");
+          }}
+        >
+          {agent.open_assigned_count} open assigned
+        </button>
+      </div>
+      {agent.connections.length > 0 && (
+        <ul className="divide-y divide-line border-t border-line">
+          {agent.connections.map((c) => (
+            <li
+              key={c.id}
+              className={`flex items-center gap-3 px-3 py-1.5 pl-[52px] text-ui ${
+                c.revoked_at ? "text-ink3" : "text-ink2"
+              }`}
+            >
+              <span className="flex min-w-0 flex-1">
+                {c.revoked_at ? (
+                  <span className="truncate line-through decoration-ink3/50">{c.name}</span>
+                ) : (
+                  <RenameInline
+                    value={c.name}
+                    label="connection"
+                    onSave={(name) => renameKey.mutate({ id: c.id, name })}
+                  />
+                )}
+              </span>
+              <span className="chip">{c.kind === "oauth" ? "OAuth" : "MCP key"}</span>
+              <span className="w-32 text-right text-meta text-ink3">
+                {c.revoked_at
+                  ? `disconnected ${formatRelative(c.revoked_at)}`
+                  : c.last_used_at
+                    ? `used ${formatRelative(c.last_used_at)}`
+                    : "never used"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
   );
 }
 
@@ -841,6 +995,8 @@ function ApiKeys() {
   const { create, revoke } = useApiKeyMutations();
   const [name, setName] = useState("");
   const [kind, setKind] = useState<ApiKeyKind>("rest");
+  const [actAs, setActAs] = useState("");
+  const agents = useMcpAgents().data ?? [];
   const [fresh, setFresh] = useState<ApiKeyCreated | null>(null);
   const live = keys.filter((k) => !k.revoked_at);
 
@@ -852,7 +1008,7 @@ function ApiKeys() {
           e.preventDefault();
           if (!name.trim()) return;
           create.mutate(
-            { name: name.trim(), kind },
+            { name: name.trim(), kind, ...(kind === "mcp" && actAs ? { agent_id: actAs } : {}) },
             {
               onSuccess: (k) => {
                 setFresh(k);
@@ -878,6 +1034,21 @@ function ApiKeys() {
           <option value="rest">REST API</option>
           <option value="mcp">MCP (AI clients at /mcp)</option>
         </select>
+        {kind === "mcp" && (
+          <select
+            aria-label="Acts as"
+            value={actAs}
+            onChange={(e) => setActAs(e.target.value)}
+            className={inputCls}
+          >
+            <option value="">Acts as a new agent</option>
+            {agents.map((a) => (
+              <option key={a.id} value={a.id}>
+                Acts as {a.name}
+              </option>
+            ))}
+          </select>
+        )}
         <button
           type="submit"
           disabled={!name.trim() || create.isPending}

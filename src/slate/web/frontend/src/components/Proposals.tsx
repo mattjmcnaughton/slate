@@ -3,25 +3,13 @@ import type { PendingChange, Task } from "../lib/api";
 import { api } from "../lib/api";
 import { formatRelative } from "../lib/dates";
 import { later } from "../lib/later";
-import { findTask, qk, useAgents, usePendingActions } from "../lib/queries";
+import { findTask, qk, usePendingActions } from "../lib/queries";
 import { useUI } from "../stores/ui";
 import { Markdown } from "./Markdown";
+import { Avatar, useAgentName } from "./People";
 import { StatusIcon } from "./icons";
 
-const NAMES: Record<string, string> = {
-  agent: "Slate",
-  mcp: "An MCP client",
-  duplicates: "Duplicate detection",
-  triage: "Triage",
-  categorize: "Categorize",
-  cleanup: "Clean up",
-};
-
-/** Who made a change: the chat agent, an MCP client, or a background agent by name. */
-export function useAgentName(): (origin: string) => string {
-  const agents = useAgents().data;
-  return (origin) => agents?.find((a) => a.key === origin)?.name ?? NAMES[origin] ?? origin;
-}
+export { useAgentName } from "./People";
 
 /** An item a card is about: from any cached list first, else one GET for it. */
 function useTaskLine(id: string | null | undefined): Task | undefined {
@@ -213,9 +201,14 @@ export function ProposalCard({
         {p.error && <p className="mt-1 text-meta text-red">{p.error}</p>}
       </div>
       <footer className="flex min-h-[44px] flex-wrap items-center gap-1.5 py-1.5 pl-3.5 pr-2.5">
-        <span className="min-w-[11rem] flex-1 truncate text-meta text-ink3">
-          {name(p.origin)}
-          {p.created_at ? `, ${formatRelative(p.created_at)}` : ""}
+        <span className="flex min-w-[11rem] flex-1 items-center gap-1.5 truncate text-meta text-ink3">
+          {p.agent_id && <Avatar name={name(p.origin, p.agent_id)} agent size={16} />}
+          <span className="truncate">
+            <span className={p.agent_id ? "font-medium text-accent-ink" : undefined}>
+              {name(p.origin, p.agent_id)}
+            </span>
+            {p.created_at ? `, ${formatRelative(p.created_at)}` : ""}
+          </span>
         </span>
         {pending ? (
           <>
