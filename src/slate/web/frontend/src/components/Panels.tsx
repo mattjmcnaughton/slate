@@ -26,6 +26,7 @@ import { composer } from "./Composer";
 import { TypeTile, plural } from "./ItemType";
 import { Markdown } from "./Markdown";
 import { QuickAdd } from "./QuickAdd";
+import { MakeTaskButton, TasksFromNote } from "./TaskDetail";
 import { Empty, type Group, RowsSkeleton, TaskGroups, usePageContext } from "./TaskList";
 import { ProgressBar } from "./TaskMeta";
 import { Dot, IconBack, IconBoard, IconClose, IconList, IconRepeat, STATUSES } from "./icons";
@@ -620,7 +621,9 @@ export function NotePanel({ id }: { id: string }) {
             )}
           </button>
         )}
+        <TasksFromNote links={note.tasks_from_note ?? []} />
         <div className="mt-6 flex gap-2">
+          <MakeTaskButton note={note} />
           <button
             type="button"
             className="btn btn-sm"

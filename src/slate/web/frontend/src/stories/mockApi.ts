@@ -21,6 +21,7 @@ import type {
   Project,
   Recurrence,
   Task,
+  TaskLink,
   TaskStatus,
   Token,
 } from "../lib/api";
@@ -92,6 +93,7 @@ function task(id: number, title: string, extra: Partial<Task> = {}): Task {
     comment_count: 0,
     subtask_count: 0,
     open_subtask_count: 0,
+    source_note_id: null,
     created_at: ago(24 * 5 + id),
     updated_at: ago(id),
     ...extra,
@@ -177,7 +179,9 @@ function demo(): Db {
       due_date: d(0),
       due_time: "07:00:00",
       recurrence: rec("FREQ=DAILY", "every day", "07:00:00"),
-      completed_runs: 12,
+      completed_runs: 40,
+      streak: { current: 12, best: 21 },
+      created_at: ago(24 * 60),
     }),
     task(9, "Weekly review", {
       priority: 3,
@@ -249,8 +253,14 @@ function demo(): Db {
       comment_count: 1,
     }),
     task(25, "Headcount request", { project_id: pid(3), priority: 2, due_date: d(4) }),
-    task(26, "Offsite agenda", { project_id: pid(3), due_date: d(8) }),
-    task(27, "Collect team input", { project_id: pid(3), status: "done", completed_at: ago(26) }),
+    // Made from the note "Offsite ideas" (SLT-46).
+    task(26, "Offsite agenda", { project_id: pid(3), due_date: d(8), source_note_id: tid(46) }),
+    task(27, "Collect team input", {
+      project_id: pid(3),
+      status: "done",
+      completed_at: ago(26),
+      source_note_id: tid(46),
+    }),
     task(28, "1:1 with Priya", {
       project_id: pid(3),
       due_date: d(0),
@@ -351,6 +361,28 @@ function demo(): Db {
       data: { field: "priority", from: 3, to: 2 },
       created_at: ago(36),
     },
+    // Stretch: a missed day 13 days ago broke the streak; 12 done since.
+    {
+      id: oid(102),
+      task_id: tid(8),
+      kind: "missed_run",
+      data: { due: d(-13), next: d(-12) },
+      created_at: ago(24 * 12 + 1),
+    },
+    ...[2, 1].map((n) => ({
+      id: oid(102 + n),
+      task_id: tid(8),
+      kind: "completed_run",
+      data: { due: d(-n), next: d(-n + 1) },
+      created_at: ago(24 * n - 1),
+    })),
+    ...[26, 27].map((n) => ({
+      id: oid(104 + n),
+      task_id: tid(n),
+      kind: "made_from_note",
+      data: { note_id: tid(46), key: "SLT-46" },
+      created_at: ago(24 * 5 + n),
+    })),
   );
   return {
     areas: [
@@ -674,13 +706,20 @@ function projectsWithProgress(): Project[] {
   });
 }
 
+const link = (t: Task): TaskLink => ({ id: t.id, key: t.key, title: t.title, status: t.status });
+
 function withCounts(t: Task): Task {
   const subs = db.tasks.filter((s) => s.parent_id === t.id);
+  const note = t.source_note_id ? db.tasks.find((x) => x.id === t.source_note_id) : undefined;
+  const lapses = db.itemTypes.find((x) => x.key === t.kind)?.lapse_missed && t.recurrence;
   return {
     ...t,
     subtask_count: subs.length,
     open_subtask_count: subs.filter((s) => !closed(s.status)).length,
     comment_count: db.comments.filter((c) => c.task_id === t.id).length,
+    source_note: note ? link(note) : null,
+    tasks_from_note: db.tasks.filter((x) => x.source_note_id === t.id).map(link),
+    streak: lapses ? (t.streak ?? { current: 0, best: 0 }) : null,
   };
 }
 
@@ -884,6 +923,15 @@ function create(fields: Partial<Task> & { title: string }): Task {
   if (t.project_id) t.area_id = null;
   if (t.parent_id) t.parent_key = db.tasks.find((x) => x.id === t.parent_id)?.key ?? null;
   db.tasks.push(t);
+  const now = new Date().toISOString();
+  const log = (task_id: string, kind: string, data: Record<string, unknown> = {}) =>
+    db.activity.push({ id: oid(++db.seq), task_id, kind, data, created_at: now });
+  log(t.id, "created");
+  const note = t.source_note_id ? findTask(t.source_note_id) : undefined;
+  if (note) {
+    log(t.id, "made_from_note", { note_id: note.id, key: note.key });
+    log(note.id, "made_task", { task_id: t.id, key: t.key });
+  }
   return withCounts(t);
 }
 
@@ -963,15 +1011,24 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
         ...(clear_recurrence ? { recurrence: null } : {}),
       });
     }
-    case "DELETE tasks/:ref":
-      db.tasks = db.tasks.filter((t) => t !== findTask(ref));
+    case "DELETE tasks/:ref": {
+      const gone = findTask(ref);
+      db.tasks = db.tasks.filter((t) => t !== gone);
+      for (const t of db.tasks) if (t.source_note_id === gone.id) t.source_note_id = null;
       return undefined;
+    }
     case "POST tasks/:ref/complete": {
       const t = findTask(ref);
       const s = t.recurrence ? (step(t.recurrence) ?? 30) : null;
+      const current = (t.streak?.current ?? 0) + 1;
+      const streak = { current, best: Math.max(current, t.streak?.best ?? 0) };
       const done =
         s !== null && t.due_date
-          ? save(t, { due_date: addDays(t.due_date, s), completed_runs: t.completed_runs + 1 })
+          ? save(t, {
+              due_date: addDays(t.due_date, s),
+              completed_runs: t.completed_runs + 1,
+              streak,
+            })
           : save(t, { status: "done", completed_at: new Date().toISOString() });
       const open = db.tasks.filter((x) => x.parent_id === t.id && !closed(x.status)).length;
       return { task: done, open_subtasks: open };
@@ -1031,6 +1088,7 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
       const t = {
         id: uuid(9, ++db.seq),
         actionable: true,
+        lapse_missed: false,
         position: db.itemTypes.length,
         description: "",
         color: "#6b7280",
@@ -1160,6 +1218,7 @@ export const ITEM_TYPES: ItemTypeOut[] = [
     description: "Something to do, with an end. Starts with a verb.",
     color: "#2f6fde",
     actionable: true,
+    lapse_missed: false,
     position: 0,
   },
   {
@@ -1170,6 +1229,7 @@ export const ITEM_TYPES: ItemTypeOut[] = [
       "Something to remember, not to do: decisions, ideas, things people said. Never has a date.",
     color: "#b7791f",
     actionable: false,
+    lapse_missed: false,
     position: 1,
   },
   {
@@ -1180,6 +1240,7 @@ export const ITEM_TYPES: ItemTypeOut[] = [
       "Small things I want to do most days, like stretching. Missing one is fine; never mark these overdue.",
     color: "#1f7880",
     actionable: true,
+    lapse_missed: true,
     position: 2,
   },
   {
@@ -1190,6 +1251,7 @@ export const ITEM_TYPES: ItemTypeOut[] = [
       "Deliberate practice with a session plan, such as piano or long runs. Keep what I worked on in the description.",
     color: "#7a4bb0",
     actionable: true,
+    lapse_missed: false,
     position: 3,
   },
 ];

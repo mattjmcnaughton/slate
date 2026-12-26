@@ -1,4 +1,4 @@
-// Item types: task and note ship with Slate; the owner adds more (habit, practice).
+// Item types: task, note, and habit ship with Slate; the owner adds more (practice).
 // A type has a name, a color, a description that tells the agent what belongs in it, and
 // whether it is actionable. Non-actionable types (notes) have no status or due date.
 

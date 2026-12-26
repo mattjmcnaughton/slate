@@ -107,6 +107,7 @@ const BLANK: ItemTypeOut = {
   description: "",
   color: TYPE_COLORS[2],
   actionable: true,
+  lapse_missed: false,
   position: 0,
 };
 
@@ -240,10 +241,31 @@ function TypeEditor({ type, isNew }: { type: ItemTypeOut; isNew: boolean }) {
             label="Actionable"
             on={value.actionable}
             disabled={!isNew}
-            onChange={(on) => set({ actionable: on })}
+            onChange={(on) => set({ actionable: on, lapse_missed: on && value.lapse_missed })}
           />
         </div>
       </div>
+
+      {value.actionable && (
+        <div className="mt-5">
+          <Label hint="For habits. A repeating item that is not done by its day counts as missed and moves on to today, so it never piles up as overdue. Done days in a row show as a streak.">
+            Missed days lapse
+          </Label>
+          <div className="flex min-h-[48px] items-center gap-3 rounded-lg border border-line px-3.5">
+            <div className="min-w-0 flex-1 text-ui text-ink">
+              {value.lapse_missed ? "Missed days lapse" : "Missed days stay overdue"}
+            </div>
+            <Switch
+              label="Missed days lapse"
+              on={value.lapse_missed}
+              onChange={(on) => {
+                set({ lapse_missed: on });
+                if (!isNew) patch.mutate({ key: type.key, body: { lapse_missed: on } });
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       <div className="mt-5">
         <Label>In a list</Label>
@@ -278,6 +300,7 @@ function TypeEditor({ type, isNew }: { type: ItemTypeOut; isNew: boolean }) {
                     description: draft.description,
                     color: draft.color,
                     actionable: draft.actionable,
+                    lapse_missed: draft.actionable && draft.lapse_missed,
                     position: types.length,
                   },
                   { onSuccess: (t) => go(`/settings/types/${t.key}`) },

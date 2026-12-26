@@ -68,6 +68,18 @@ export function describeActivity(a: Activity, lookups: Lookups): string {
       const next = str(d.next);
       return next ? `Completed a run; next is ${formatShort(next)}` : "Completed the last run";
     }
+    case "missed_run": {
+      const due = str(d.due);
+      const count = Number(d.count ?? 1);
+      if (count > 1 && due && str(d.through)) {
+        return `Missed ${count} runs, ${formatShort(due)} to ${formatShort(String(d.through))}`;
+      }
+      return due ? `Missed the run due ${formatShort(due)}` : "Missed a run";
+    }
+    case "made_task":
+      return `Made a task from this note: ${str(d.key) ?? "a task"}`;
+    case "made_from_note":
+      return `Made from note ${str(d.key) ?? ""}`.trim();
     case "commented":
       return "Commented";
     case "status":

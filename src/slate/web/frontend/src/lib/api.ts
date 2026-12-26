@@ -86,6 +86,8 @@ export interface ItemTypeOut {
   color: string;
   /** Actionable types have a status, due date, priority, and repeat. Notes do not. */
   actionable: boolean;
+  /** Missed days lapse: a repeating item's missed runs are logged and it moves to today. */
+  lapse_missed: boolean;
   position: number;
 }
 
@@ -95,12 +97,21 @@ export interface ItemTypeIn {
   description?: string;
   color?: string;
   actionable?: boolean;
+  lapse_missed?: boolean;
   position?: number;
 }
 
 export type ItemTypePatch = Partial<
-  Pick<ItemTypeOut, "name" | "description" | "color" | "position">
+  Pick<ItemTypeOut, "name" | "description" | "color" | "lapse_missed" | "position">
 >;
+
+/** Another item, as linked from a task: a source note or a task made from a note. */
+export interface TaskLink {
+  id: string;
+  key: string;
+  title: string;
+  status: TaskStatus;
+}
 
 export interface Task {
   id: string;
@@ -126,6 +137,14 @@ export interface Task {
   comment_count: number;
   subtask_count: number;
   open_subtask_count: number;
+  /** The note this task was made from. */
+  source_note_id: string | null;
+  /** Single-task responses only (detail, create, patch, complete). */
+  source_note?: TaskLink | null;
+  /** For a note, tasks made from it. Single-task responses only. */
+  tasks_from_note?: TaskLink[];
+  /** Runs done in a row, for a repeating item whose missed days lapse (a habit). */
+  streak?: { current: number; best: number } | null;
   created_at: string;
   updated_at: string;
 }
@@ -143,6 +162,8 @@ export interface TaskIn {
   due_date?: string | null;
   due_time?: string | null;
   due_string?: string | null;
+  /** Make the task from this note; both get linked. */
+  source_note_id?: string | null;
 }
 
 /** Leave a field out to keep it; send null to clear it. */

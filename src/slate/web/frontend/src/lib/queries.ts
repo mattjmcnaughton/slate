@@ -477,7 +477,11 @@ export function useCreateTask() {
   return useMutation({
     mutationFn: (body: TaskIn) => api.createTask(body),
     onError: errorToast,
-    onSettled: (_d, _e, body) => invalidateTasks(qc, body.parent_id ?? undefined),
+    onSettled: (_d, _e, body) => {
+      invalidateTasks(qc, body.parent_id ?? undefined);
+      // The note shows the tasks made from it, and its history logs each one.
+      if (body.source_note_id) invalidateTasks(qc, body.source_note_id);
+    },
   });
 }
 
