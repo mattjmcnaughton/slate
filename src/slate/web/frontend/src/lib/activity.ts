@@ -54,10 +54,24 @@ const FIELD: Record<string, string> = {
   label_ids: "labels",
 };
 
-/** One line describing an activity entry, such as "Moved from Todo to In progress". */
-export function describeActivity(a: Activity, lookups: Lookups): string {
+/**
+ * One line describing an activity entry, such as "Moved from Todo to In progress".
+ * `assignee` names an assignee ref ("agent:<id>" or "user:<id>").
+ */
+export function describeActivity(
+  a: Activity,
+  lookups: Lookups,
+  assignee: (ref: string) => string = () => "someone",
+): string {
   const d = a.data;
   switch (a.kind) {
+    case "assigned": {
+      const to = String(d.to ?? "");
+      if (a.agent_id && to === `agent:${a.agent_id}`) return "Took this on";
+      return `Assigned this to ${assignee(to)}`;
+    }
+    case "unassigned":
+      return d.from ? `Unassigned ${assignee(String(d.from))}` : "Removed the assignee";
     case "created":
       return "Created the task";
     case "completed":

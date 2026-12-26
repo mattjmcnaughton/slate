@@ -27,6 +27,8 @@ CATALOG = {
     "save_project",
     "save_area",
     "save_label",
+    "my_queue",
+    "claim",
 }
 
 
@@ -235,3 +237,116 @@ def test_mcp_clients_get_how_i_work_and_file_notes(client):
         client, key, "save_tasks", {"tasks": [{"title": "Try a weekly review", "kind": "note"}]}
     )
     assert made["tasks"][0]["kind"] == "note"
+
+
+def _mcp_key(c: TestClient, name: str = "Claude Code", **agent) -> tuple[dict, str]:
+    """A manual MCP key and the id of the agent it acts as."""
+    r = c.post("/api/api-keys", json={"name": name, "kind": "mcp", **agent})
+    assert r.status_code == 201, r.text
+    return {"Authorization": f"Bearer {r.json()['secret']}"}, r.json()["agent_id"]
+
+
+def test_mcp_writes_are_attributed_to_the_keys_agent(client):
+    key, agent_id = _mcp_key(client)
+    [agent] = client.get("/api/mcp-agents").json()
+    assert (agent["id"], agent["name"]) == (agent_id, "Claude Code")
+    assert [c["kind"] for c in agent["connections"]] == ["manual"]
+
+    out = call(client, key, "save_tasks", {"tasks": [{"title": "Draft spec"}]})
+    [pending] = client.get("/api/pending-changes").json()
+    assert pending["agent_id"] == agent_id and pending["origin"] == "mcp"
+    applied = client.post(f"/api/pending-changes/{out['pending_change_ids'][0]}/apply", json={})
+    ref = applied.json()["result"]["tasks"][0]["key"]
+    [created] = client.get(f"/api/tasks/{ref}/activity").json()
+    assert (created["via"], created["agent_id"]) == ("mcp", agent_id)
+
+    _set(client, mode="apply")
+    call(client, key, "add_comment", {"ref": ref, "body": "Started"})
+    client.post(f"/api/tasks/{ref}/comments", json={"body": "Thanks"})
+    comments = client.get(f"/api/tasks/{ref}/comments").json()
+    assert [(c["body"], c["agent_id"]) for c in comments] == [
+        ("Started", agent_id),
+        ("Thanks", None),
+    ]
+    # A person's change in the browser carries no agent.
+    client.patch(f"/api/tasks/{ref}", json={"priority": 2})
+    assert client.get(f"/api/tasks/{ref}/activity").json()[-1]["agent_id"] is None
+    overview = call(client, key, "get_overview", {})
+    assert overview["my_agent"]["id"] == agent_id
+    assert [a["name"]["untrusted"] for a in overview["agents"]] == ["Claude Code"]
+
+
+def test_an_agent_works_its_own_queue_without_review_in_suggest_mode(client):
+    key, agent_id = _mcp_key(client)
+    other_key, other_id = _mcp_key(client, "Amp")
+    mine = client.post(
+        "/api/tasks", json={"title": "Fix bug", "assignee": {"kind": "agent", "id": agent_id}}
+    ).json()["key"]
+    theirs = client.post(
+        "/api/tasks", json={"title": "Write docs", "assignee": {"kind": "agent", "id": other_id}}
+    ).json()["key"]
+    loose = client.post("/api/tasks", json={"title": "Loose end", "priority": 1}).json()["key"]
+
+    queue = call(client, key, "my_queue", {})["tasks"]
+    assert [t["key"] for t in queue] == [mine] and queue[0]["assignee"] == f"agent:{agent_id}"
+
+    # On its own item: claim, comment, status, complete, and reopen run at once.
+    claimed = call(client, key, "claim", {"ref": mine})
+    assert claimed["outcome"] == "applied" and claimed["tasks"][0]["status"] == "in_progress"
+    assert call(client, key, "add_comment", {"ref": mine, "body": "On it"})["outcome"] == "applied"
+    status = {"tasks": [{"ref": mine, "status": "todo", "assignee": "me"}]}
+    assert call(client, key, "save_tasks", status)["outcome"] == "applied"
+    assert call(client, key, "complete_task", {"ref": mine})["outcome"] == "applied"
+    assert call(client, key, "reopen_task", {"ref": mine})["outcome"] == "applied"
+    assert client.get("/api/pending-changes").json() == []
+
+    # Anything else still follows suggest mode.
+    pending = [
+        ("save_tasks", {"tasks": [{"ref": mine, "title": "Renamed"}]}),
+        ("save_tasks", {"tasks": [{"ref": mine, "assignee": "Amp"}]}),
+        ("save_tasks", {"tasks": [{"ref": theirs, "status": "done"}]}),
+        ("complete_task", {"ref": theirs}),
+        ("add_comment", {"ref": loose, "body": "Hi"}),
+        ("claim", {"ref": loose}),
+        ("delete_task", {"ref": mine}),
+    ]
+    for tool, args in pending:
+        assert call(client, key, tool, args)["outcome"] == "pending", (tool, args)
+    assert call(client, other_key, "complete_task", {"ref": mine})["outcome"] == "pending"
+    assert client.get(f"/api/tasks/{mine}").json()["title"] == "Fix bug"
+
+    # Applying the pending claim assigns the loose end to the agent that asked.
+    claim = next(p for p in client.get("/api/pending-changes").json() if p["tool"] == "claim")
+    client.post(f"/api/pending-changes/{claim['id']}/apply", json={})
+    task = client.get(f"/api/tasks/{loose}").json()
+    assert task["assignee"] == {"kind": "agent", "id": agent_id, "name": "Claude Code"}
+    assert task["status"] == "in_progress"
+    assert [t["key"] for t in call(client, key, "my_queue", {})["tasks"]] == [loose, mine]
+    found = call(client, key, "find_tasks", {"assignee": "Amp"})["tasks"]
+    assert [t["key"] for t in found] == [theirs]
+
+
+def test_the_sidebar_can_assign_but_has_no_queue(client):
+    import asyncio
+    from uuid import UUID
+
+    from slate.auth import User
+    from slate.services.tools import ToolContext, ToolError, call_tool
+
+    _mcp_key(client, "Amp")
+    _set(client, mode="apply")
+    container = client.app.state.container
+    me = client.get("/api/me").json()
+    user = User(id=UUID(me["id"]), workspace_id=UUID(me["workspace_id"]), name="Me")
+    ctx = ToolContext(container.uow_factory, container.clock, user, "agent")
+
+    async def run() -> str:
+        with pytest.raises(ToolError) as e:
+            await call_tool(ctx, "my_queue", {})
+        assert e.value.code == "no_agent"
+        with pytest.raises(ToolError):
+            await call_tool(ctx, "save_tasks", {"tasks": [{"title": "X", "assignee": "me"}]})
+        out = await call_tool(ctx, "save_tasks", {"tasks": [{"title": "Docs", "assignee": "Amp"}]})
+        return out.model_dump(mode="json")["tasks"][0]["assignee"]
+
+    assert asyncio.run(run()).startswith("agent:")

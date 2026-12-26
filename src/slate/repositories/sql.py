@@ -18,6 +18,7 @@ from slate.domain import (
     CLOSED_STATUSES,
     Account,
     Activity,
+    Agent,
     AgentMessage,
     AgentMode,
     ApiKey,
@@ -41,6 +42,7 @@ from slate.domain import (
 from slate.models import (
     ActivityRow,
     AgentMessageRow,
+    AgentRow,
     ApiKeyRow,
     AreaRow,
     CommentRow,
@@ -83,7 +85,8 @@ _SIMPLE = {
         ItemType,
         ("key", "name", "description", "color", "actionable", "position"),
     ),
-    "comments": (CommentRow, Comment, ("task_id", "body")),
+    "comments": (CommentRow, Comment, ("task_id", "body", "via", "agent_id")),
+    "agents": (AgentRow, Agent, ("name", "client_id")),
 }
 
 _COMMON = ("id", "workspace_id", "created_at", "updated_at")
@@ -135,6 +138,8 @@ def _task_to_entity(row: TaskRow, label_ids: list[UUID]) -> Task:
         completed_runs=row.completed_runs,
         completed_at=row.completed_at,
         label_ids=sorted(label_ids),
+        assignee_user_id=row.assignee_user_id,
+        assignee_agent_id=row.assignee_agent_id,
         position=row.position,
         created_at=row.created_at,
         updated_at=row.updated_at,
@@ -154,6 +159,8 @@ def _fill_task_row(row: TaskRow, t: Task) -> None:
         "due_time",
         "completed_runs",
         "completed_at",
+        "assignee_user_id",
+        "assignee_agent_id",
         "position",
     ):
         setattr(row, f, getattr(t, f))
@@ -330,6 +337,22 @@ class SqlCommentRepository(_SqlRepo):
         return {tid: n for tid, n in (await self.s.execute(q)).all()}
 
 
+class SqlAgentRepository(_SqlRepo):
+    name = "agents"
+
+    async def get_by_client_id(self, client_id: str) -> Agent | None:
+        q = select(AgentRow).where(
+            AgentRow.workspace_id == self.ws, AgentRow.client_id == client_id
+        )
+        row = (await self.s.execute(q)).scalar_one_or_none()
+        return _to_entity(self.name, row) if row else None
+
+    async def list(self) -> builtins.list[Agent]:
+        q = select(AgentRow).where(AgentRow.workspace_id == self.ws)
+        rows = (await self.s.execute(q.order_by(AgentRow.created_at, AgentRow.id))).scalars()
+        return [_to_entity(self.name, r) for r in rows]
+
+
 class SqlTaskRepository(_Owned):
     async def _labels(self, task_ids: builtins.list[UUID]) -> dict[UUID, builtins.list[UUID]]:
         out: dict[UUID, list[UUID]] = {i: [] for i in task_ids}
@@ -448,6 +471,12 @@ class SqlTaskRepository(_Owned):
             q = q.where(TaskRow.priority.in_(f.priorities))
         if f.kinds:
             q = q.where(TaskRow.kind.in_(f.kinds))
+        if f.assignee_user_id is not None:
+            q = q.where(TaskRow.assignee_user_id == f.assignee_user_id)
+        if f.assignee_agent_id is not None:
+            q = q.where(TaskRow.assignee_agent_id == f.assignee_agent_id)
+        if f.unassigned:
+            q = q.where(TaskRow.assignee_user_id.is_(None), TaskRow.assignee_agent_id.is_(None))
         if f.label_id is not None:
             q = q.where(
                 TaskRow.id.in_(
@@ -568,6 +597,7 @@ class SqlPendingChangeRepository(_Owned):
             error=r.error,
             result=r.result,
             detail=r.detail,
+            agent_id=r.agent_id,
             created_at=r.created_at,
             resolved_at=r.resolved_at,
         )
@@ -585,6 +615,7 @@ class SqlPendingChangeRepository(_Owned):
             error=change.error,
             result=change.result,
             detail=change.detail,
+            agent_id=change.agent_id,
             created_at=change.created_at or self.clock.now(),
             resolved_at=change.resolved_at,
         )
@@ -825,6 +856,7 @@ _API_KEY_FIELDS = (
     "refresh_digest",
     "previous_refresh_digest",
     "refresh_expires_at",
+    "agent_id",
 )
 
 
@@ -858,6 +890,7 @@ class SqlApiKeyRepository:
         if row is None:
             raise NotFoundError(f"api key {key.id}")
         row.name, row.last_used_at, row.revoked_at = key.name, key.last_used_at, key.revoked_at
+        row.agent_id = key.agent_id
         await self.s.flush()
         return self._entity(row)
 
@@ -988,6 +1021,7 @@ class SqlUnitOfWork:
         self.projects = SqlProjectRepository(s, c, ws)
         self.labels = SqlLabelRepository(s, c, ws)
         self.item_types = SqlItemTypeRepository(s, c, ws)
+        self.agents = SqlAgentRepository(s, c, ws)
         self.tasks = SqlTaskRepository(s, c, ws)
         self.comments = SqlCommentRepository(s, c, ws)
         self.activity = SqlActivityRepository(s, c, ws)

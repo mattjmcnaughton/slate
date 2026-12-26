@@ -3,6 +3,7 @@ import type { Task } from "../lib/api";
 import { type Lookups, useToggleComplete } from "../lib/queries";
 import { useUI } from "../stores/ui";
 import { type ItemType, TypeGlyph, TypeMark, isBuiltin, typeIcon } from "./ItemType";
+import { AssigneeAvatar } from "./People";
 import { Counts, DueChip, LabelChips, Where } from "./TaskMeta";
 import { IconCalendar, IconCheck, IconRepeat, PriorityIcon, StatusIcon } from "./icons";
 
@@ -175,6 +176,11 @@ export function TaskRow({ task, today, lookups, hideWhere, hideDue, type, compac
           {task.priority === 1 && (
             <span className="desk:hidden">
               <PriorityIcon priority={1} size={12} />
+            </span>
+          )}
+          {task.assignee && (
+            <span title={`Assigned to ${task.assignee.name}`} className="flex">
+              <AssigneeAvatar assignee={task.assignee} size={18} />
             </span>
           )}
         </span>

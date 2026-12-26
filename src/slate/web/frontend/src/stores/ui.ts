@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type MenuKind = "status" | "priority" | "labels" | "due" | "project";
+export type MenuKind = "status" | "priority" | "labels" | "due" | "project" | "assignee";
 
 export interface MenuState {
   kind: MenuKind;
@@ -59,6 +59,9 @@ interface UIState {
   setInlineQuickAdd: (focus: (() => void) | null) => void;
 
   menu: MenuState | null;
+  /** All items: show only one assignee's ("unassigned", "user:<id>", "agent:<id>"). */
+  assigneeFilter: string | null;
+  setAssigneeFilter: (f: string | null) => void;
   openMenu: (m: MenuState) => void;
   closeMenu: () => void;
 
@@ -123,6 +126,8 @@ export const useUI = create<UIState>((set, get) => ({
   setInlineQuickAdd: (inlineQuickAdd) => set({ inlineQuickAdd }),
 
   menu: null,
+  assigneeFilter: null,
+  setAssigneeFilter: (assigneeFilter) => set({ assigneeFilter }),
   openMenu: (menu) => set({ menu }),
   closeMenu: () => set({ menu: null }),
 

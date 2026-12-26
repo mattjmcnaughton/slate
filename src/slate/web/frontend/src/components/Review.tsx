@@ -174,7 +174,7 @@ function ActionRow({ change }: { change: PendingChange }) {
           <p className="mt-0.5 font-serif text-body leading-[22px] text-ink2">{change.reason}</p>
         )}
         <p className="mt-1 text-meta text-ink3">
-          {name(change.origin)}
+          {name(change.origin, change.agent_id)}
           {change.resolved_at ? `, ${formatRelative(change.resolved_at)}` : ""}
           {undone && ". Undone."}
         </p>

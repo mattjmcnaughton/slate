@@ -19,6 +19,8 @@ SAFE = {
         "how_i_work",
     ),  # the owner's AGENT.md; agents cannot write it  # slugs matching dtos.KIND_KEY
     ("TaskRow", "parent_key"),
+    ("TaskRow", "assignee"),  # agent:<uuid> or user:<uuid>
+    ("TaskDetail", "assignee"),
     ("TaskDetail", "key"),
     ("TaskDetail", "parent_key"),
     ("CommentRow", "created_at"),

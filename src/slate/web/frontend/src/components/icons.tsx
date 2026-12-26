@@ -252,6 +252,13 @@ export const IconUndo = (p: IconProps) => (
 );
 /** Show or hide the agent column. */
 export const IconColumns = (p: IconProps) => <Icon {...p} d="M2.5 3.5h11v9h-11zM7 3.5v9" />;
+/** A person: assignee. */
+export const IconAssign = (p: IconProps) => (
+  <Icon
+    {...p}
+    d="M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3 13.5c.6-2.6 2.6-4 5-4s4.4 1.4 5 4"
+  />
+);
 export const IconArrowRight = (p: IconProps) => <Icon {...p} d="M3 8h10M9.5 4.5L13 8l-3.5 3.5" />;
 
 /**

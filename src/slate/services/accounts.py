@@ -77,8 +77,14 @@ class IssuedKey:
 
 
 async def issue_key(
-    uow: UnitOfWork, user_id: UUID, workspace_id: UUID, name: str, kind: ApiKeyKind
+    uow: UnitOfWork,
+    user_id: UUID,
+    workspace_id: UUID,
+    name: str,
+    kind: ApiKeyKind,
+    agent_id: UUID | None = None,
 ) -> IssuedKey:
+    """A new key; an mcp key acts as ``agent_id`` (``services/agents.py``)."""
     secret = KEY_PREFIX + secrets.token_urlsafe(32)
     key = await uow.api_keys.add(
         ApiKey(
@@ -87,9 +93,19 @@ async def issue_key(
             name=name,
             digest=digest(secret),
             kind=kind,
+            agent_id=agent_id if kind == ApiKeyKind.MCP else None,
         )
     )
     return IssuedKey(key, secret)
+
+
+async def rename_key(uow: UnitOfWork, user_id: UUID, key_id: UUID, name: str) -> ApiKey | None:
+    """Rename one of ``user_id``'s keys or connections; None when it is not theirs."""
+    for key in await uow.api_keys.list_for_user(user_id):
+        if key.id == key_id:
+            key.name = name
+            return await uow.api_keys.update(key)
+    return None
 
 
 async def revoke_key(uow: UnitOfWork, user_id: UUID, key_id: UUID, clock: Clock) -> bool:

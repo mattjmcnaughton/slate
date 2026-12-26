@@ -18,10 +18,12 @@ import {
 } from "../lib/queries";
 import type { MenuKind } from "../stores/ui";
 import { useUI } from "../stores/ui";
+import { AssigneeAvatar, Avatar, WhoName, useActor, useAssigneeName } from "./People";
 import { QuickAdd } from "./QuickAdd";
 import { TaskRow } from "./TaskRow";
 import {
   Dot,
+  IconAssign,
   IconBack,
   IconCalendar,
   IconClose,
@@ -312,6 +314,23 @@ function Properties({ task }: { task: Task }) {
           </PropButton>
         </PropRow>
       )}
+      <PropRow label="Assignee">
+        <PropButton kind="assignee" task={task}>
+          {task.assignee ? (
+            <>
+              <AssigneeAvatar assignee={task.assignee} />
+              <span className={task.assignee.kind === "agent" ? "text-accent-ink" : undefined}>
+                {task.assignee.name}
+              </span>
+            </>
+          ) : (
+            <>
+              <IconAssign size={14} className="text-ink3" />
+              <span className="text-ink3">Unassigned</span>
+            </>
+          )}
+        </PropButton>
+      </PropRow>
       <PropRow label="Project">
         <PropButton kind="project" task={task}>
           {project || area ? (
@@ -543,8 +562,13 @@ function Subtasks({ task }: { task: Task }) {
 
 type Entry = { at: string; comment?: Comment; activity?: Activity };
 
+/** "Moved to Done" as "Claude Code moved to Done", with who in front. */
+const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
 function Timeline({ task }: { task: Task }) {
   const lookups = useLookups();
+  const actor = useActor();
+  const assigneeName = useAssigneeName();
   const comments = useComments(task.id).data ?? [];
   const activity = useActivity(task.id).data ?? [];
   const { add } = useCommentMutations(task.id);
@@ -581,7 +605,8 @@ function Timeline({ task }: { task: Task }) {
           ) : e.activity ? (
             <li key={`a${e.activity.id}`} className="relative py-1.5 text-meta text-ink2">
               <span className="absolute -left-[24.5px] top-[11px] h-2 w-2 rounded-full border border-line2 bg-panel" />
-              {describeActivity(e.activity, lookups)}
+              <WhoName who={actor(e.activity)} />{" "}
+              {lower(describeActivity(e.activity, lookups, assigneeName))}
               <span
                 className="ml-2 text-ink3"
                 title={new Date(e.activity.created_at).toLocaleString()}
@@ -627,6 +652,7 @@ function Timeline({ task }: { task: Task }) {
 
 function CommentItem({ comment, taskId }: { comment: Comment; taskId: string }) {
   const { edit, remove } = useCommentMutations(taskId);
+  const who = useActor()(comment);
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(comment.body);
   const edited = comment.updated_at !== comment.created_at;
@@ -634,7 +660,8 @@ function CommentItem({ comment, taskId }: { comment: Comment; taskId: string }) 
     <li className="group relative my-2 rounded-md border border-line bg-bg/40 px-3 py-2">
       <span className="absolute -left-[24.5px] top-[14px] h-2 w-2 rounded-full bg-ink2" />
       <div className="mb-1 flex items-center gap-2 text-meta text-ink3">
-        <span className="font-medium text-ink2">Comment</span>
+        <Avatar {...who} size={16} />
+        <WhoName who={who} />
         <span title={new Date(comment.created_at).toLocaleString()}>
           {formatRelative(comment.created_at)}
         </span>

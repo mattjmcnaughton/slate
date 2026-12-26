@@ -49,8 +49,18 @@ def _upgrade(connection) -> None:  # noqa: ANN001
 
 async def run_migrations(engine: AsyncEngine) -> None:
     """Upgrade the database to the latest migration (runs at app startup)."""
-    async with engine.begin() as conn:
+    sqlite = engine.dialect.name == "sqlite"
+    async with engine.connect() as conn:
+        if sqlite:
+            # Batch migrations rebuild SQLite tables; with foreign keys on, dropping
+            # the old table cascades and deletes its children (comments, activity).
+            # Sent before any write, so outside SQLite's transaction, where it applies.
+            await conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
         await conn.run_sync(_upgrade)
+        await conn.commit()
+        if sqlite:
+            await conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+            await conn.commit()
 
 
 async def create_all(engine: AsyncEngine) -> None:

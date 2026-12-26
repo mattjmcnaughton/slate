@@ -260,3 +260,99 @@ def test_api_keys_keep_working_beside_oauth(app):
     _connect(app)
     assert mcp(app, _key(app, "mcp"), "tools/list").status_code == 200
     assert app.get("/api/tasks", headers=_key(app)).status_code == 200
+
+
+def _agents(c: Client) -> list[dict]:
+    return c.get("/api/mcp-agents").json()
+
+
+def test_reconnecting_a_client_joins_the_same_agent(app):
+    _sign_in(app)
+    consent = (_authorize(app), app.get("/api/oauth/consent").json())[1]
+    assert consent["suggested_agent_id"] is None and consent["agents"] == []
+    app.post("/api/oauth/consent", json={"id": consent["id"], "approve": False})
+    first = _connect(app)
+    [agent] = _agents(app)
+    assert (agent["name"], agent["client_host"]) == ("Claude", "claude.ai")
+
+    # Renamed, then connected again: the new connection joins it.
+    app.patch(f"/api/mcp-agents/{agent['id']}", json={"name": "Claude (laptop)"})
+    _authorize(app)
+    consent = app.get("/api/oauth/consent").json()
+    assert consent["suggested_agent_id"] == agent["id"]
+    assert consent["agents"] == [{"id": agent["id"], "name": "Claude (laptop)"}]
+    app.post("/api/oauth/consent", json={"id": consent["id"], "approve": False})
+    second = _connect(app)
+    [agent] = _agents(app)
+    assert agent["name"] == "Claude (laptop)"
+    assert [c["kind"] for c in agent["connections"]] == ["oauth", "oauth"]
+
+    # Revoked connections stay listed; a renamed connection keeps its agent.
+    conn_id = agent["connections"][1]["id"]
+    app.delete(f"/api/api-keys/{conn_id}")
+    assert app.patch(f"/api/api-keys/{conn_id}", json={"name": "Old laptop"}).status_code == 200
+    [agent] = _agents(app)
+    assert [(c["name"], c["revoked_at"] is not None) for c in agent["connections"]] == [
+        ("Claude", False),
+        ("Old laptop", True),
+    ]
+    assert mcp(app, _bearer(first["access_token"]), "tools/list").status_code == 401
+    overview = mcp(
+        app,
+        _bearer(second["access_token"]),
+        "tools/call",
+        {"name": "get_overview", "arguments": {}},
+    ).json()["result"]["structuredContent"]
+    assert overview["my_agent"]["id"] == agent["id"]
+
+
+def test_act_as_picks_another_agent_or_names_a_new_one(app):
+    _sign_in(app)
+    _connect(app)
+    [claude] = _agents(app)
+
+    def connect_as(**choice) -> None:
+        _authorize(app)
+        consent = app.get("/api/oauth/consent").json()
+        r = app.post("/api/oauth/consent", json={"id": consent["id"], "approve": True, **choice})
+        assert r.status_code == 200, r.text
+        code = parse_qs(urlsplit(r.json()["redirect_to"]).query)["code"][0]
+        r = _token(
+            app,
+            grant_type="authorization_code",
+            code=code,
+            redirect_uri=CALLBACK,
+            code_verifier=VERIFIER,
+        )
+        assert r.status_code == 200
+
+    connect_as(agent_name="Research bot")
+    agents = {a["name"]: a for a in _agents(app)}
+    assert set(agents) == {"Claude", "Research bot"}
+    # The client already has an agent, so the new one does not take over its client.
+    assert agents["Research bot"]["client_id"] is None
+    connect_as(agent_id=agents["Research bot"]["id"])
+    assert len(_agents(app)) == 2
+    assert len({a["name"]: a for a in _agents(app)}["Research bot"]["connections"]) == 2
+    assert len(claude["connections"]) == 1
+
+    _authorize(app)
+    consent = app.get("/api/oauth/consent").json()
+    unknown = "00000000-0000-7000-8000-000000000000"
+    bogus = {"id": consent["id"], "approve": True, "agent_id": unknown}
+    assert app.post("/api/oauth/consent", json=bogus).status_code == 422
+
+
+def test_agent_management_needs_a_browser_session(app):
+    _sign_in(app)
+    rest, key = _key(app), _key(app, "mcp")
+    [agent] = _agents(app)
+    assert agent["name"] == "agent"  # a manual MCP key gets an agent named after it
+    for headers in (rest, key):
+        assert app.get("/api/mcp-agents", headers=headers).status_code == 403
+        r = app.patch(f"/api/mcp-agents/{agent['id']}", json={"name": "x"}, headers=headers)
+        assert r.status_code == 403
+    assert (
+        app.post("/api/api-keys", json={"name": "r", "kind": "rest", "agent_name": "x"}).status_code
+        == 422
+    )

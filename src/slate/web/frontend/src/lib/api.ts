@@ -102,6 +102,16 @@ export type ItemTypePatch = Partial<
   Pick<ItemTypeOut, "name" | "description" | "color" | "position">
 >;
 
+/** Who works on an item: the workspace's person or a named agent (an MCP identity). */
+export interface AssigneeRef {
+  kind: "user" | "agent";
+  id: string;
+}
+
+export interface Assignee extends AssigneeRef {
+  name: string;
+}
+
 export interface Task {
   id: string;
   number: number;
@@ -123,6 +133,7 @@ export interface Task {
   recurrence: Recurrence | null;
   completed_runs: number;
   completed_at: string | null;
+  assignee?: Assignee | null;
   comment_count: number;
   subtask_count: number;
   open_subtask_count: number;
@@ -143,6 +154,7 @@ export interface TaskIn {
   due_date?: string | null;
   due_time?: string | null;
   due_string?: string | null;
+  assignee?: AssigneeRef | null;
 }
 
 /** Leave a field out to keep it; send null to clear it. */
@@ -161,6 +173,8 @@ export interface TaskPatch {
   due_time?: string | null;
   due_string?: string;
   clear_recurrence?: boolean;
+  /** null unassigns. */
+  assignee?: AssigneeRef | null;
 }
 
 export interface CompleteResult {
@@ -168,7 +182,16 @@ export interface CompleteResult {
   open_subtasks: number;
 }
 
-export interface Comment {
+/**
+ * Who made a change, when an agent did: `via` is "agent" (Slate, the sidebar), "mcp",
+ * or a background agent's key; `agent_id` names the MCP client's agent. Neither: you.
+ */
+export interface Actor {
+  via?: string | null;
+  agent_id?: string | null;
+}
+
+export interface Comment extends Actor {
   id: string;
   task_id: string;
   body: string;
@@ -184,9 +207,11 @@ export type ActivityKind =
   | "completed"
   | "reopened"
   | "commented"
+  | "assigned"
+  | "unassigned"
   | "imported";
 
-export interface Activity {
+export interface Activity extends Actor {
   id: string;
   task_id: string;
   kind: ActivityKind | string;
@@ -262,6 +287,8 @@ export interface TaskQuery {
   due_after?: string;
   has_due?: boolean;
   recurring?: boolean;
+  /** "unassigned", "user:<id>", or "agent:<id>". */
+  assignee?: string;
   q?: string;
   include_closed?: boolean;
   sort?: TaskSort;
@@ -280,6 +307,37 @@ export interface ApiKey {
   revoked_at: string | null;
   /** Set on an OAuth connection: the MCP client's metadata URL. */
   client_id?: string | null;
+  /** MCP keys: the named agent it acts as. */
+  agent_id?: string | null;
+}
+
+/** One way an agent connects: an OAuth sign-in or an MCP key from Settings. */
+export interface McpConnection {
+  id: string;
+  name: string;
+  kind: "oauth" | "manual";
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+/** A named identity MCP clients act as. Changes are attributed to it; items can be assigned to it. */
+export interface McpAgent {
+  id: string;
+  name: string;
+  /** The MCP client's metadata URL, when it signed in. */
+  client_id: string | null;
+  client_host: string | null;
+  created_at: string;
+  /** Newest first, revoked included. */
+  connections: McpConnection[];
+  open_assigned_count: number;
+}
+
+/** Who a new connection or MCP key acts as: an existing agent, or a new one by name. Neither: the default. */
+export interface ActAs {
+  agent_id?: string;
+  agent_name?: string;
 }
 
 /** A pending OAuth request from an MCP client, answered on /connect. */
@@ -294,6 +352,10 @@ export interface ConsentRequest {
   account_name: string;
   account_email: string | null;
   expires_at: string;
+  /** The workspace's agents, for Act as. */
+  agents?: { id: string; name: string }[];
+  /** The agent this client joins by default; null: a new agent named after the client. */
+  suggested_agent_id?: string | null;
 }
 
 /** Returned once, at creation: `secret` is never shown again. */
@@ -356,6 +418,8 @@ export interface FieldChange {
  */
 export interface PendingChange {
   id: string;
+  /** mcp: the client's named agent. */
+  agent_id?: string | null;
   /** merge_tasks for duplicates: task_id is kept, duplicate_id folds into it. */
   tool: string;
   origin: PendingOrigin | string;
@@ -533,12 +597,15 @@ export const api = {
   activity: (r: string) => get<Activity[]>(`/api/tasks/${ref(r)}/activity`),
 
   apiKeys: () => get<ApiKey[]>("/api/api-keys"),
-  createApiKey: (body: { name: string; kind?: ApiKeyKind }) =>
+  createApiKey: (body: { name: string; kind?: ApiKeyKind } & ActAs) =>
     post<ApiKeyCreated>("/api/api-keys", body),
+  renameApiKey: (id: string, name: string) => patch<ApiKey>(`/api/api-keys/${id}`, { name }),
   revokeApiKey: (id: string) => del(`/api/api-keys/${id}`),
   consent: () => get<ConsentRequest>("/api/oauth/consent"),
-  answerConsent: (id: string, approve: boolean) =>
-    post<{ redirect_to: string }>("/api/oauth/consent", { id, approve }),
+  answerConsent: (id: string, approve: boolean, actAs: ActAs = {}) =>
+    post<{ redirect_to: string }>("/api/oauth/consent", { id, approve, ...actAs }),
+  mcpAgents: () => get<McpAgent[]>("/api/mcp-agents"),
+  renameMcpAgent: (id: string, name: string) => patch<McpAgent>(`/api/mcp-agents/${id}`, { name }),
 
   agentSettings: () => get<AgentSettings>("/api/agent/settings"),
   patchAgentSettings: (body: Partial<Pick<AgentSettings, "enabled" | "mode" | "instructions">>) =>

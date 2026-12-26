@@ -11,11 +11,19 @@ Slate serves its agent tools at `https://slate.mattjmcnaughton.com/mcp`
 - **An MCP key.** Create an **MCP** key in Settings → API keys and send it as
   `Authorization: Bearer <key>`, for clients without OAuth or for scripts.
 
+Every connection acts as a named **agent** (Settings → Agents), and each change
+it makes is attributed to that agent. Reconnecting the same client joins the
+same agent; the approval page's **Act as** picks another or names a new one, and
+an MCP key gets a new agent named after it unless you pick one. Items can be
+assigned to an agent, which then works them from `my_queue`.
+
 Both work only at `/mcp`: REST keys are refused there, and `/api` refuses them.
 Writes follow your workspace's Agent mode (Settings → Assistant): in `suggest`
 they become Pending changes you apply in Slate; in `apply` they run at once.
-Deletes always wait for you. No key or connection can apply Pending changes or
-change settings.
+Deletes always wait for you. One exception to `suggest`: on items already
+assigned to it, an agent's `claim`, status changes, `complete_task`,
+`reopen_task`, and `add_comment` run at once. No key or connection can apply
+Pending changes or change settings.
 
 ## How OAuth works
 
@@ -84,9 +92,11 @@ settings (`amp.mcpServers`):
 
 | Tool | Kind |
 | --- | --- |
-| `get_overview` | read: today, ids of areas/projects/labels, overdue, due today, Inbox, Agent mode |
+| `get_overview` | read: today, ids of areas/projects/labels, agents and your own, overdue, due today, Inbox, Agent mode |
 | `find_tasks`, `get_task`, `list_pending_changes` | read |
-| `save_tasks` | write: create or update many tasks; dates in words via `due_string` |
+| `my_queue` | read: open items assigned to your agent, most urgent first |
+| `save_tasks` | write: create or update many tasks; dates in words via `due_string`; `assignee` |
+| `claim` | write: assign an item to your agent and move it to In progress |
 | `complete_task`, `reopen_task`, `add_comment` | write |
 | `save_project`, `save_area`, `save_label` | write |
 | `delete_task` | delete: always a Pending change |

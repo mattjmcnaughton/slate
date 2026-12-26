@@ -3,8 +3,17 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useIsPhone } from "../hooks/useMedia";
 import { useTaskActions } from "../lib/actions";
 import { formatDue, formatTime, quickDates } from "../lib/dates";
-import { findTask, useCreateLabel, useLookups, useParse, useToday } from "../lib/queries";
+import {
+  findTask,
+  useCreateLabel,
+  useLookups,
+  useMcpAgents,
+  useMe,
+  useParse,
+  useToday,
+} from "../lib/queries";
 import { type MenuState, useUI } from "../stores/ui";
+import { Avatar } from "./People";
 import {
   Dot,
   IconCalendar,
@@ -27,6 +36,8 @@ export interface Item {
   active?: boolean;
   /** Keep the menu open after choosing (multi-select). */
   keepOpen?: boolean;
+  /** A heading shown above the first item of each group. */
+  group?: string;
   onSelect: () => void;
 }
 
@@ -36,6 +47,7 @@ const TITLES: Record<MenuState["kind"], string> = {
   labels: "Labels",
   due: "Due date",
   project: "Move to",
+  assignee: "Assignee",
 };
 
 export function MenuHost() {
@@ -81,6 +93,8 @@ function Menu({ menu }: { menu: MenuState }) {
         return <DueMenu ids={menu.taskIds} />;
       case "project":
         return <ProjectMenu ids={menu.taskIds} />;
+      case "assignee":
+        return <AssigneeMenu ids={menu.taskIds} />;
     }
   })();
 
@@ -202,7 +216,16 @@ export function ItemList({
 
   return (
     <div role="listbox" tabIndex={-1} className="scroll-thin max-h-[320px] overflow-y-auto">
-      {items.map((item, i) => (
+      {items.map((item, i) => [
+        item.group && item.group !== items[i - 1]?.group && (
+          <div
+            key={`group-${item.group}`}
+            role="presentation"
+            className="px-3.5 pb-1 pt-2 text-micro font-medium uppercase tracking-[0.06em] text-ink3"
+          >
+            {item.group}
+          </div>
+        ),
         <div
           key={item.key}
           role="option"
@@ -227,8 +250,8 @@ export function ItemList({
               {i + 1}
             </span>
           )}
-        </div>
-      ))}
+        </div>,
+      ])}
     </div>
   );
 }
@@ -481,6 +504,61 @@ function ProjectMenu({ ids }: { ids: string[] }) {
     <>
       <FilterInput value={filter} onChange={setFilter} placeholder="Move to project or area" />
       <ItemList items={items} filter={filter} />
+    </>
+  );
+}
+
+/** Assign to a person or a named agent. Agents work their queue over MCP. */
+function AssigneeMenu({ ids }: { ids: string[] }) {
+  const actions = useTaskActions();
+  const first = useFirst(ids);
+  const me = useMe().data;
+  const agents = useMcpAgents().data ?? [];
+  const [filter, setFilter] = useState("");
+  const q = filter.trim().toLowerCase();
+  const match = (name: string) => name.toLowerCase().includes(q);
+  const current = ids.length === 1 ? first?.assignee : undefined;
+  const items: Item[] = [];
+  if (match("no assignee")) {
+    items.push({
+      key: "none",
+      label: "No assignee",
+      icon: <span className="h-4 w-4 rounded-full border border-dashed border-ink3" />,
+      active: ids.length === 1 && !first?.assignee,
+      onSelect: () => actions.patch(ids, { assignee: null }),
+    });
+  }
+  if (me && match(me.name)) {
+    items.push({
+      key: `u${me.id}`,
+      group: "People",
+      label: me.name,
+      hint: "you",
+      icon: <Avatar name={me.name} agent={false} />,
+      active: current?.kind === "user" && current.id === me.id,
+      onSelect: () => actions.patch(ids, { assignee: { kind: "user", id: me.id } }),
+    });
+  }
+  for (const a of agents.filter((a) => match(a.name))) {
+    items.push({
+      key: `a${a.id}`,
+      group: "Agents",
+      label: a.name,
+      hint: a.client_host ?? undefined,
+      icon: <Avatar name={a.name} agent />,
+      active: current?.kind === "agent" && current.id === a.id,
+      onSelect: () => actions.patch(ids, { assignee: { kind: "agent", id: a.id } }),
+    });
+  }
+  return (
+    <>
+      <FilterInput value={filter} onChange={setFilter} placeholder="Assign to…" />
+      <ItemList items={items} filter={filter} />
+      {agents.length === 0 && !q && (
+        <p className="border-t border-line px-3.5 py-2 text-meta text-ink3">
+          Connect an MCP client to assign items to it as an agent.
+        </p>
+      )}
     </>
   );
 }

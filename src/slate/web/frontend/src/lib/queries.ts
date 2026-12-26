@@ -18,6 +18,7 @@ import {
   type ItemTypeOut,
   type ItemTypePatch,
   type Label,
+  type McpAgent,
   type ModelKeyIn,
   type ModelKeyView,
   type PendingChange,
@@ -48,6 +49,7 @@ export const qk = {
   agenda: (days: number) => ["agenda", days] as const,
   parse: (text: string) => ["parse", text] as const,
   apiKeys: ["api-keys"] as const,
+  mcpAgents: ["mcp-agents"] as const,
   agentSettings: ["agent-settings"] as const,
   pending: ["pending-changes"] as const,
   conversation: ["conversation"] as const,
@@ -248,7 +250,7 @@ function invalidateTasks(qc: QueryClient, id?: string) {
 }
 
 /** Fields that decide which lists an item is in, or the counts on projects. */
-const MEMBERSHIP = ["status", "project_id", "area_id", "parent_id", "kind"] as const;
+const MEMBERSHIP = ["status", "project_id", "area_id", "parent_id", "kind", "assignee"] as const;
 /** Fields that decide where an item sits in the agenda or a list sorted by due date. */
 const DATES = ["due_date", "due_time", "due_string", "clear_recurrence"] as const;
 
@@ -265,6 +267,7 @@ export function invalidateAfterPatch(qc: QueryClient, id: string, patch: TaskPat
     qc.invalidateQueries({ queryKey: ["agenda"] });
   }
   if (moved) qc.invalidateQueries({ queryKey: qk.projects });
+  if ("assignee" in patch) qc.invalidateQueries({ queryKey: qk.mcpAgents });
 }
 
 function errorToast(err: unknown) {
@@ -548,10 +551,18 @@ export const useApiKeys = () => useQuery({ queryKey: qk.apiKeys, queryFn: api.ap
 
 export function useApiKeyMutations() {
   const qc = useQueryClient();
-  const refresh = () => qc.invalidateQueries({ queryKey: qk.apiKeys });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: qk.apiKeys });
+    qc.invalidateQueries({ queryKey: qk.mcpAgents });
+  };
   return {
     create: useMutation({
       mutationFn: api.createApiKey,
+      onError: errorToast,
+      onSettled: refresh,
+    }),
+    rename: useMutation({
+      mutationFn: ({ id, name }: { id: string; name: string }) => api.renameApiKey(id, name),
       onError: errorToast,
       onSettled: refresh,
     }),
@@ -562,6 +573,49 @@ export function useApiKeyMutations() {
       onSettled: refresh,
     }),
   };
+}
+
+/**
+ * Named agents MCP clients act as (not the background agents in `useAgents`). Changes
+ * they make, and items assigned to them, carry their id. None when the endpoint is missing.
+ */
+export const useMcpAgents = () =>
+  useQuery({
+    queryKey: qk.mcpAgents,
+    queryFn: async () => {
+      try {
+        return await api.mcpAgents();
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) return [] as McpAgent[];
+        throw err;
+      }
+    },
+    staleTime: 60_000,
+  });
+
+export function useRenameMcpAgent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) => api.renameMcpAgent(id, name),
+    onMutate: async ({ id, name }) => {
+      await qc.cancelQueries({ queryKey: qk.mcpAgents });
+      const prev = qc.getQueryData<McpAgent[]>(qk.mcpAgents);
+      qc.setQueryData<McpAgent[]>(qk.mcpAgents, (old) =>
+        old?.map((a) => (a.id === id ? { ...a, name } : a)),
+      );
+      return { prev };
+    },
+    onError: (err, _v, ctx) => {
+      qc.setQueryData(qk.mcpAgents, ctx?.prev);
+      errorToast(err);
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: qk.mcpAgents });
+      // Assignee names on rows come with the tasks.
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["task"] });
+    },
+  });
 }
 
 // --- item types --------------------------------------------------------------------

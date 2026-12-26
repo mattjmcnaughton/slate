@@ -7,11 +7,12 @@ import { useGo } from "../lib/nav";
 import { useDebounced, useLookups, useToday } from "../lib/queries";
 import { useDesk } from "../stores/desk";
 import { useTheme } from "../stores/theme";
-import { targetIds, useUI } from "../stores/ui";
+import { type MenuKind, targetIds, useUI } from "../stores/ui";
 import { DueChip } from "./TaskMeta";
 import {
   Dot,
   IconAll,
+  IconAssign,
   IconBoard,
   IconCalendar,
   IconCheck,
@@ -96,8 +97,7 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
   });
 
   const go = (to: string) => () => navigate(to);
-  const openMenu = (kind: "status" | "priority" | "due" | "labels" | "project") => () =>
-    useUI.getState().openMenu({ kind, taskIds: targets });
+  const openMenu = (kind: MenuKind) => () => useUI.getState().openMenu({ kind, taskIds: targets });
 
   const commands: Entry[] = [];
   if (mode === "commands") {
@@ -143,6 +143,14 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
           icon: <IconTag size={14} />,
           keys: "l",
           run: openMenu("labels"),
+        },
+        {
+          id: "assign",
+          group: "Selection",
+          label: "Assign to…",
+          icon: <IconAssign size={14} />,
+          keys: "a",
+          run: openMenu("assignee"),
         },
         {
           id: "move",
