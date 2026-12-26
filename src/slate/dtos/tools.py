@@ -93,6 +93,7 @@ class TaskRow(Out):
     due_time: time | None
     repeat: Untrusted | None = None
     parent_key: str | None = None
+    source_note_id: UUID | None = None
 
 
 class CommentRow(Out):
@@ -207,6 +208,11 @@ class TaskFields(In):
     clear_due: bool = Field(default=False, description="Remove the due date.")
     repeat_string: str | None = Field(
         default=None, description="Repeat rule in words, such as 'every weekday at 9am'."
+    )
+    source_note_id: UUID | None = Field(
+        default=None,
+        description="New tasks only: the note (non-actionable item) this task is made from. "
+        "The note stays; both are linked.",
     )
     source_text: str | None = Field(
         default=None,

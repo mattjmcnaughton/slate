@@ -51,7 +51,9 @@ from slate.dtos import (
     RecurrenceOut,
     SettingsOut,
     SettingsPatch,
+    StreakOut,
     TaskIn,
+    TaskLinkOut,
     TaskOut,
     TaskPatch,
     TokenOut,
@@ -81,21 +83,39 @@ def _rec(rec) -> RecurrenceOut | None:  # noqa: ANN001
     )
 
 
-async def present_tasks(svc: TaskService, tasks: list[Task]) -> list[TaskOut]:
+def _link(t: Task) -> TaskLinkOut:
+    return TaskLinkOut(id=t.id, key=task_key(t.number or 0), title=t.title, status=t.status)
+
+
+async def present_tasks(
+    svc: TaskService, tasks: list[Task], *, detail: bool = False
+) -> list[TaskOut]:
+    """Tasks as the API shows them; ``detail`` adds note links and the streak."""
     ids = [t.id for t in tasks]
     comments = await svc.uow.comments.count_by_task(ids)
     children = await svc.uow.tasks.list(TaskFilter(include_closed=True, has_due=None))
     subs: dict[UUID, list[Task]] = {}
     numbers = {c.id: c.number or 0 for c in children}
+    by_id = {c.id: c for c in children}
     for c in children:
         if c.parent_id is not None:
             subs.setdefault(c.parent_id, []).append(c)
     out = []
     for t in tasks:
         kids = subs.get(t.id, [])
+        extra: dict[str, Any] = {}
+        if detail:
+            note = by_id.get(t.source_note_id) if t.source_note_id else None
+            streak = await svc.streak(t)
+            extra = {
+                "source_note": _link(note) if note else None,
+                "tasks_from_note": [_link(c) for c in children if c.source_note_id == t.id],
+                "streak": StreakOut(current=streak[0], best=streak[1]) if streak else None,
+            }
         out.append(
             TaskOut(
                 **{k: v for k, v in asdict(t).items() if k not in ("recurrence",)},
+                **extra,
                 key=task_key(t.number or 0),
                 parent_key=task_key(numbers[t.parent_id])
                 if t.parent_id is not None and t.parent_id in numbers
@@ -110,7 +130,7 @@ async def present_tasks(svc: TaskService, tasks: list[Task]) -> list[TaskOut]:
 
 
 async def present_task(svc: TaskService, t: Task) -> TaskOut:
-    return (await present_tasks(svc, [t]))[0]
+    return (await present_tasks(svc, [t], detail=True))[0]
 
 
 async def _not_found(fn, *a, **kw) -> Any:  # noqa: ANN001

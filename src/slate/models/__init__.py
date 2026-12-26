@@ -27,6 +27,7 @@ from sqlalchemy import (
     Time,
     UniqueConstraint,
     Uuid,
+    false,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
@@ -204,6 +205,7 @@ class ItemTypeRow(OwnedMixin, Base):
     description: Mapped[str] = mapped_column(Text, default="")
     color: Mapped[str] = mapped_column(String(16))
     actionable: Mapped[bool] = mapped_column(Boolean, default=True)
+    lapse_missed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     position: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(TS)
     updated_at: Mapped[datetime] = mapped_column(TS)
@@ -217,6 +219,8 @@ class TaskRow(OwnedMixin, Base):
         _ref("project_id", "projects", "fk_tasks_project"),
         _ref("area_id", "areas", "fk_tasks_area"),
         _ref("parent_id", "tasks", "fk_tasks_parent", "CASCADE"),
+        # Cleared by the repositories when the note is deleted (see the module docstring).
+        _ref("source_note_id", "tasks", "fk_tasks_source_note"),
         ForeignKeyConstraint(
             ["kind", "workspace_id"],
             ["item_types.key", "item_types.workspace_id"],
@@ -245,6 +249,7 @@ class TaskRow(OwnedMixin, Base):
     completed_runs: Mapped[int] = mapped_column(Integer, default=0)
     completed_at: Mapped[datetime | None] = mapped_column(TS)
     position: Mapped[int] = mapped_column(Integer, default=0)
+    source_note_id: Mapped[UUID | None] = mapped_column(Uuid)
     created_at: Mapped[datetime] = mapped_column(TS)
     updated_at: Mapped[datetime] = mapped_column(TS)
 

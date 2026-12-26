@@ -230,8 +230,16 @@ def test_mcp_clients_get_how_i_work_and_file_notes(client):
     _set(client, mode="apply", instructions="Ideas go in notes, labeled #someday.")
     overview = call(client, key, "get_overview", {})
     assert overview["how_i_work"] == "Ideas go in notes, labeled #someday."
-    assert [t["key"] for t in overview["item_types"]] == ["task", "note"]
+    assert [t["key"] for t in overview["item_types"]] == ["task", "note", "habit"]
     made = call(
         client, key, "save_tasks", {"tasks": [{"title": "Try a weekly review", "kind": "note"}]}
     )
     assert made["tasks"][0]["kind"] == "note"
+    note_id = made["tasks"][0]["id"]
+    task = call(
+        client,
+        key,
+        "save_tasks",
+        {"tasks": [{"title": "Schedule the review", "source_note_id": note_id}]},
+    )
+    assert task["tasks"][0]["source_note_id"] == note_id

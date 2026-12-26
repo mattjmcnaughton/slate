@@ -10,6 +10,7 @@ import os
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 
 from slate.clock import FixedClock
@@ -28,8 +29,9 @@ from slate.domain import (
     TaskFilter,
     TaskStatus,
     Workspace,
+    new_id,
 )
-from slate.models import Base
+from slate.models import Base, UTCDateTime
 from slate.repositories.base import NotFoundError
 from slate.repositories.memory import MemoryUnitOfWorkFactory
 from slate.repositories.sql import SqlUnitOfWorkFactory
@@ -347,28 +349,178 @@ async def test_migrations_match_the_models(backend, tmp_path):
 
 
 async def test_item_types(raw_factory):
-    """New workspaces start with task and note; types filter tasks and stay per workspace."""
+    """New workspaces start with task, note, and habit; types filter tasks, per workspace."""
     ws_a = await new_workspace(raw_factory, "a")
     ws_b = await new_workspace(raw_factory, "b")
     async with raw_factory(ws_a) as uow:
-        assert [(t.key, t.actionable) for t in await uow.item_types.list()] == [
-            ("task", True),
-            ("note", False),
+        assert [(t.key, t.actionable, t.lapse_missed) for t in await uow.item_types.list()] == [
+            ("task", True, False),
+            ("note", False, False),
+            ("habit", True, True),
         ]
-        habit = await uow.item_types.add(ItemType(key="habit", name="Habit", position=2))
+        habit = await uow.item_types.add(ItemType(key="practice", name="Practice", position=3))
         await uow.tasks.add(Task(title="Read Stoics", kind="note"))
-        await uow.tasks.add(Task(title="Stretch", kind="habit"))
+        await uow.tasks.add(Task(title="Stretch", kind="practice"))
         await uow.tasks.add(Task(title="Pay rent"))
         await uow.commit()
     async with raw_factory(ws_a) as uow:
-        notes = await uow.tasks.list(TaskFilter(kinds=("note", "habit"), sort="created"))
+        notes = await uow.tasks.list(TaskFilter(kinds=("note", "practice"), sort="created"))
         assert [t.title for t in notes] == ["Read Stoics", "Stretch"]
-        assert (await uow.item_types.get_by_key("habit")).id == habit.id
+        assert (await uow.item_types.get_by_key("practice")).id == habit.id
         with pytest.raises(ValueError):
             await uow.item_types.delete(habit.id)
     async with raw_factory(ws_b) as uow:
-        assert await uow.item_types.get_by_key("habit") is None
-        assert [t.key for t in await uow.item_types.list()] == ["task", "note"]
+        assert await uow.item_types.get_by_key("practice") is None
+        assert [t.key for t in await uow.item_types.list()] == ["task", "note", "habit"]
+
+
+async def test_lapse_flag_and_note_links_persist_and_deleting_a_note_keeps_its_tasks(
+    uow_factory,
+):
+    async with uow_factory() as uow:
+        practice = await uow.item_types.add(
+            ItemType(key="practice", name="Practice", lapse_missed=True)
+        )
+        practice.lapse_missed = False
+        await uow.item_types.update(practice)
+        note = await uow.tasks.add(Task(title="Stoic ideas", kind="note"))
+        task = await uow.tasks.add(Task(title="Read Seneca", source_note_id=note.id))
+        await uow.tasks.add(Task(title="Sub", parent_id=task.id, source_note_id=note.id))
+        await uow.commit()
+    async with uow_factory() as uow:
+        assert (await uow.item_types.get_by_key("practice")).lapse_missed is False
+        assert (await uow.item_types.get_by_key("habit")).lapse_missed is True
+        assert (await uow.tasks.get(task.id)).source_note_id == note.id
+        await uow.tasks.delete(note.id)
+        await uow.commit()
+    async with uow_factory() as uow:
+        kept = await uow.tasks.list(TaskFilter(sort="created"))
+        assert [(t.title, t.source_note_id) for t in kept] == [
+            ("Read Seneca", None),
+            ("Sub", None),
+        ]
+
+
+@pytest.mark.parametrize("backend", [b for b in BACKENDS if b != "memory"])
+async def test_migration_adds_habit_to_existing_workspaces(backend, tmp_path):
+    """0011 adds Habit after each workspace's types; an existing habit type gets the flag."""
+    from alembic import command
+    from alembic.config import Config
+
+    from slate.db import MIGRATIONS_DIR
+
+    def upgrade_to(target: str):
+        def run(connection) -> None:  # noqa: ANN001
+            cfg = Config()
+            cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
+            cfg.attributes["connection"] = connection
+            command.upgrade(cfg, target)
+
+        return run
+
+    ts = UTCDateTime()
+    users = sa.table(
+        "users",
+        *(sa.column(c, sa.Uuid()) for c in ("id",)),
+        *(sa.column(c, sa.String()) for c in ("issuer", "subject", "name")),
+        *(sa.column(c, ts) for c in ("created_at", "last_login_at")),
+    )
+    workspaces = sa.table(
+        "workspaces",
+        *(sa.column(c, sa.Uuid()) for c in ("id", "owner_id")),
+        *(sa.column(c, sa.String()) for c in ("name", "timezone", "agent_mode")),
+        sa.column("agent_instructions", sa.Text()),
+        sa.column("next_task_number", sa.Integer()),
+        sa.column("agent_enabled", sa.Boolean()),
+        sa.column("created_at", ts),
+    )
+    item_types = sa.table(
+        "item_types",
+        *(sa.column(c, sa.Uuid()) for c in ("id", "workspace_id")),
+        *(sa.column(c, sa.String()) for c in ("key", "name", "color")),
+        sa.column("description", sa.Text()),
+        sa.column("actionable", sa.Boolean()),
+        sa.column("position", sa.Integer()),
+        *(sa.column(c, ts) for c in ("created_at", "updated_at")),
+    )
+    url = (
+        f"sqlite+aiosqlite:///{tmp_path / 'm.db'}"
+        if backend == "sqlite"
+        else os.environ["TEST_POSTGRES_URL"]
+    )
+    engine = make_engine(url)
+    try:
+        if backend == "postgres":
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.drop_all)
+                await conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
+        async with engine.begin() as conn:
+            await conn.run_sync(upgrade_to("0010_mcp_oauth"))
+            # Workspaces as 0010 left them: 0007 gave each the default types.
+            for subject in ("a", "b"):
+                user, ws = new_id(), new_id()
+                await conn.execute(
+                    users.insert().values(
+                        id=user,
+                        issuer="i",
+                        subject=subject,
+                        name=subject,
+                        created_at=NOW,
+                        last_login_at=NOW,
+                    )
+                )
+                await conn.execute(
+                    workspaces.insert().values(
+                        id=ws,
+                        owner_id=user,
+                        name="P",
+                        timezone="UTC",
+                        next_task_number=1,
+                        agent_enabled=False,
+                        agent_mode="suggest",
+                        agent_instructions="",
+                        created_at=NOW,
+                    )
+                )
+                types = [("task", True, 0), ("note", False, 1)]
+                types += [("habit", True, 5)] if subject == "b" else [("ref", False, 4)]
+                for key, actionable, position in types:
+                    await conn.execute(
+                        item_types.insert().values(
+                            id=new_id(),
+                            workspace_id=ws,
+                            key=key,
+                            name=key,
+                            description="",
+                            color="#000000",
+                            actionable=actionable,
+                            position=position,
+                            created_at=NOW,
+                            updated_at=NOW,
+                        )
+                    )
+        await run_migrations(engine)
+        async with engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    sa.text(
+                        "SELECT u.subject, t.key, t.name, t.lapse_missed, t.position"
+                        " FROM item_types t JOIN workspaces w ON w.id = t.workspace_id"
+                        " JOIN users u ON u.id = w.owner_id ORDER BY u.subject, t.position"
+                    )
+                )
+            ).all()
+        assert [(r[0], r[1], r[2], bool(r[3]), r[4]) for r in rows] == [
+            ("a", "task", "task", False, 0),
+            ("a", "note", "note", False, 1),
+            ("a", "ref", "ref", False, 4),
+            ("a", "habit", "Habit", True, 5),
+            ("b", "task", "task", False, 0),
+            ("b", "note", "note", False, 1),
+            ("b", "habit", "habit", True, 5),
+        ]
+    finally:
+        await engine.dispose()
 
 
 async def test_oauth_codes_redeem_once_and_refresh_tokens_rotate_once(raw_factory):

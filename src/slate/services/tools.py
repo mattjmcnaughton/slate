@@ -103,6 +103,7 @@ def task_row(task: Task, numbers: dict[UUID, int] | None = None) -> t.TaskRow:
         due_time=task.due_time,
         repeat=task.recurrence.text if task.recurrence else None,
         parent_key=task_key(parent) if parent else None,
+        source_note_id=task.source_note_id,
     )
 
 
@@ -118,6 +119,7 @@ def _pending_row(p: PendingChange) -> t.PendingRow:
 async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
     uow = svc.uow
     today = await svc.today()
+    await svc.lapse_missed()
     settings = await uow.settings.get()
     open_tasks = await uow.tasks.list(TaskFilter(sort="due"))
     return t.Overview(
@@ -201,6 +203,10 @@ async def _check_refs(svc: TaskService, f: t.TaskFields) -> None:
     for lid in f.label_ids or []:
         if await uow.labels.get(lid) is None:
             raise ValidationError("Unknown label id; read get_overview for ids")
+    if f.source_note_id is not None:
+        if f.ref is not None:
+            raise ValidationError("source_note_id is only for new tasks")
+        await svc.source_note(f.source_note_id)
 
 
 async def _prepare_task(svc: TaskService, f: t.TaskFields) -> t.TaskFields:
@@ -260,6 +266,7 @@ async def _save_one(svc: TaskService, f: t.TaskFields) -> Task:
                 due_date=None if f.clear_due else f.due_date,
                 due_time=None if f.clear_due else f.due_time,
                 recurrence=recurrence,
+                source_note_id=f.source_note_id,
             )
         )
     sent = f.model_fields_set

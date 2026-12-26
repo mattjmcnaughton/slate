@@ -277,27 +277,27 @@ def test_refused_account_can_switch_to_another():
 
 def test_item_types_shape_tasks_and_notes(client):
     _sign_in(client)
-    assert [t["key"] for t in client.get("/api/item-types").json()] == ["task", "note"]
-    habit = {"key": "habit", "name": "Habit", "description": "Something I practice daily."}
+    assert [t["key"] for t in client.get("/api/item-types").json()] == ["task", "note", "habit"]
+    habit = {"key": "practice", "name": "Practice", "description": "Something I practice daily."}
     assert client.post("/api/item-types", json=habit).status_code == 200
     assert client.post("/api/item-types", json=habit).status_code == 409
 
-    stretch = client.post("/api/tasks", json={"title": "Stretch", "kind": "habit"}).json()
+    stretch = client.post("/api/tasks", json={"title": "Stretch", "kind": "practice"}).json()
     note = client.post("/api/tasks", json={"title": "Stoic ideas", "kind": "note"}).json()
     client.post("/api/tasks", json={"title": "Pay rent", "due_string": "fri"})
     r = client.post("/api/tasks", json={"title": "x", "kind": "note", "due_string": "fri"})
     assert r.status_code == 422
     assert client.post("/api/tasks", json={"title": "x", "kind": "nope"}).status_code == 422
 
-    listed = client.get("/api/tasks", params={"kind": ["note", "habit"]}).json()
+    listed = client.get("/api/tasks", params={"kind": ["note", "practice"]}).json()
     assert {t["id"] for t in listed} == {stretch["id"], note["id"]}
 
-    renamed = client.patch("/api/item-types/habit", json={"name": "Routine"}).json()
-    assert (renamed["key"], renamed["name"]) == ("habit", "Routine")
-    assert client.delete("/api/item-types/habit").status_code == 409
+    renamed = client.patch("/api/item-types/practice", json={"name": "Routine"}).json()
+    assert (renamed["key"], renamed["name"]) == ("practice", "Routine")
+    assert client.delete("/api/item-types/practice").status_code == 409
     assert client.delete("/api/item-types/task").status_code == 409
     client.patch(f"/api/tasks/{stretch['id']}", json={"kind": "task"})
-    assert client.delete("/api/item-types/habit").status_code == 204
+    assert client.delete("/api/item-types/practice").status_code == 204
 
 
 def test_labels_can_be_changed_on_an_existing_task(client):
@@ -306,3 +306,85 @@ def test_labels_can_be_changed_on_an_existing_task(client):
     task = client.post("/api/tasks", json={"title": "Buy tiles"}).json()
     r = client.patch(f"/api/tasks/{task['id']}", json={"label_ids": [errand["id"]]})
     assert r.status_code == 200 and r.json()["label_ids"] == [errand["id"]]
+
+
+def test_a_habit_lapses_instead_of_going_overdue_and_shows_its_streak():
+    container = _container()
+    clock = container.clock
+    assert isinstance(clock, FixedClock)
+    with _client(container) as client:
+        _sign_in(client)
+        _habit_lapses(client, clock)
+
+
+def _habit_lapses(client: TestClient, clock: FixedClock) -> None:
+    types = {t["key"]: t for t in client.get("/api/item-types").json()}
+    assert (types["habit"]["lapse_missed"], types["task"]["lapse_missed"]) == (True, False)
+    clock.set(datetime(2026, 11, 17, 14, 0, tzinfo=UTC))
+    habit = client.post(
+        "/api/tasks", json={"title": "Stretch", "kind": "habit", "due_string": "every day"}
+    ).json()
+    chore = client.post("/api/tasks", json={"title": "Water", "due_string": "every day"}).json()
+    client.post(f"/api/tasks/{habit['id']}/complete")  # done Tue 17; then missed 18-20
+    client.patch(f"/api/tasks/{chore['id']}", json={"due_date": "2026-11-18"})
+    clock.set(NOW)
+
+    agenda = client.get("/api/agenda", params={"end": "2026-11-21"}).json()
+    assert [t["title"] for t in agenda["overdue"]] == ["Water"]
+    assert [t["title"] for t in agenda["days"][0]["tasks"]] == ["Stretch"]
+    got = client.get(f"/api/tasks/{habit['key']}").json()
+    assert got["due_date"] == "2026-11-21"
+    assert got["streak"] == {"current": 0, "best": 1}
+    assert client.get(f"/api/tasks/{chore['id']}").json()["streak"] is None
+    missed = [
+        a["data"]["due"]
+        for a in client.get(f"/api/tasks/{habit['id']}/activity").json()
+        if a["kind"] == "missed_run"
+    ]
+    assert missed == ["2026-11-18", "2026-11-19", "2026-11-20"]
+
+    done = client.post(f"/api/tasks/{habit['id']}/complete").json()["task"]
+    assert (done["due_date"], done["streak"]) == ("2026-11-22", {"current": 1, "best": 1})
+    clock.advance(days=1)
+    done = client.post(f"/api/tasks/{habit['id']}/complete").json()["task"]
+    assert done["streak"] == {"current": 2, "best": 2}
+
+    off = client.patch("/api/item-types/habit", json={"lapse_missed": False}).json()
+    assert off["lapse_missed"] is False
+    assert client.get(f"/api/tasks/{habit['id']}").json()["streak"] is None
+
+
+def test_make_a_task_from_a_note(client):
+    _sign_in(client)
+    note = client.post("/api/tasks", json={"title": "Stoic ideas", "kind": "note"}).json()
+    task = client.post(
+        "/api/tasks", json={"title": "Read Seneca", "source_note_id": note["id"]}
+    ).json()
+    assert task["source_note_id"] == note["id"]
+    assert task["source_note"] == {
+        "id": note["id"],
+        "key": note["key"],
+        "title": "Stoic ideas",
+        "status": "todo",
+    }
+    got = client.get(f"/api/tasks/{note['key']}").json()
+    assert got["tasks_from_note"] == [
+        {"id": task["id"], "key": task["key"], "title": "Read Seneca", "status": "todo"}
+    ]
+    kinds = [a["kind"] for a in client.get(f"/api/tasks/{note['id']}/activity").json()]
+    assert kinds == ["created", "made_task"]
+    listed = client.get("/api/tasks").json()
+    assert {t["id"]: t["source_note_id"] for t in listed}[task["id"]] == note["id"]
+
+    r = client.post("/api/tasks", json={"title": "x", "source_note_id": task["id"]})
+    assert r.status_code == 422
+    r = client.post("/api/tasks", json={"title": "x", "source_note_id": str(UUID(int=1))})
+    assert r.status_code == 422
+
+    assert client.delete(f"/api/tasks/{note['id']}").status_code == 204
+    kept = client.get(f"/api/tasks/{task['id']}").json()
+    assert (kept["title"], kept["source_note_id"], kept["source_note"]) == (
+        "Read Seneca",
+        None,
+        None,
+    )

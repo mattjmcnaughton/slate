@@ -208,6 +208,9 @@ class MemoryTaskRepository(_Repo[Task]):
 
     async def delete(self, id: UUID) -> None:
         await super().delete(id)
+        for row in self.mine(self.name):
+            if row.source_note_id == id:
+                row.source_note_id = None
         for child in [t.id for t in self.mine(self.name) if t.parent_id == id]:
             await self.delete(child)
         for name in ("comments", "activity"):
