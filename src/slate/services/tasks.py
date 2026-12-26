@@ -80,15 +80,29 @@ TRACKED = (
     "due_time",
     "recurrence",
     "label_ids",
+    "assignee_user_id",
+    "assignee_agent_id",
 )
+ASSIGNEE = ("assignee_user_id", "assignee_agent_id")
+
+
+def assignee_ref(task: Task) -> str | None:
+    """``user:<id>`` or ``agent:<id>``: who a task is assigned to, as one value."""
+    if task.assignee_agent_id is not None:
+        return f"agent:{task.assignee_agent_id}"
+    if task.assignee_user_id is not None:
+        return f"user:{task.assignee_user_id}"
+    return None
 
 
 class TaskService:
     def __init__(self, uow: UnitOfWork, clock: Clock) -> None:
         self.uow = uow
         self.clock = clock
-        # Who made the change when an agent did (agent | mcp); logged on activity.
+        # Who made the change when an agent did (agent | mcp | a background agent's
+        # key) and, for an MCP client, its Agent; logged on activity and comments.
         self.via: str | None = None
+        self.agent_id: UUID | None = None
 
     # --- time ---------------------------------------------------------------
 
@@ -139,6 +153,7 @@ class TaskService:
             raise ValidationError("Title is required")
         if t.priority not in (0, 1, 2, 3, 4):
             raise ValidationError("Priority must be 0-4")
+        await self._validate_assignee(t)
         item_type = await self.uow.item_types.get_by_key(t.kind)
         if item_type is None:
             raise ValidationError(f"Unknown type {t.kind}")
@@ -168,10 +183,24 @@ class TaskService:
             if t.recurrence is not None:
                 raise ValidationError("Subtasks cannot repeat")
 
+    async def _validate_assignee(self, t: Task) -> None:
+        if t.assignee_user_id is not None and t.assignee_agent_id is not None:
+            raise ValidationError("An item has one assignee: a person or an agent")
+        agent_id = t.assignee_agent_id
+        if agent_id is not None and await self.uow.agents.get(agent_id) is None:
+            raise ValidationError(f"Unknown agent {agent_id}")
+        if t.assignee_user_id is not None:
+            ws_id = self.uow.workspace_id
+            ws = await self.uow.workspaces.get(ws_id) if ws_id else None
+            if ws is None or ws.owner_id != t.assignee_user_id:
+                raise ValidationError("Only people in this workspace can be assigned")
+
     async def _log(self, task_id: UUID, kind: str, data: dict | None = None, at=None) -> None:
         data = dict(data or {})
         if self.via:
             data["via"] = self.via
+        if self.agent_id:
+            data["agent_id"] = str(self.agent_id)
         await self.uow.activity.add(Activity(task_id=task_id, kind=kind, data=data, created_at=at))
 
     async def create(self, task: Task) -> Task:
@@ -184,6 +213,8 @@ class TaskService:
             task.completed_at = self.clock.now()
         created = await self.uow.tasks.add(task)
         await self._log(created.id, "created", at=created.created_at)
+        if assignee_ref(created):
+            await self._log(created.id, "assigned", {"to": assignee_ref(created)})
         return created
 
     async def update(self, ref: TaskRef, changes: dict[str, Any]) -> Task:
@@ -219,7 +250,15 @@ class TaskService:
             after.completed_at = self.clock.now() if after.status in CLOSED_STATUSES else None
         await self._validate(after)
         saved = await self.uow.tasks.update(after)
+        if assignee_ref(before) != assignee_ref(saved):
+            if assignee_ref(saved):
+                data = {"to": assignee_ref(saved), "from": assignee_ref(before)}
+                await self._log(saved.id, "assigned", data)
+            else:
+                await self._log(saved.id, "unassigned", {"from": assignee_ref(before)})
         for field in TRACKED:
+            if field in ASSIGNEE:
+                continue
             old, new = getattr(before, field), getattr(saved, field)
             if old != new:
                 kind = "status" if field == "status" else "updated"
@@ -294,6 +333,14 @@ class TaskService:
         task = await self.get(ref)
         if not body.strip():
             raise ValidationError("Comment is empty")
-        c = await self.uow.comments.add(Comment(task_id=task.id, body=body, created_at=created_at))
+        c = await self.uow.comments.add(
+            Comment(
+                task_id=task.id,
+                body=body,
+                via=self.via,
+                agent_id=self.agent_id,
+                created_at=created_at,
+            )
+        )
         await self._log(task.id, "commented", {"comment_id": str(c.id)}, at=c.created_at)
         return c

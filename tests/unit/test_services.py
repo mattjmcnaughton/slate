@@ -113,3 +113,49 @@ async def test_notes_have_no_schedule_and_a_task_becoming_a_note_drops_it(svc):
     assert (note.kind, note.due_date, note.recurrence, note.priority) == ("note", None, None, 0)
     with pytest.raises(ValidationError):
         await svc.update(t.id, {"priority": 1})
+
+
+async def test_an_item_has_at_most_one_assignee_and_assigning_is_logged(svc):
+    from slate.domain import Agent
+
+    owner = (await svc.uow.workspaces.get(svc.uow.workspace_id)).owner_id
+    bot = await svc.uow.agents.add(Agent(name="Claude Code"))
+    t = await svc.create(Task(title="Fix the bug", assignee_agent_id=bot.id))
+    with pytest.raises(ValidationError):
+        await svc.update(t.id, {"assignee_user_id": owner})  # the agent is still set
+    with pytest.raises(ValidationError):
+        await svc.update(t.id, {"assignee_agent_id": new_id()})  # no such agent
+    with pytest.raises(ValidationError):
+        await svc.update(t.id, {"assignee_agent_id": None, "assignee_user_id": new_id()})
+    svc.via, svc.agent_id = "mcp", bot.id
+    moved = await svc.update(t.id, {"assignee_agent_id": None, "assignee_user_id": owner})
+    assert (moved.assignee_user_id, moved.assignee_agent_id) == (owner, None)
+    svc.via = svc.agent_id = None
+    await svc.update(t.id, {"assignee_user_id": None})
+    log = [(a.kind, a.data) for a in await svc.uow.activity.list_for_task(t.id)]
+    assert log == [
+        ("created", {}),
+        ("assigned", {"to": f"agent:{bot.id}"}),
+        (
+            "assigned",
+            {
+                "to": f"user:{owner}",
+                "from": f"agent:{bot.id}",
+                "via": "mcp",
+                "agent_id": str(bot.id),
+            },
+        ),
+        ("unassigned", {"from": f"user:{owner}"}),
+    ]
+
+
+async def test_comments_record_the_agent_that_wrote_them(svc):
+    from slate.domain import Agent
+
+    bot = await svc.uow.agents.add(Agent(name="Claude Code"))
+    t = await svc.create(Task(title="Fix the bug"))
+    mine = await svc.add_comment(t.id, "Looks done")
+    svc.via, svc.agent_id = "mcp", bot.id
+    theirs = await svc.add_comment(t.id, "Fixed in abc123")
+    assert (mine.via, mine.agent_id) == (None, None)
+    assert (theirs.via, theirs.agent_id) == ("mcp", bot.id)

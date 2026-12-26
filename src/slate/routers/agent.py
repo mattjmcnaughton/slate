@@ -84,6 +84,7 @@ class PendingChangeOut(BaseModel):
         description="agent (the sidebar), mcp, or a background agent's key "
         "(duplicates, triage, categorize, cleanup)."
     )
+    agent_id: UUID | None = Field(default=None, description="mcp: the client's named agent.")
     status: PendingStatus
     summary: str
     reason: str | None = Field(default=None, description="Why a background agent wants it.")

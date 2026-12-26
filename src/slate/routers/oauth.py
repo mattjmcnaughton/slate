@@ -31,7 +31,7 @@ from itsdangerous import BadSignature
 from slate.auth import User
 from slate.container import Container
 from slate.deps import BrowserUserDep, ContainerDep, public_base
-from slate.dtos import ConsentIn, ConsentOut, ConsentResult
+from slate.dtos import ConsentAgentOut, ConsentIn, ConsentOut, ConsentResult
 from slate.services import oauth as service
 
 router = APIRouter(tags=["mcp oauth"])
@@ -153,9 +153,13 @@ def _parked(request: Request, container: Container, user: User) -> dict[str, Any
 async def get_consent(
     request: Request, response: Response, container: ContainerDep, user: BrowserUserDep
 ) -> ConsentOut:
-    """The pending connection request this browser started, for the /connect page."""
+    """The pending connection request this browser started, for the /connect page,
+    with the agents it could act as and the one it joins by default."""
     response.headers.update(_NO_STORE)
     p = _parked(request, container, user)
+    async with container.uow_factory(user.workspace_id) as uow:
+        agents = await uow.agents.list()
+        matching = await uow.agents.get_by_client_id(p["client_id"])
     return ConsentOut(
         id=p["id"],
         client_name=p["client_name"],
@@ -166,6 +170,8 @@ async def get_consent(
         account_name=user.name,
         account_email=user.email,
         expires_at=datetime.fromtimestamp(p["expires_at"], UTC),
+        agents=[ConsentAgentOut(id=a.id, name=a.name) for a in agents],
+        suggested_agent_id=matching.id if matching else None,
     )
 
 
@@ -183,7 +189,9 @@ async def answer_consent(
         raise HTTPException(409, "stale")
     params = {"iss": public_base(request, container)}
     if body.approve:
-        async with container.uow_factory() as uow:
+        async with container.uow_factory(user.workspace_id) as uow:
+            if body.agent_id is not None and await uow.agents.get(body.agent_id) is None:
+                raise HTTPException(422, "unknown_agent")
             try:
                 code = await service.approve(
                     uow,
@@ -194,6 +202,8 @@ async def answer_consent(
                     client_name=p["client_name"],
                     redirect_uri=p["redirect_uri"],
                     code_challenge=p["code_challenge"],
+                    agent_id=body.agent_id,
+                    agent_name=None if body.agent_id else body.agent_name,
                 )
             except service.OAuthError as e:
                 raise HTTPException(429, "rate_limited") from e
@@ -227,27 +237,27 @@ async def token(request: Request, container: ContainerDep) -> JSONResponse:
         return _token_error("invalid_target", "Unknown resource.")
     grant_type = form.get("grant_type")
     try:
-        async with container.uow_factory() as uow:
-            if grant_type == "authorization_code":
-                tokens = await service.exchange_code(
-                    uow,
-                    container.clock,
-                    code=form.get("code", ""),
-                    client_id=client_id,
-                    redirect_uri=form.get("redirect_uri", ""),
-                    code_verifier=form.get("code_verifier", ""),
-                )
-            elif grant_type == "refresh_token":
+        if grant_type == "authorization_code":
+            tokens = await service.exchange_code(
+                container.uow_factory,
+                container.clock,
+                code=form.get("code", ""),
+                client_id=client_id,
+                redirect_uri=form.get("redirect_uri", ""),
+                code_verifier=form.get("code_verifier", ""),
+            )
+        elif grant_type == "refresh_token":
+            async with container.uow_factory() as uow:
                 tokens = await service.refresh(
                     uow,
                     container.clock,
                     refresh_token=form.get("refresh_token", ""),
                     client_id=client_id,
                 )
-            else:
-                return _token_error(
-                    "unsupported_grant_type", "Use authorization_code or refresh_token."
-                )
+        else:
+            return _token_error(
+                "unsupported_grant_type", "Use authorization_code or refresh_token."
+            )
     except service.OAuthError as e:
         return _token_error(e.error, e.description)
     return _json(tokens.response())

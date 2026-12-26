@@ -306,3 +306,42 @@ def test_labels_can_be_changed_on_an_existing_task(client):
     task = client.post("/api/tasks", json={"title": "Buy tiles"}).json()
     r = client.patch(f"/api/tasks/{task['id']}", json={"label_ids": [errand["id"]]})
     assert r.status_code == 200 and r.json()["label_ids"] == [errand["id"]]
+
+
+def test_items_are_assigned_to_a_person_or_an_agent_and_filter_by_it(client):
+    _sign_in(client)
+    me = client.get("/api/me").json()
+    agent_id = client.post("/api/api-keys", json={"name": "Claude Code", "kind": "mcp"}).json()[
+        "agent_id"
+    ]
+    bot = {"kind": "agent", "id": agent_id}
+    parent = client.post("/api/tasks", json={"title": "Ship it", "assignee": bot}).json()
+    assert parent["assignee"] == {**bot, "name": "Claude Code"}
+    sub = client.post("/api/tasks", json={"title": "Test it", "parent_id": parent["id"]}).json()
+    assert sub["assignee"] is None  # subtasks are assigned on their own
+    sub = client.patch(
+        f"/api/tasks/{sub['key']}", json={"assignee": {"kind": "user", "id": me["id"]}}
+    ).json()
+    assert sub["assignee"] == {"kind": "user", "id": me["id"], "name": "Me"}
+    client.post("/api/tasks", json={"title": "Loose end"})
+
+    def listed(assignee: str) -> list[str]:
+        r = client.get("/api/tasks", params={"assignee": assignee, "sort": "created"})
+        return [t["title"] for t in r.json()]
+
+    assert listed(f"agent:{agent_id}") == ["Ship it"]
+    assert listed(f"user:{me['id']}") == ["Test it"]
+    assert "Loose end" in listed("unassigned") and "Ship it" not in listed("unassigned")
+    assert client.get("/api/tasks", params={"assignee": "bob"}).status_code == 422
+
+    # Someone outside the workspace, or an unknown agent, cannot be assigned.
+    stranger = {"kind": "user", "id": "00000000-0000-7000-8000-000000000000"}
+    assert client.patch(f"/api/tasks/{sub['key']}", json={"assignee": stranger}).status_code == 422
+    ghost = {"kind": "agent", "id": stranger["id"]}
+    assert client.patch(f"/api/tasks/{sub['key']}", json={"assignee": ghost}).status_code == 422
+    assert (
+        client.patch(f"/api/tasks/{parent['key']}", json={"assignee": None}).json()["assignee"]
+        is None
+    )
+    kinds = [a["kind"] for a in client.get(f"/api/tasks/{parent['key']}/activity").json()]
+    assert kinds == ["created", "assigned", "unassigned"]

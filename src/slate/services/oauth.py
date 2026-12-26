@@ -14,7 +14,9 @@ ADR 0011), so Matt's apps connect the same way:
 - **A connection is an mcp API key.** Redeeming the code creates an ``api_keys``
   row of kind ``mcp`` named after the client, whose digest is the access token's.
   It works only at /mcp, is listed in Settings → API keys, and is revoked there
-  like any key, at once.
+  like any key, at once. It joins a named agent (``services/agents.py``): the one
+  picked under "Act as" on the consent screen, else the workspace's agent for the
+  same client, else a new one named after the client.
 - **Tokens:** access tokens last an hour; refresh tokens rotate on every use and
   last 30 days from the last one (sliding), so an abandoned client lapses.
   Presenting a replaced refresh token, or a redeemed code again, means it leaked:
@@ -43,13 +45,14 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 
 from slate.domain import ApiKey, ApiKeyKind, OAuthCode
+from slate.services import agents
 from slate.services.accounts import KEY_PREFIX, digest
 
 if TYPE_CHECKING:
     from uuid import UUID
 
     from slate.clock import Clock
-    from slate.repositories.base import UnitOfWork
+    from slate.repositories.base import UnitOfWork, UnitOfWorkFactory
 
 SCOPE = "mcp"
 # Some clients add offline_access to get a refresh token; every connection gets one.
@@ -335,8 +338,11 @@ async def approve(
     client_name: str,
     redirect_uri: str,
     code_challenge: str,
+    agent_id: UUID | None = None,
+    agent_name: str | None = None,
 ) -> str:
-    """Record the person's approval and return a one-time code."""
+    """Record the person's approval and return a one-time code. ``agent_id`` or
+    ``agent_name`` is their "Act as" choice; neither means the default agent."""
     now = clock.now()
     if await uow.oauth_codes.count_since(user_id, now - timedelta(hours=1)) >= APPROVALS_PER_HOUR:
         raise OAuthError("rate_limited", "Too many apps connected in the last hour.")
@@ -351,6 +357,8 @@ async def approve(
             redirect_uri=redirect_uri,
             code_challenge=code_challenge,
             expires_at=now + CODE_TTL,
+            agent_id=agent_id,
+            agent_name=agents.clean_name(agent_name) if agent_name else None,
         )
     )
     return code
@@ -361,7 +369,7 @@ def _invalid_grant() -> OAuthError:
 
 
 async def exchange_code(
-    uow: UnitOfWork,
+    uow_factory: UnitOfWorkFactory,
     clock: Clock,
     *,
     code: str,
@@ -369,21 +377,22 @@ async def exchange_code(
     redirect_uri: str,
     code_verifier: str,
 ) -> TokenSet:
-    """Redeem a code once for a new connection's tokens. Commits what it spends or
-    revokes even when the request fails."""
+    """Redeem a code once for a new connection's tokens, joined to its agent.
+    Commits what it spends or revokes even when the request fails."""
     now = clock.now()
-    grant = await uow.oauth_codes.redeem(digest(code), now)
-    if grant is None:
-        # A second redemption means the code leaked: revoke what it issued.
-        spent = await uow.oauth_codes.get_by_digest(digest(code))
-        if spent is not None and spent.api_key_id is not None:
-            for key in await uow.api_keys.list_for_user(spent.user_id):
-                if key.id == spent.api_key_id and key.revoked_at is None:
-                    key.revoked_at = now
-                    await uow.api_keys.update(key)
-        await uow.commit()
-        raise _invalid_grant()
-    await uow.commit()  # the code is spent from here on, whatever the outcome
+    async with uow_factory() as uow:
+        grant = await uow.oauth_codes.redeem(digest(code), now)
+        if grant is None:
+            # A second redemption means the code leaked: revoke what it issued.
+            spent = await uow.oauth_codes.get_by_digest(digest(code))
+            if spent is not None and spent.api_key_id is not None:
+                for key in await uow.api_keys.list_for_user(spent.user_id):
+                    if key.id == spent.api_key_id and key.revoked_at is None:
+                        key.revoked_at = now
+                        await uow.api_keys.update(key)
+            await uow.commit()
+            raise _invalid_grant()
+        await uow.commit()  # the code is spent from here on, whatever the outcome
     if (
         client_id != grant.client_id
         or redirect_uri != grant.redirect_uri
@@ -391,21 +400,30 @@ async def exchange_code(
     ):
         raise _invalid_grant()
     access, refresh = _new_tokens()
-    key = await uow.api_keys.add(
-        ApiKey(
-            user_id=grant.user_id,
-            workspace_id=grant.workspace_id,
-            name=grant.client_name,
-            digest=digest(access),
-            kind=ApiKeyKind.MCP,
+    async with uow_factory(grant.workspace_id) as uow:
+        agent = await agents.join(
+            uow,
             client_id=grant.client_id,
-            expires_at=now + ACCESS_TOKEN_TTL,
-            refresh_digest=digest(refresh),
-            refresh_expires_at=now + REFRESH_TOKEN_TTL,
+            default_name=grant.client_name,
+            agent_id=grant.agent_id,
+            agent_name=grant.agent_name,
         )
-    )
-    await uow.oauth_codes.link(grant.id, key.id)
-    await uow.commit()
+        key = await uow.api_keys.add(
+            ApiKey(
+                user_id=grant.user_id,
+                workspace_id=grant.workspace_id,
+                name=grant.client_name,
+                digest=digest(access),
+                kind=ApiKeyKind.MCP,
+                client_id=grant.client_id,
+                expires_at=now + ACCESS_TOKEN_TTL,
+                refresh_digest=digest(refresh),
+                refresh_expires_at=now + REFRESH_TOKEN_TTL,
+                agent_id=agent.id,
+            )
+        )
+        await uow.oauth_codes.link(grant.id, key.id)
+        await uow.commit()
     return TokenSet(access, refresh, int(ACCESS_TOKEN_TTL.total_seconds()))
 
 

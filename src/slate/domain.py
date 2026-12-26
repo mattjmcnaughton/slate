@@ -171,6 +171,9 @@ class Task:
     completed_runs: int = 0
     completed_at: datetime | None = None
     label_ids: list[UUID] = field(default_factory=list)
+    # Who works on it: the workspace's person or a named agent, never both.
+    assignee_user_id: UUID | None = None
+    assignee_agent_id: UUID | None = None
     position: int = 0
     number: int | None = None  # per workspace; the key is SLT-<number>
     workspace_id: UUID | None = None
@@ -189,8 +192,13 @@ class Task:
 
 @dataclass
 class Comment:
+    """A note on a task. ``via`` and ``agent_id`` name the agent that wrote it, if
+    one did (see ``Activity``); a comment written in the browser has neither."""
+
     task_id: UUID
     body: str
+    via: str | None = None
+    agent_id: UUID | None = None
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None
@@ -202,8 +210,11 @@ class Activity:
     """One entry in a task's history.
 
     ``kind`` is one of: created, updated, status, completed_run, completed,
-    reopened, commented. ``data`` holds kind-specific details, such as
-    ``{"field": "due_date", "from": "2026-11-20", "to": "2026-11-21"}``.
+    reopened, commented, assigned, unassigned. ``data`` holds kind-specific
+    details, such as ``{"field": "due_date", "from": "2026-11-20", "to": "2026-11-21"}``.
+    When an agent made the change, ``data["via"]`` says which kind (``agent`` for
+    the sidebar, ``mcp``, or a background agent's key) and ``data["agent_id"]``
+    names the MCP client's ``Agent``.
     """
 
     task_id: UUID
@@ -244,9 +255,10 @@ class PendingChange:
 
     ``tool`` and ``input`` are a catalog write tool and its arguments; applying
     re-validates and runs them. ``origin`` is ``agent`` (the sidebar), ``mcp``, or a
-    background agent's key. Background agents fill ``detail``: ``reason``,
-    ``task_id``, ``duplicate_id``, ``changes`` ([{field, from, to}]), and for a
-    change they applied themselves, ``undo`` ({tool, input}).
+    background agent's key; ``agent_id`` names the MCP client's ``Agent``. Background
+    agents fill ``detail``: ``reason``, ``task_id``, ``duplicate_id``, ``changes``
+    ([{field, from, to}]), and for a change they applied themselves, ``undo``
+    ({tool, input}).
     """
 
     tool: str
@@ -258,6 +270,7 @@ class PendingChange:
     error: str | None = None
     result: dict[str, Any] | None = None
     detail: dict[str, Any] | None = None
+    agent_id: UUID | None = None
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None
@@ -328,6 +341,25 @@ class Workspace:
     created_at: datetime | None = None
 
 
+@dataclass
+class Agent:
+    """A named identity MCP connections act as, such as "Claude Code".
+
+    Every change an MCP client makes is attributed to its agent, and items can be
+    assigned to it. Connections join an agent: reconnecting the same client
+    (``client_id``, its metadata URL) joins the same agent, so its queue and
+    history survive a new sign-in. An agent made for a manual MCP key has no
+    ``client_id``.
+    """
+
+    name: str
+    client_id: str | None = None
+    workspace_id: UUID | None = None
+    id: UUID = field(default_factory=new_id)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
 class ApiKeyKind(StrEnum):
     REST = "rest"  # the /api routes
     MCP = "mcp"  # only the /mcp endpoint; refused by /api
@@ -353,6 +385,7 @@ class ApiKey:
     refresh_digest: str | None = None
     previous_refresh_digest: str | None = None
     refresh_expires_at: datetime | None = None
+    agent_id: UUID | None = None  # mcp keys: the Agent this connection acts as
 
 
 @dataclass
@@ -369,6 +402,9 @@ class OAuthCode:
     expires_at: datetime
     used_at: datetime | None = None
     api_key_id: UUID | None = None  # the connection it created
+    # The consent screen's "Act as": an existing agent, or a new agent's name.
+    agent_id: UUID | None = None
+    agent_name: str | None = None
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None
 
@@ -381,6 +417,8 @@ class TaskFilter:
     tasks filed to the area directly or through one of its projects.
     ``top_level`` selects tasks without a parent. Closed tasks (done,
     canceled) are excluded unless ``include_closed`` or ``statuses`` names them.
+    ``assignee_user_id``/``assignee_agent_id`` select one assignee's tasks;
+    ``unassigned`` selects tasks with neither.
     """
 
     project_id: UUID | None = None
@@ -396,6 +434,9 @@ class TaskFilter:
     due_after: date | None = None  # inclusive
     has_due: bool | None = None
     recurring: bool | None = None
+    assignee_user_id: UUID | None = None
+    assignee_agent_id: UUID | None = None
+    unassigned: bool = False
     q: str | None = None
     include_closed: bool = False
     sort: str = "due"  # due | priority | created | updated | position

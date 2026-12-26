@@ -16,6 +16,7 @@ from uuid import UUID
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -27,6 +28,7 @@ from sqlalchemy import (
     Time,
     UniqueConstraint,
     Uuid,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
@@ -119,7 +121,10 @@ class WorkspaceRow(Base):
 
 class ApiKeyRow(Base):
     __tablename__ = "api_keys"
-    __table_args__ = (Index("ix_api_keys_user", "user_id"),)
+    __table_args__ = (
+        Index("ix_api_keys_user", "user_id"),
+        _ref("agent_id", "agents", "fk_api_keys_agent"),
+    )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
@@ -135,6 +140,8 @@ class ApiKeyRow(Base):
     refresh_digest: Mapped[str | None] = mapped_column(String(64), unique=True)
     previous_refresh_digest: Mapped[str | None] = mapped_column(String(64), unique=True)
     refresh_expires_at: Mapped[datetime | None] = mapped_column(TS)
+    # mcp keys: the agent this connection acts as.
+    agent_id: Mapped[UUID | None] = mapped_column(Uuid)
 
 
 class OAuthCodeRow(Base):
@@ -151,6 +158,9 @@ class OAuthCodeRow(Base):
     expires_at: Mapped[datetime] = mapped_column(TS)
     used_at: Mapped[datetime | None] = mapped_column(TS)
     api_key_id: Mapped[UUID | None] = mapped_column(ForeignKey("api_keys.id", ondelete="SET NULL"))
+    # The consent screen's "Act as": an existing agent (checked again on redeem) or a new name.
+    agent_id: Mapped[UUID | None] = mapped_column(Uuid)
+    agent_name: Mapped[str | None] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(TS)
 
 
@@ -159,6 +169,27 @@ class OwnedMixin:
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
     )
+
+
+class AgentRow(OwnedMixin, Base):
+    """A named identity MCP connections act as (``domain.Agent``)."""
+
+    __tablename__ = "agents"
+    __table_args__ = _owned(
+        "agents",
+        Index(
+            "uq_agents_client",
+            "workspace_id",
+            "client_id",
+            unique=True,
+            sqlite_where=text("client_id IS NOT NULL"),
+            postgresql_where=text("client_id IS NOT NULL"),
+        ),
+    )
+    name: Mapped[str] = mapped_column(String(120))
+    client_id: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(TS)
+    updated_at: Mapped[datetime] = mapped_column(TS)
 
 
 class AreaRow(OwnedMixin, Base):
@@ -222,7 +253,13 @@ class TaskRow(OwnedMixin, Base):
             ["item_types.key", "item_types.workspace_id"],
             name="fk_tasks_kind",
         ),
+        _ref("assignee_agent_id", "agents", "fk_tasks_assignee_agent"),
+        CheckConstraint(
+            "assignee_user_id IS NULL OR assignee_agent_id IS NULL",
+            name="ck_tasks_one_assignee",
+        ),
         Index("ix_tasks_due_date", "workspace_id", "due_date"),
+        Index("ix_tasks_assignee_agent", "workspace_id", "assignee_agent_id"),
         Index("ix_tasks_project_id", "project_id"),
         Index("ix_tasks_parent_id", "parent_id"),
     )
@@ -244,6 +281,11 @@ class TaskRow(OwnedMixin, Base):
     recurrence_text: Mapped[str | None] = mapped_column(String(200))
     completed_runs: Mapped[int] = mapped_column(Integer, default=0)
     completed_at: Mapped[datetime | None] = mapped_column(TS)
+    # At most one (ck_tasks_one_assignee): the workspace's person or a named agent.
+    assignee_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_tasks_assignee_user")
+    )
+    assignee_agent_id: Mapped[UUID | None] = mapped_column(Uuid)
     position: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(TS)
     updated_at: Mapped[datetime] = mapped_column(TS)
@@ -265,10 +307,14 @@ class CommentRow(OwnedMixin, Base):
     __table_args__ = _owned(
         "comments",
         _ref("task_id", "tasks", "fk_comments_task", "CASCADE"),
+        _ref("agent_id", "agents", "fk_comments_agent"),
         Index("ix_comments_task", "task_id"),
     )
     task_id: Mapped[UUID] = mapped_column(Uuid)
     body: Mapped[str] = mapped_column(Text)
+    # Written by an agent: its kind (agent | mcp | a background agent's key) and MCP agent.
+    via: Mapped[str | None] = mapped_column(String(32))
+    agent_id: Mapped[UUID | None] = mapped_column(Uuid)
     created_at: Mapped[datetime] = mapped_column(TS)
     updated_at: Mapped[datetime] = mapped_column(TS)
 
@@ -292,6 +338,7 @@ class PendingChangeRow(Base):
     __table_args__ = (
         UniqueConstraint("id", "workspace_id", name="uq_pending_changes_id_workspace"),
         Index("ix_pending_changes_status", "workspace_id", "status"),
+        _ref("agent_id", "agents", "fk_pending_changes_agent"),
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
@@ -304,6 +351,7 @@ class PendingChangeRow(Base):
     error: Mapped[str | None] = mapped_column(Text)
     result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     detail: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    agent_id: Mapped[UUID | None] = mapped_column(Uuid)  # the MCP client's agent
     created_at: Mapped[datetime] = mapped_column(TS)
     resolved_at: Mapped[datetime | None] = mapped_column(TS)
 
