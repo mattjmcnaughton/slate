@@ -698,8 +698,15 @@ function Timeline({ task }: { task: Task }) {
           ) : e.activity ? (
             <li key={`a${e.activity.id}`} className="relative py-1.5 text-meta text-ink2">
               <span className="absolute -left-[24.5px] top-[11px] h-2 w-2 rounded-full border border-line2 bg-panel" />
-              <WhoName who={actor(e.activity)} />{" "}
-              {lower(describeActivity(e.activity, lookups, assigneeName))}
+              {e.activity.kind === "missed_run" ? (
+                // Slate lapses a missed run on its own; no one did it.
+                describeActivity(e.activity, lookups, assigneeName)
+              ) : (
+                <>
+                  <WhoName who={actor(e.activity)} />{" "}
+                  {lower(describeActivity(e.activity, lookups, assigneeName))}
+                </>
+              )}
               <span
                 className="ml-2 text-ink3"
                 title={new Date(e.activity.created_at).toLocaleString()}
