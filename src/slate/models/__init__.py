@@ -129,6 +129,29 @@ class ApiKeyRow(Base):
     created_at: Mapped[datetime] = mapped_column(TS)
     last_used_at: Mapped[datetime | None] = mapped_column(TS)
     revoked_at: Mapped[datetime | None] = mapped_column(TS)
+    # OAuth connections only (null on keys made in Settings).
+    client_id: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime | None] = mapped_column(TS)
+    refresh_digest: Mapped[str | None] = mapped_column(String(64), unique=True)
+    previous_refresh_digest: Mapped[str | None] = mapped_column(String(64), unique=True)
+    refresh_expires_at: Mapped[datetime | None] = mapped_column(TS)
+
+
+class OAuthCodeRow(Base):
+    __tablename__ = "oauth_codes"
+    __table_args__ = (Index("ix_oauth_codes_user_created", "user_id", "created_at"),)
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    code_digest: Mapped[str] = mapped_column(String(64), unique=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    client_id: Mapped[str] = mapped_column(Text)
+    client_name: Mapped[str] = mapped_column(String(120))
+    redirect_uri: Mapped[str] = mapped_column(Text)
+    code_challenge: Mapped[str] = mapped_column(String(128))
+    expires_at: Mapped[datetime] = mapped_column(TS)
+    used_at: Mapped[datetime | None] = mapped_column(TS)
+    api_key_id: Mapped[UUID | None] = mapped_column(ForeignKey("api_keys.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(TS)
 
 
 class OwnedMixin:

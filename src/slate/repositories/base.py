@@ -7,8 +7,8 @@ in ``tests/integration/test_repository_contract.py`` run against both.
 A unit of work is opened for one workspace (``uow_factory(workspace_id)``).
 Every owned repository (areas, projects, labels, tasks, comments, activity,
 settings) reads and writes only that workspace: an id from another workspace
-behaves exactly like an id that does not exist. ``users``, ``workspaces``, and
-``api_keys`` are not workspace-scoped; sign-in and key checks use them from a
+behaves exactly like an id that does not exist. ``users``, ``workspaces``,
+``api_keys``, and ``oauth_codes`` are not workspace-scoped; sign-in and key checks use them from a
 unit of work opened without a workspace.
 """
 
@@ -18,6 +18,7 @@ import builtins
 from typing import TYPE_CHECKING, Protocol, Self
 
 if TYPE_CHECKING:
+    from datetime import datetime
     from uuid import UUID
 
     from slate.domain import (
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
         ItemType,
         Label,
         ModelKey,
+        OAuthCode,
         PendingChange,
         PendingStatus,
         Project,
@@ -170,7 +172,44 @@ class ApiKeyRepository(Protocol):
         """Newest first, revoked keys included."""
         ...
 
-    async def update(self, key: ApiKey) -> ApiKey: ...
+    async def update(self, key: ApiKey) -> ApiKey:
+        """Saves name, last_used_at, and revoked_at."""
+        ...
+
+    async def rotate(
+        self,
+        refresh_digest: str,
+        client_id: str,
+        now: datetime,
+        *,
+        digest: str,
+        new_refresh_digest: str,
+        expires_at: datetime,
+        refresh_expires_at: datetime,
+    ) -> ApiKey | None:
+        """Swap a live connection's tokens in one conditional write, so a refresh
+        token works once. None when no unrevoked, unexpired connection of
+        ``client_id`` has that refresh token."""
+        ...
+
+    async def revoke_by_previous_refresh(self, refresh_digest: str, now: datetime) -> None:
+        """Revoke the connection whose replaced refresh token this is."""
+        ...
+
+
+class OAuthCodeRepository(Protocol):
+    """One-time OAuth authorization codes; not workspace-scoped."""
+
+    async def add(self, code: OAuthCode) -> OAuthCode: ...
+    async def redeem(self, code_digest: str, now: datetime) -> OAuthCode | None:
+        """Mark an unused, unexpired code used in one conditional write; None otherwise."""
+        ...
+
+    async def get_by_digest(self, code_digest: str) -> OAuthCode | None: ...
+    async def count_since(self, user_id: UUID, since: datetime) -> int: ...
+    async def link(self, code_id: UUID, api_key_id: UUID) -> None:
+        """Record the connection a redeemed code created."""
+        ...
 
 
 class ModelKeyRepository(Protocol):
@@ -195,6 +234,8 @@ class UnitOfWork(Protocol):
     def api_keys(self) -> ApiKeyRepository: ...
     @property
     def model_keys(self) -> ModelKeyRepository: ...
+    @property
+    def oauth_codes(self) -> OAuthCodeRepository: ...
     @property
     def areas(self) -> AreaRepository: ...
     @property

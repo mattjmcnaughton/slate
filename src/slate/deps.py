@@ -86,3 +86,10 @@ def get_service(uow: UowDep, container: ContainerDep) -> TaskService:
 
 
 ServiceDep = Annotated[TaskService, Depends(get_service)]
+
+
+def public_base(request: Request, container: Container) -> str:
+    """This deployment's origin without a trailing slash: the OAuth issuer, with the
+    MCP resource at ``{base}/mcp``. The configured public URL wins over the request's,
+    which sees plain http behind the Box's proxy."""
+    return (container.public_url or str(request.base_url)).rstrip("/")

@@ -8,6 +8,7 @@ filters on the unit of work's ``workspace_id``.
 from __future__ import annotations
 
 import builtins
+from dataclasses import fields as dataclass_fields
 from typing import TYPE_CHECKING, Any, Self
 
 from sqlalchemy import case, delete, func, or_, select, update
@@ -26,6 +27,7 @@ from slate.domain import (
     ItemType,
     Label,
     ModelKey,
+    OAuthCode,
     PendingChange,
     PendingStatus,
     Project,
@@ -45,6 +47,7 @@ from slate.models import (
     ItemTypeRow,
     LabelRow,
     ModelKeyRow,
+    OAuthCodeRow,
     PendingChangeRow,
     ProjectRow,
     TaskLabelRow,
@@ -56,6 +59,7 @@ from slate.repositories.base import NotFoundError
 from slate.scheduling import Recurrence, RecurrenceMode
 
 if TYPE_CHECKING:
+    from datetime import datetime
     from uuid import UUID
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -807,6 +811,23 @@ class SqlModelKeyRepository:
         await self.s.flush()
 
 
+_API_KEY_FIELDS = (
+    "id",
+    "user_id",
+    "workspace_id",
+    "name",
+    "digest",
+    "created_at",
+    "last_used_at",
+    "revoked_at",
+    "client_id",
+    "expires_at",
+    "refresh_digest",
+    "previous_refresh_digest",
+    "refresh_expires_at",
+)
+
+
 class SqlApiKeyRepository:
     def __init__(self, session: AsyncSession, clock: Clock) -> None:
         self.s = session
@@ -814,28 +835,11 @@ class SqlApiKeyRepository:
 
     @staticmethod
     def _entity(r: ApiKeyRow) -> ApiKey:
-        return ApiKey(
-            user_id=r.user_id,
-            workspace_id=r.workspace_id,
-            name=r.name,
-            digest=r.digest,
-            kind=ApiKeyKind(r.kind),
-            id=r.id,
-            created_at=r.created_at,
-            last_used_at=r.last_used_at,
-            revoked_at=r.revoked_at,
-        )
+        return ApiKey(kind=ApiKeyKind(r.kind), **{f: getattr(r, f) for f in _API_KEY_FIELDS})
 
     async def add(self, key: ApiKey) -> ApiKey:
-        row = ApiKeyRow(
-            id=key.id,
-            user_id=key.user_id,
-            workspace_id=key.workspace_id,
-            name=key.name,
-            digest=key.digest,
-            kind=str(key.kind),
-            created_at=key.created_at or self.clock.now(),
-        )
+        row = ApiKeyRow(kind=str(key.kind), **{f: getattr(key, f) for f in _API_KEY_FIELDS})
+        row.created_at = key.created_at or self.clock.now()
         self.s.add(row)
         await self.s.flush()
         return self._entity(row)
@@ -857,6 +861,109 @@ class SqlApiKeyRepository:
         await self.s.flush()
         return self._entity(row)
 
+    async def rotate(
+        self,
+        refresh_digest: str,
+        client_id: str,
+        now: datetime,
+        *,
+        digest: str,
+        new_refresh_digest: str,
+        expires_at: datetime,
+        refresh_expires_at: datetime,
+    ) -> ApiKey | None:
+        key_id = await self.s.scalar(
+            update(ApiKeyRow)
+            .where(
+                ApiKeyRow.refresh_digest == refresh_digest,
+                ApiKeyRow.client_id == client_id,
+                ApiKeyRow.revoked_at.is_(None),
+                ApiKeyRow.refresh_expires_at > now,
+            )
+            .values(
+                digest=digest,
+                expires_at=expires_at,
+                previous_refresh_digest=refresh_digest,
+                refresh_digest=new_refresh_digest,
+                refresh_expires_at=refresh_expires_at,
+            )
+            .returning(ApiKeyRow.id)
+            .execution_options(synchronize_session=False)
+        )
+        if key_id is None:
+            return None
+        row = await self.s.get(ApiKeyRow, key_id, populate_existing=True)
+        return self._entity(row) if row else None
+
+    async def revoke_by_previous_refresh(self, refresh_digest: str, now: datetime) -> None:
+        await self.s.execute(
+            update(ApiKeyRow)
+            .where(
+                ApiKeyRow.previous_refresh_digest == refresh_digest,
+                ApiKeyRow.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+            .execution_options(synchronize_session=False)
+        )
+
+
+_OAUTH_CODE_FIELDS = tuple(f.name for f in dataclass_fields(OAuthCode))
+
+
+class SqlOAuthCodeRepository:
+    def __init__(self, session: AsyncSession, clock: Clock) -> None:
+        self.s = session
+        self.clock = clock
+
+    @staticmethod
+    def _entity(r: OAuthCodeRow) -> OAuthCode:
+        return OAuthCode(**{f: getattr(r, f) for f in _OAUTH_CODE_FIELDS})
+
+    async def add(self, code: OAuthCode) -> OAuthCode:
+        row = OAuthCodeRow(**{f: getattr(code, f) for f in _OAUTH_CODE_FIELDS})
+        row.created_at = code.created_at or self.clock.now()
+        self.s.add(row)
+        await self.s.flush()
+        return self._entity(row)
+
+    async def redeem(self, code_digest: str, now: datetime) -> OAuthCode | None:
+        code_id = await self.s.scalar(
+            update(OAuthCodeRow)
+            .where(
+                OAuthCodeRow.code_digest == code_digest,
+                OAuthCodeRow.used_at.is_(None),
+                OAuthCodeRow.expires_at > now,
+            )
+            .values(used_at=now)
+            .returning(OAuthCodeRow.id)
+            .execution_options(synchronize_session=False)
+        )
+        if code_id is None:
+            return None
+        row = await self.s.get(OAuthCodeRow, code_id, populate_existing=True)
+        return self._entity(row) if row else None
+
+    async def get_by_digest(self, code_digest: str) -> OAuthCode | None:
+        q = select(OAuthCodeRow).where(OAuthCodeRow.code_digest == code_digest)
+        row = (await self.s.execute(q)).scalar_one_or_none()
+        return self._entity(row) if row else None
+
+    async def count_since(self, user_id: UUID, since: datetime) -> int:
+        q = (
+            select(func.count())
+            .select_from(OAuthCodeRow)
+            .where(OAuthCodeRow.user_id == user_id, OAuthCodeRow.created_at > since)
+        )
+        return int(await self.s.scalar(q) or 0)
+
+    async def link(self, code_id: UUID, api_key_id: UUID) -> None:
+        await self.s.execute(
+            update(OAuthCodeRow)
+            .where(OAuthCodeRow.id == code_id)
+            .values(api_key_id=api_key_id)
+            .execution_options(synchronize_session=False)
+        )
+
 
 class SqlUnitOfWork:
     def __init__(
@@ -876,6 +983,7 @@ class SqlUnitOfWork:
         self.workspaces = SqlWorkspaceRepository(s, c)
         self.api_keys = SqlApiKeyRepository(s, c)
         self.model_keys = SqlModelKeyRepository(s, c)
+        self.oauth_codes = SqlOAuthCodeRepository(s, c)
         self.areas = SqlAreaRepository(s, c, ws)
         self.projects = SqlProjectRepository(s, c, ws)
         self.labels = SqlLabelRepository(s, c, ws)

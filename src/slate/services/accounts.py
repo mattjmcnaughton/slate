@@ -8,7 +8,8 @@ gets its own account. The first sign-in creates the user's one workspace.
 API keys (D4) belong to a user and act in that user's workspace. The secret is
 shown once; only its SHA-256 digest is stored, and every request re-checks it,
 so revoking takes effect at once. A key's kind fixes where it works: ``rest``
-keys on /api, ``mcp`` keys only on a future /mcp endpoint.
+keys on /api, ``mcp`` keys only on /mcp. An MCP client that signs in with OAuth
+gets an ``mcp`` key too, whose access token expires (``services/oauth.py``).
 """
 
 from __future__ import annotations
@@ -114,12 +115,14 @@ async def check_key(uow_factory: UnitOfWorkFactory, secret: str, clock: Clock) -
         return None
     async with uow_factory() as uow:
         key = await uow.api_keys.get_by_digest(digest(secret))
+        now = clock.now()
         if key is None or key.revoked_at is not None:
             return None
+        if key.expires_at is not None and now >= key.expires_at:
+            return None  # an OAuth connection's access token; the client refreshes it
         account = await uow.users.get(key.user_id)
         if account is None:
             return None
-        now = clock.now()
         if key.last_used_at is None or now - key.last_used_at >= TOUCH_EVERY:
             key.last_used_at = now
             await uow.api_keys.update(key)

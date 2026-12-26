@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from slate.config import Settings
 from slate.container import Container, build_container
 from slate.logging import configure_logging
-from slate.routers import agent, api, auth, health
+from slate.routers import agent, api, auth, health, oauth
 from slate.services import agent as agent_service
 from slate.web.serve import mount_frontend
 
@@ -32,8 +32,9 @@ routes also accept keys such as `SLT-12`. Another workspace's id answers 404.
 effect on the next request. Keys cannot manage keys, change settings, change the
 assistant, or apply Pending changes: those need a browser session.
 
-**MCP.** AI clients (Claude Code, Codex, Amp) connect to `/mcp` (Streamable HTTP)
-with an **MCP** key. MCP keys work only there, and REST keys are refused there.
+**MCP.** AI clients connect to `/mcp` (Streamable HTTP) by signing in with OAuth
+(claude.ai, the Claude apps, Claude Code) or with an **MCP** key. Both work only
+there, and REST keys are refused there.
 The MCP tools are the same 13 the sidebar assistant uses.
 
 **Agent mode.** Writes from the assistant and MCP clients follow your workspace's
@@ -163,9 +164,12 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
     @app.middleware("http")
     async def same_origin_writes(request: Request, call_next):  # noqa: ANN001, ANN202
         # Cookie-authenticated writes must come from our own pages (CSRF). Bearer
-        # requests carry no ambient credentials, so they are exempt.
-        if request.method not in ("GET", "HEAD", "OPTIONS") and not request.headers.get(
-            "authorization"
+        # requests carry no ambient credentials, so they are exempt, as is the OAuth
+        # token endpoint, which reads no cookies.
+        if (
+            request.method not in ("GET", "HEAD", "OPTIONS")
+            and not request.headers.get("authorization")
+            and request.url.path != "/oauth/token"
         ):
             origin = request.headers.get("origin")
             if origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
@@ -176,6 +180,7 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
 
     app.include_router(health.router)
     app.include_router(auth.router)
+    app.include_router(oauth.router)
     app.include_router(api.router)
     app.include_router(agent.router)
     app.add_middleware(MountMCP, mcp=mcp)
