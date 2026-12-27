@@ -212,8 +212,8 @@ export function ModelKeySection() {
       </h3>
       <p className="mt-0.5 max-w-[62ch] text-meta text-ink3">
         Slate runs on your own key: the agent you talk to, voice memos, and the background agents
-        below, which read new and changed items after you save. Messages, item text, images, and
-        voice memos go to this provider. Audio is transcribed and not kept.
+        below, which read new and changed items after you save unless you turn them off. Messages,
+        item text, images, and voice memos go to this provider. Audio is transcribed and not kept.
       </p>
 
       {isLoading ? (

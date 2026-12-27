@@ -221,7 +221,15 @@ so a copy is one run.
 Model agents are capped at `AGENT_BACKGROUND_DAILY_CAP` calls per workspace per
 day each, run on the workspace owner's own AI key, and are off until they save one.
 
-Modes per agent (workspace `background_agents` JSON, with `trigger` and `hour`):
+Each agent has a switch (`enabled`, on by default, in the same workspace
+`background_agents` JSON). An agent that is off never runs: not after a save, not at
+its hour, not on Run now (`skipped: "off"`), and a run in flight when it is turned
+off drops what the model answered. Its mode and schedule are kept, and turning it
+back on does not make up missed scheduled runs. Turning the chat agent off does not
+turn these off; with a saved key, the ones that are on still send saved items to
+the provider.
+
+Modes per agent (the same JSON, with `trigger` and `hour`):
 `propose` (Pending changes, the default), `auto` (applies everything except merges
 and cleanup rewrites), `autonomous` (applies everything).
 A change an agent applies itself is stored as an applied Pending change with its

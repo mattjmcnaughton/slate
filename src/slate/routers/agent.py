@@ -401,6 +401,7 @@ class BackgroundAgentOut(BaseModel):
     name: str
     does: str
     runs: str
+    enabled: bool = Field(description="Off: it never runs, and nothing it reads is sent.")
     mode: Literal["propose", "auto", "autonomous"]
     trigger: Literal["save", "schedule"] = Field(
         description="save: shortly after you change items. schedule: once a day at hour."
@@ -411,6 +412,7 @@ class BackgroundAgentOut(BaseModel):
 
 
 class BackgroundAgentPatch(BaseModel):
+    enabled: bool | None = None
     mode: Literal["propose", "auto", "autonomous"] | None = None
     trigger: Literal["save", "schedule"] | None = None
     hour: int | None = Field(default=None, ge=0, le=23)
@@ -434,7 +436,7 @@ async def list_background_agents(user: BrowserUserDep, container: ContainerDep) 
     tags=["background agents"],
     response_model=BackgroundAgentOut,
     responses={**ERRORS, 404: {"description": "No such agent"}},
-    summary="Change a background agent's mode or when it runs",
+    summary="Turn a background agent on or off, or change its mode or when it runs",
 )
 async def patch_background_agent(
     key: str,
@@ -447,7 +449,13 @@ async def patch_background_agent(
 
     try:
         await background.configure(
-            container, user.workspace_id, key, mode=body.mode, trigger=body.trigger, hour=body.hour
+            container,
+            user.workspace_id,
+            key,
+            enabled=body.enabled,
+            mode=body.mode,
+            trigger=body.trigger,
+            hour=body.hour,
         )
     except KeyError as e:
         raise HTTPException(404, "No such agent") from e
@@ -459,9 +467,9 @@ async def patch_background_agent(
 class AgentRunOut(BaseModel):
     proposed: int
     applied: int
-    skipped: Literal["no_key", "cap", "failed", "bulk"] | None = Field(
+    skipped: Literal["off", "no_key", "cap", "failed", "bulk"] | None = Field(
         default=None,
-        description="Why it did not look: no AI key, the day's model calls are spent, "
+        description="Why it did not look: it is off, no AI key, the day's model calls are spent, "
         "the provider did not answer, or the new items were a bulk add.",
     )
 

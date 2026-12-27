@@ -436,7 +436,13 @@ function RulesTab() {
     ...agents.map((a) => ({
       key: a.key,
       name: a.name,
-      mode: a.mode === "propose" ? "Propose" : a.mode === "auto" ? "Auto-apply" : "Autonomous",
+      mode: !a.enabled
+        ? "Off"
+        : a.mode === "propose"
+          ? "Propose"
+          : a.mode === "auto"
+            ? "Auto-apply"
+            : "Autonomous",
     })),
   ];
   return (
@@ -596,13 +602,15 @@ function AgentsTab() {
   const patchAgent = usePatchAgent();
   const run = useRunAgent();
   const go = useGo();
+  // A background agent that is on and uses the model reads what is saved, chat or no chat.
+  const reading = agents.data?.some((a) => a.enabled && a.budget.cap > 0) ?? true;
   return (
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-panel">
       <div className="mx-auto max-w-[760px] px-5 pb-16 pt-6 desk:px-8 desk:pt-7">
         <h2 className="text-heading font-semibold tracking-[-0.01em]">Agents</h2>
         <p className="mt-1 max-w-[62ch] text-ui text-ink3">
-          Each agent has its own mode. Every change an agent makes is logged with its reason and can
-          be undone from the{" "}
+          Each agent has its own switch and mode. Every change an agent makes is logged with its
+          reason and can be undone from the{" "}
           <button
             type="button"
             className="text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink"
@@ -657,7 +665,9 @@ function AgentsTab() {
               ? ""
               : !s.enabled
                 ? s.has_model_key
-                  ? "Off. The capture box files what you type as written. The background agents below still read what you save."
+                  ? reading
+                    ? "Off. The capture box files what you type as written. The background agents that are on below still read what you save."
+                    : "Off. The capture box files what you type as written. The background agents below are off too."
                   : "Off. The capture box files what you type as written; nothing goes to a model."
                 : s.has_model_key === false
                   ? "On, but there is no AI key yet. Add one above; until then the capture box files what you type."
@@ -682,17 +692,34 @@ function AgentsTab() {
                 </h3>
                 <p className="mt-0.5 text-ui text-ink2">{a.does}</p>
               </div>
-              <ModeSeg
-                label={`${a.name} mode`}
-                value={a.mode}
-                onChange={(mode) => patchAgent.mutate({ key: a.key, mode })}
+              <Switch
+                label={`Turn on ${a.name}`}
+                on={a.enabled}
+                onChange={(enabled) => patchAgent.mutate({ key: a.key, enabled })}
               />
+              {a.enabled && (
+                <ModeSeg
+                  label={`${a.name} mode`}
+                  value={a.mode}
+                  onChange={(mode) => patchAgent.mutate({ key: a.key, mode })}
+                />
+              )}
             </div>
-            <p className="mt-2.5 min-h-[40px] max-w-[62ch] font-serif text-body leading-[22px] text-ink2">
-              {modeDoes(a.mode)}
+            <p
+              className={`mt-2.5 max-w-[62ch] font-serif text-body leading-[22px] text-ink2 ${a.enabled ? "min-h-[40px]" : ""}`}
+            >
+              {!a.enabled
+                ? a.budget.cap > 0
+                  ? "Off. It does not run, and sends nothing you save to your AI provider."
+                  : "Off. It does not run."
+                : modeDoes(a.mode)}
             </p>
-            <RunsWhen agent={a} onChange={(body) => patchAgent.mutate({ key: a.key, ...body })} />
-            <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-meta text-ink3">
+            {a.enabled && (
+              <RunsWhen agent={a} onChange={(body) => patchAgent.mutate({ key: a.key, ...body })} />
+            )}
+            <div
+              className={`mt-2 flex-wrap items-center gap-x-5 gap-y-1 text-meta text-ink3 ${a.enabled ? "flex" : "hidden"}`}
+            >
               {a.budget.cap > 0 ? (
                 <Budget used={a.budget.used} cap={a.budget.cap} />
               ) : (

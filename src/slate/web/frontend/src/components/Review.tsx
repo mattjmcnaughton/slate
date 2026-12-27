@@ -112,7 +112,7 @@ function AgentSection({
         <h2 className="text-ui font-semibold text-ink">{title}</h2>
         <span className="text-meta tabular-nums text-ink3">{cards.length || ""}</span>
         <span className="flex-1" />
-        {agent && (
+        {agent?.enabled && (
           <ModeSeg
             label={`${agent.name} mode`}
             value={agent.mode}
@@ -122,14 +122,14 @@ function AgentSection({
       </header>
       {agent && (
         <p className="min-h-[32px] px-4 pt-1 text-meta text-ink3 desk:px-5">
-          {modeDoes(agent.mode)}
+          {agent.enabled ? modeDoes(agent.mode) : "Off. It does not run."}
         </p>
       )}
       <div className="mt-2 flex flex-col gap-2 px-4 desk:px-5">
         {cards.map((p) => (
           <ProposalCard key={p.id} change={p} focused={p.id === cursorId} />
         ))}
-        {cards.length === 0 && agent && (
+        {cards.length === 0 && agent?.enabled && (
           <div className="flex min-h-[44px] items-center gap-2 rounded-lg border border-dashed border-line px-3.5 text-ui text-ink3">
             <span className="flex-1">
               Nothing waiting.

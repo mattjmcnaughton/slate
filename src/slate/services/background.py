@@ -18,6 +18,10 @@ Each agent has a mode per workspace:
 Every change an agent applies on its own is stored as an applied Pending change
 with its reason and an ``undo`` recipe, so the owner can review and revert it.
 
+Each agent can also be turned off per workspace (``enabled``). An agent that is off
+never runs: not after a save, not on its schedule, and not on Run now, so nothing it
+would read goes to the model. Its mode and schedule are kept for when it is turned on.
+
 Each agent also has a trigger per workspace: ``save`` runs it shortly after writes
 stop (debounced), and ``schedule`` runs it once a day at an hour in the workspace's time
 zone. The schedule lives in memory and the runner sleeps until the next due run, so
@@ -129,6 +133,7 @@ RUN_STATE = ("last_run_at", "day", "calls", "cursor")
 
 def _state(settings: Any, key: str) -> dict[str, Any]:
     return {
+        "enabled": True,
         "mode": "propose",
         "trigger": "save",
         "hour": DEFAULT_HOUR,
@@ -168,6 +173,7 @@ async def list_agents(container: Container, workspace_id: UUID) -> list[dict[str
                 "runs": f"Daily at {_hour_label(s['hour'])}"
                 if s["trigger"] == "schedule"
                 else info.runs,
+                "enabled": s["enabled"],
                 "mode": s["mode"],
                 "trigger": s["trigger"],
                 "hour": s["hour"],
@@ -186,11 +192,13 @@ async def configure(
     workspace_id: UUID,
     key: str,
     *,
+    enabled: bool | None = None,
     mode: str | None = None,
     trigger: str | None = None,
     hour: int | None = None,
 ) -> None:
-    """Change an agent's mode, trigger, or scheduled hour; unsent ones stay."""
+    """Turn an agent on or off, or change its mode, trigger, or scheduled hour; unsent
+    ones stay."""
     if key not in AGENTS or mode not in (None, *MODES) or trigger not in (None, *TRIGGERS):
         raise KeyError(key)
     if hour is not None and not 0 <= hour <= 23:
@@ -198,10 +206,12 @@ async def configure(
     async with container.uow_factory(workspace_id) as uow:
         settings = await uow.settings.get()
         state = _state(settings, key)
-        changes = {"mode": mode, "trigger": trigger, "hour": hour}
+        turned_on = enabled is True and not state["enabled"]
+        changes = {"enabled": enabled, "mode": mode, "trigger": trigger, "hour": hour}
         state |= {k: v for k, v in changes.items() if v is not None}
-        if trigger is not None or hour is not None:
-            # A new schedule counts from now, not from the last run on save.
+        if trigger is not None or hour is not None or turned_on:
+            # A new schedule counts from now, not from the last run on save, and an
+            # agent turned back on does not make up the runs it missed while off.
             state["scheduled_from"] = container.clock.now().isoformat()
         settings.background_agents[key] = state
         await uow.settings.save(settings)
@@ -682,8 +692,8 @@ async def run_agent(container: Container, workspace_id: UUID, key: str) -> dict[
     """Run one agent once for one workspace.
 
     Returns how many changes it proposed or applied, and ``skipped`` with the reason
-    when it did not look at all: ``no_key``, ``cap`` (the day's model calls are
-    spent), ``failed`` (the provider did not answer), or ``bulk``.
+    when it did not look at all: ``off``, ``no_key``, ``cap`` (the day's model calls
+    are spent), ``failed`` (the provider did not answer), or ``bulk``.
     """
     counts: dict[str, Any] = {"proposed": 0, "applied": 0}
     async with container.uow_factory(workspace_id) as uow:
@@ -694,6 +704,9 @@ async def run_agent(container: Container, workspace_id: UUID, key: str) -> dict[
         svc = TaskService(uow, container.clock)
         svc.via = key
         state = _state(settings, key)
+        if not state["enabled"]:
+            # Off means nothing is read, whatever asked for the run.
+            return counts | {"skipped": "off"}
         today = (await svc.today()).isoformat()
         since = datetime.fromisoformat(state["last_run_at"]) if state.get("last_run_at") else None
         started = container.clock.now()
@@ -751,8 +764,11 @@ async def run_agent(container: Container, workspace_id: UUID, key: str) -> dict[
                 state |= {"day": today, "calls": calls + 1}
             found = asked or []
         # The owner may have changed this agent while the model was thinking: act on
-        # the mode as it is now.
-        mode = (await _current(container, workspace_id, key))["mode"] if found else state["mode"]
+        # the mode as it is now, and on nothing at all if they turned it off.
+        now = await _current(container, workspace_id, key) if found else state
+        mode = now["mode"]
+        if not now["enabled"]:
+            found = []
         for change in found:
             applies = mode == "autonomous" or (mode == "auto" and not change.asks)
             counts[
@@ -921,7 +937,7 @@ class BackgroundRunner:
             settings = await uow.settings.get()
         for key in AGENTS:
             s = _state(settings, key)
-            if s["trigger"] != "schedule":
+            if s["trigger"] != "schedule" or not s["enabled"]:
                 self.due.pop((workspace_id, key), None)
                 continue
             # The first due hour after the last run, so a run missed while Slate was
@@ -965,7 +981,7 @@ class BackgroundRunner:
             touched = max(_touched(x) for x in [latest[0], *projects])
             for key in AGENTS:
                 s = _state(settings, key)
-                if s["trigger"] != "save":
+                if s["trigger"] != "save" or not s["enabled"]:
                     continue
                 last = s.get("last_run_at")
                 if last is None or touched > datetime.fromisoformat(last):
