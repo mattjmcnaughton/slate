@@ -514,3 +514,90 @@ class PushEndpointIn(Model):
 
 class PushTestOut(Model):
     devices: int = Field(description="Devices the push services accepted the test for.")
+
+
+# --- other calendars --------------------------------------------------------------
+
+
+class CalendarOut(Model):
+    url: str
+    name: str
+    color: str | None = None
+    show: bool = True
+
+
+class CalendarAccountOut(Model):
+    id: UUID
+    provider: str = Field(description="caldav (Fastmail or another server) or google.")
+    name: str
+    base_url: str
+    username: str
+    hint: str = Field(description="Last four characters of the app password or token.")
+    calendars: list[CalendarOut]
+    write_calendar_url: str | None = Field(
+        default=None, description="Where Slate keeps its timed items as events."
+    )
+
+
+class CalendarAccountsOut(Model):
+    available: bool = Field(description="False when this server can't store sign-ins.")
+    google: bool = Field(description="True when Google sign-in is set up.")
+    fastmail_url: str
+    accounts: list[CalendarAccountOut]
+
+
+class CalendarAccountIn(Model):
+    name: str = Field(default="", max_length=200)
+    base_url: str = Field(min_length=1, max_length=2048)
+    username: str = Field(min_length=1, max_length=320)
+    password: str = Field(min_length=1, max_length=500, description="An app password.")
+
+
+class CalendarAccountPatch(Model):
+    name: str | None = Field(default=None, max_length=200)
+    shown: dict[str, bool] | None = Field(
+        default=None, description="Calendar URL -> whether Slate shows its events."
+    )
+    write_calendar_url: str | None = Field(
+        default=None, description="Keep Slate's timed items in this calendar; null stops."
+    )
+
+
+class ExternalEventOut(Model):
+    account_id: UUID
+    calendar_url: str
+    calendar_name: str
+    color: str | None
+    href: str
+    etag: str | None
+    uid: str
+    title: str
+    date: date
+    start: time | None = Field(description="Local start on this day; null when all day.")
+    minutes: int = Field(description="Minutes on this day.")
+    all_day: bool
+    repeating: bool = Field(description="Repeating events are changed in their own app.")
+
+
+class CalendarEventsOut(Model):
+    events: list[ExternalEventOut]
+    errors: list[dict[str, str]] = Field(
+        default=[], description="Accounts that could not be read: account_id and message."
+    )
+
+
+class ExternalEventIn(Model):
+    account_id: UUID
+    calendar_url: str
+    href: str | None = Field(default=None, description="Omit to create an event.")
+    etag: str | None = None
+    title: str = Field(min_length=1, max_length=500)
+    date: date
+    start: time | None = Field(default=None, description="Null for an all-day event.")
+    minutes: int = Field(default=60, ge=1, le=14 * 24 * 60)
+
+
+class ExternalEventRef(Model):
+    account_id: UUID
+    href: str
+    etag: str | None = None

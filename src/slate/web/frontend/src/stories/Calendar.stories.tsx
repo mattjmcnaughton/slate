@@ -41,6 +41,15 @@ export const WeekPhone = phone(view("/calendar/week"));
 export const WeekPhoneDark = dark(WeekPhone);
 /** Beside the agent, the calendar is a side panel like Today. */
 export const AgentAndCalendar = view("/calendar");
+/** Fastmail and Google events beside Slate's items: tinted in their calendar's color. */
+export const DayWithCalendarsPhone = phone(view("/calendar"));
+/** Without other calendars connected, only Slate's own items show. */
+export const DayNoCalendars = view("/calendar", { byHand: true, calendars: false });
+/** Settings → Calendars: Fastmail by app password, Google by sign-in, and where Slate's items go. */
+export const SettingsCalendars = view("/settings/calendars");
+export const SettingsCalendarsDark = dark(SettingsCalendars);
+export const SettingsCalendarsPhone = phone(view("/settings/calendars"));
+
 /** Duration sits under Due in an item's detail; with a time it says when it ends. */
 export const ItemWithDuration = view(
   "/calendar",

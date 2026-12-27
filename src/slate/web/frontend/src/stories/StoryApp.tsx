@@ -26,6 +26,8 @@ export interface DeskParams {
   board?: boolean;
   /** The owner's AI key: saved (default), none, or the server cannot store keys. */
   modelKey?: "saved" | "none" | "unavailable";
+  /** Other calendars: Fastmail and Google connected (default), or none. */
+  calendars?: boolean;
 }
 
 const STREAMING: Exchange = {
@@ -97,6 +99,7 @@ export function StoryApp({ params, children }: { params: SlateParams; children: 
       conversation: desk.conversation !== "none",
       quiet: desk.quiet,
       modelKey: desk.modelKey,
+      calendars: desk.calendars,
     });
     useDesk.setState({
       byHand: Boolean(desk.byHand),

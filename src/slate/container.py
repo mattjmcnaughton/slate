@@ -21,6 +21,7 @@ from slate.auth import (
 )
 from slate.clock import Clock, FixedClock, SystemClock
 from slate.repositories.memory import MemoryUnitOfWorkFactory
+from slate.services.calendars import GoogleConfig
 from slate.services.oauth import HttpMetadataFetcher, MetadataFetcher
 from slate.services.push import NullPushSender, PushSender, make_sender
 
@@ -57,6 +58,10 @@ class Container:
     oauth_clients: MetadataFetcher = field(default_factory=HttpMetadataFetcher)
     # Sends reminders (services/reminders.py); NullPushSender without a VAPID key.
     push_sender: PushSender = field(default_factory=NullPushSender)
+    # Other calendars (services/calendars.py): Google's OAuth client and endpoints,
+    # and the HTTP transport calendar requests use (tests pass the fake server's).
+    google: GoogleConfig = field(default_factory=GoogleConfig)
+    calendar_transport: Any = None
     # Run in order at startup (migrations, seeding); each gets the container.
     startup: list[Callable[[Container], Awaitable[None]]] = field(default_factory=list)
     shutdown: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
@@ -105,6 +110,19 @@ def build_container(settings: Settings) -> Container:
         "agent_daily_message_cap": settings.agent_daily_message_cap,
         "background_daily_cap": settings.agent_background_daily_cap,
         "push_sender": make_sender(settings.vapid_private_key, settings.public_url),
+        "google": GoogleConfig(
+            client_id=settings.google_client_id,
+            client_secret=settings.google_client_secret,
+            **{
+                k: v
+                for k, v in {
+                    "authorize_url": settings.google_authorize_url,
+                    "token_url": settings.google_token_url,
+                    "caldav_url": settings.google_caldav_url,
+                }.items()
+                if v
+            },
+        ),
     }
     if settings.slate_auth == "dev":
         from slate.seed import provision_dev_user, seed_if_empty

@@ -105,6 +105,28 @@ MCP is at `http://localhost:8000/mcp` with an MCP key; see
 [technical/mcp-clients.md](technical/mcp-clients.md). After changing routes, run
 `uv run python scripts/api_docs.py` to regenerate `docs/api.md`.
 
+## Calendars
+
+Settings → Calendars connects Fastmail (or any CalDAV server) with a username and app
+password, and Google through its CalDAV endpoint with OAuth (`services/calendars.py`,
+`services/caldav.py`). Sign-ins are stored under `MODEL_KEY_ENCRYPTION_KEY`. Events
+are read live while the calendar is open, never stored, and Slate's own timed items
+are pushed to the calendar you choose a few seconds after a write, so nothing runs on
+a timer.
+
+`slate.fakes.calendar` is a working fake of both: a CalDAV server with Basic auth and
+a Google OAuth server with Bearer CalDAV. The integration tests run against it in
+process. To use it by hand:
+
+```bash
+uv run python -m slate.fakes.calendar          # http://localhost:5232
+```
+
+Then in Settings → Calendars add server `http://localhost:5232/dav/`, username
+`matt@fastmail.test`, app password `fake-app-password`. For Google, start the backend
+with the `GOOGLE_*` values from `.env.example` pointed at the fake; Connect Google
+approves at once as `matt@gmail.test`.
+
 ## Deploying to the Box
 
 `amp boxes deploy` (target saved in `.amp/box-deploy.json`) builds with

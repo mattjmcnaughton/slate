@@ -85,6 +85,20 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | PATCH | `/api/agents/{key}` | Change a background agent's mode or when it runs |
 | POST | `/api/agents/{key}/run` | Run a background agent now |
 
+## Calendar
+
+| Method | Path | Summary |
+| --- | --- | --- |
+| GET | `/api/calendar/accounts` | Connected calendars |
+| POST | `/api/calendar/accounts` | Connect a CalDAV calendar such as Fastmail, with an app password |
+| PATCH | `/api/calendar/accounts/{account_id}` | Patch Account |
+| DELETE | `/api/calendar/accounts/{account_id}` | Remove Account |
+| POST | `/api/calendar/accounts/{account_id}/refresh` | Find the account's calendars again |
+| GET | `/api/calendar/google/start` | Sign in to Google to connect its calendars |
+| GET | `/api/calendar/events` | Events of shown calendars |
+| POST | `/api/calendar/events` | Create an event, or change one (with href) |
+| POST | `/api/calendar/events/delete` | Delete an event |
+
 ## Comments
 
 | Method | Path | Summary |

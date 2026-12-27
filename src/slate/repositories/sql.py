@@ -24,6 +24,7 @@ from slate.domain import (
     ApiKey,
     ApiKeyKind,
     Area,
+    CalendarAccount,
     Comment,
     ItemType,
     Label,
@@ -47,6 +48,7 @@ from slate.models import (
     AgentRow,
     ApiKeyRow,
     AreaRow,
+    CalendarAccountRow,
     CommentRow,
     ItemTypeRow,
     LabelRow,
@@ -91,6 +93,20 @@ _SIMPLE = {
     ),
     "comments": (CommentRow, Comment, ("task_id", "body", "via", "agent_id")),
     "agents": (AgentRow, Agent, ("name", "client_id")),
+    "calendar_accounts": (
+        CalendarAccountRow,
+        CalendarAccount,
+        (
+            "provider",
+            "name",
+            "base_url",
+            "username",
+            "ciphertext",
+            "hint",
+            "calendars",
+            "write_calendar_url",
+        ),
+    ),
 }
 
 _COMMON = ("id", "workspace_id", "created_at", "updated_at")
@@ -359,6 +375,15 @@ class SqlAgentRepository(_SqlRepo):
         q = select(AgentRow).where(AgentRow.workspace_id == self.ws)
         rows = (await self.s.execute(q.order_by(AgentRow.created_at, AgentRow.id))).scalars()
         return [_to_entity(self.name, r) for r in rows]
+
+
+class SqlCalendarAccountRepository(_SqlRepo):
+    name = "calendar_accounts"
+
+    async def list(self) -> builtins.list[CalendarAccount]:
+        row = CalendarAccountRow
+        q = select(row).where(row.workspace_id == self.ws).order_by(row.created_at, row.id)
+        return [_to_entity(self.name, r) for r in (await self.s.execute(q)).scalars()]
 
 
 class SqlTaskRepository(_Owned):
@@ -1097,6 +1122,7 @@ class SqlUnitOfWork:
         self.labels = SqlLabelRepository(s, c, ws)
         self.item_types = SqlItemTypeRepository(s, c, ws)
         self.agents = SqlAgentRepository(s, c, ws)
+        self.calendar_accounts = SqlCalendarAccountRepository(s, c, ws)
         self.tasks = SqlTaskRepository(s, c, ws)
         self.comments = SqlCommentRepository(s, c, ws)
         self.activity = SqlActivityRepository(s, c, ws)

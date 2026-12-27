@@ -29,6 +29,7 @@ if TYPE_CHECKING:
         AgentMessage,
         ApiKey,
         Area,
+        CalendarAccount,
         Comment,
         ItemType,
         Label,
@@ -133,6 +134,19 @@ class CommentRepository(EntityRepository["Comment"], Protocol):
         ...
 
     async def count_by_task(self, task_ids: list[UUID]) -> dict[UUID, int]: ...
+
+
+class CalendarAccountRepository(Protocol):
+    """The workspace's other calendars (``services/calendars.py``)."""
+
+    async def get(self, id: UUID) -> CalendarAccount | None: ...
+    async def list(self) -> builtins.list[CalendarAccount]:
+        """Oldest first."""
+        ...
+
+    async def add(self, account: CalendarAccount, /) -> CalendarAccount: ...
+    async def update(self, account: CalendarAccount, /) -> CalendarAccount: ...
+    async def delete(self, id: UUID) -> None: ...
 
 
 class ActivityRepository(Protocol):
@@ -295,6 +309,8 @@ class UnitOfWork(Protocol):
     def item_types(self) -> ItemTypeRepository: ...
     @property
     def agents(self) -> AgentRepository: ...
+    @property
+    def calendar_accounts(self) -> CalendarAccountRepository: ...
     @property
     def tasks(self) -> TaskRepository: ...
     @property

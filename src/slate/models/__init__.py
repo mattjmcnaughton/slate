@@ -196,6 +196,23 @@ class OwnedMixin:
     )
 
 
+class CalendarAccountRow(OwnedMixin, Base):
+    """Another calendar read and written over CalDAV (``domain.CalendarAccount``)."""
+
+    __tablename__ = "calendar_accounts"
+    __table_args__ = _owned("calendar_accounts")
+    provider: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(String(200))
+    base_url: Mapped[str] = mapped_column(String(2048))
+    username: Mapped[str] = mapped_column(String(320))
+    ciphertext: Mapped[str] = mapped_column(Text)
+    hint: Mapped[str] = mapped_column(String(8))
+    calendars: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    write_calendar_url: Mapped[str | None] = mapped_column(String(2048))
+    created_at: Mapped[datetime] = mapped_column(TS)
+    updated_at: Mapped[datetime] = mapped_column(TS)
+
+
 class AgentRow(OwnedMixin, Base):
     """A named identity MCP connections act as (``domain.Agent``)."""
 

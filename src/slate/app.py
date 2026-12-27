@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from slate.config import Settings
 from slate.container import Container, build_container
 from slate.logging import configure_logging
-from slate.routers import agent, api, auth, health, oauth, push
+from slate.routers import agent, api, auth, calendars, health, oauth, push
 from slate.services import agent as agent_service
 from slate.web.serve import mount_frontend
 
@@ -121,13 +121,20 @@ async def _warm_agent() -> None:
 
 def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
     from slate.services.background import BackgroundRunner
+    from slate.services.calendars import CalendarPusher
     from slate.services.reminders import ReminderRunner
 
     mcp = LazyMCP(container)
     runner = BackgroundRunner(container)
     reminders = ReminderRunner(container)
-    # Background agents' own writes can move a timed item too.
-    runner.on_ran = reminders.wake
+    pusher = CalendarPusher(container)
+
+    def after_background_run() -> None:
+        # Background agents' own writes can move a timed item too.
+        reminders.wake()
+        pusher.wake()
+
+    runner.on_ran = after_background_run
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -136,11 +143,13 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
         warming = asyncio.create_task(_warm_agent())
         runner.start()
         reminders.start()
+        pusher.start()
         async with mcp.serving():
             yield
         warming.cancel()
         await runner.stop()
         await reminders.stop()
+        await pusher.stop()
         for step in container.shutdown:
             await step()
 
@@ -154,6 +163,7 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
     app.state.agent_turns = agent_service.AgentTurns(container)
     app.state.background = runner
     app.state.reminders = reminders
+    app.state.calendar_pusher = pusher
 
     @app.middleware("http")
     async def wake_background_agents(request: Request, call_next):  # noqa: ANN001, ANN202
@@ -169,6 +179,7 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
             and not path.startswith("/api/push")
         ):
             reminders.wake()
+            pusher.wake()
             if request.method != "PUT" and not path.startswith(
                 ("/api/agents", "/api/pending-changes")
             ):
@@ -198,6 +209,7 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
     app.include_router(api.router)
     app.include_router(agent.router)
     app.include_router(push.router)
+    app.include_router(calendars.router)
     app.add_middleware(MountMCP, mcp=mcp)
     if serve_frontend:
         mount_frontend(app)

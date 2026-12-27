@@ -323,6 +323,32 @@ class Account:
 
 
 @dataclass
+class CalendarAccount:
+    """Another calendar the workspace reads and writes over CalDAV.
+
+    ``provider`` is ``caldav`` (Fastmail or any CalDAV server: a username and an app
+    password) or ``google`` (Google's CalDAV endpoint, signed in with OAuth).
+    ``ciphertext`` is the app password or Google refresh token under Fernet; ``hint``
+    is its last four characters. ``calendars`` holds what discovery found, as
+    ``{"url", "name", "color", "show"}``. ``write_calendar_url`` is where Slate puts
+    its own timed items as events, or None to keep them in Slate.
+    """
+
+    provider: str
+    name: str
+    base_url: str
+    username: str
+    ciphertext: str = field(default="", repr=False)
+    hint: str = ""
+    calendars: list[dict[str, Any]] = field(default_factory=list)
+    write_calendar_url: str | None = None
+    workspace_id: UUID | None = None
+    id: UUID = field(default_factory=new_id)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass
 class ModelKey:
     """A user's own AI key (BYOK): every model call made for them runs on it.
 

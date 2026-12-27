@@ -2,12 +2,14 @@
  * The calendar. An open item with a due date, a due time, and a duration
  * is a block on the day; with a time but no duration it is a point (a deadline);
  * with a date but no time it waits in Anytime. Repeating items draw their later runs
- * as dashed ghosts. Plan places Anytime items into free time as marigold suggestions,
- * worked out in the browser from data already loaded: no AI call, no extra query.
+ * as dashed ghosts. Events from other calendars (Settings → Calendars) sit beside
+ * them in their calendar's color and open an editor. Plan places Anytime items into
+ * free time, around those events, as marigold suggestions, worked out in the browser
+ * from data already loaded: no AI call, no extra query.
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { type Task, api } from "../lib/api";
+import { createContext, useContext, useState } from "react";
+import { type ExternalEvent, type Task, api } from "../lib/api";
 import {
   addDays,
   addMinutes,
@@ -19,8 +21,15 @@ import {
   weekdayName,
 } from "../lib/dates";
 import { useGo, usePath } from "../lib/nav";
-import { type Lookups, useAgenda, useLookups } from "../lib/queries";
+import {
+  type Lookups,
+  useAgenda,
+  useCalendarAccounts,
+  useCalendarEvents,
+  useLookups,
+} from "../lib/queries";
 import { useUI } from "../stores/ui";
+import { type EventDraft, EventSheet } from "./CalendarEvent";
 import { PanelFrame } from "./Panels";
 import { IconRepeat } from "./icons";
 
@@ -43,6 +52,20 @@ interface Placed {
   lanes?: number;
 }
 
+/** An event from another calendar, placed on a day. */
+interface EventPlaced {
+  key: string;
+  event: ExternalEvent;
+  start: number;
+  minutes: number;
+  lane?: number;
+  lanes?: number;
+}
+type Laid = Placed | EventPlaced;
+
+/** Opens the event editor; CalendarPanel owns it. */
+const OpenEvent = createContext<(draft: EventDraft) => void>(() => {});
+
 const isOpen = (t: Task) => t.status !== "done" && t.status !== "canceled";
 const mins = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 const clock = (m: number) => formatTime(addMinutes("00:00", m));
@@ -54,10 +77,10 @@ function colorOf(t: Task, l: Lookups): string {
 }
 
 /** Side-by-side lanes for blocks that overlap. */
-function lay(items: Placed[]): Placed[] {
+function lay<T extends Laid>(items: T[]): T[] {
   const sorted = [...items].sort((a, b) => a.start - b.start || b.minutes - a.minutes);
-  const out: Placed[] = [];
-  let group: Placed[] = [];
+  const out: T[] = [];
+  let group: T[] = [];
   let groupEnd = -1;
   const flush = () => {
     const ends: number[] = [];
@@ -85,12 +108,30 @@ interface Day {
   timed: Placed[];
   anytime: Task[];
   planned: number;
+  /** Other calendars' events with a time, and their all-day ones. */
+  events: EventPlaced[];
+  allDay: ExternalEvent[];
 }
 
-/** One day's timed items, ghosts, and the dated items with no time. */
-function useDays(count: number): { today?: string; days: Day[]; overdue: Task[] } {
+interface Days {
+  today?: string;
+  days: Day[];
+  overdue: Task[];
+  /** Calendar accounts that could not be read. */
+  errors: string[];
+}
+
+/** One day's timed items, ghosts, the dated items with no time, and other calendars. */
+function useDays(count: number): Days {
   const { data } = useAgenda(Math.max(count, 7));
-  if (!data) return { days: [], overdue: [] };
+  const range = data?.days.slice(0, count) ?? [];
+  const external = useCalendarEvents(range[0]?.date, range[range.length - 1]?.date).data;
+  const accounts = useCalendarAccounts().data?.accounts ?? [];
+  if (!data) return { days: [], overdue: [], errors: [] };
+  const names = new Map(accounts.map((a) => [a.id, a.name]));
+  const errors = (external?.errors ?? []).map(
+    (e) => `${names.get(e.account_id) ?? "A calendar"}: ${e.message}`,
+  );
   const byId = new Map<string, Task>();
   for (const d of data.days) for (const t of d.tasks) byId.set(t.id, t);
   for (const t of data.overdue) byId.set(t.id, t);
@@ -126,16 +167,25 @@ function useDays(count: number): { today?: string; days: Day[]; overdue: Task[] 
     const planned =
       timed.reduce((s, p) => s + (isOpen(p.task) ? p.minutes : 0), 0) +
       anytime.reduce((s, t) => s + (t.duration_minutes ?? 0), 0);
-    return { date: d.date, timed, anytime, planned };
+    const mine = (external?.events ?? []).filter((e) => e.date === d.date);
+    const events = mine
+      .filter((e) => !e.all_day && e.start)
+      .map((e) => ({
+        key: `${e.href}-${e.date}-${e.start}`,
+        event: e,
+        start: mins(e.start as string),
+        minutes: e.minutes,
+      }));
+    return { date: d.date, timed, anytime, planned, events, allDay: mine.filter((e) => e.all_day) };
   });
-  return { today: data.today, days, overdue: data.overdue.filter(isOpen) };
+  return { today: data.today, days, overdue: data.overdue.filter(isOpen), errors };
 }
 
 /** Plan: each Anytime item, longest first, into the first free gap between 9 and 6. */
 function plan(day: Day, items: Task[], from: number): Placed[] {
-  const busy = day.timed
-    .filter((p) => p.minutes > 0 && isOpen(p.task))
-    .map((p) => [p.start, p.start + p.minutes] as const);
+  const busy = [...day.timed.filter((p) => p.minutes > 0 && isOpen(p.task)), ...day.events].map(
+    (p) => [p.start, p.start + p.minutes] as const,
+  );
   const out: Placed[] = [];
   const todo = [...items].sort(
     (a, b) => (b.duration_minutes ?? GUESS) - (a.duration_minutes ?? GUESS),
@@ -164,14 +214,8 @@ function plan(day: Day, items: Task[], from: number): Placed[] {
 }
 
 function Block({ p, lookups, compact }: { p: Placed; lookups: Lookups; compact?: boolean }) {
-  const top = ((p.start - START * 60) / 60) * HOUR;
   const done = !isOpen(p.task);
-  const lanes = p.lanes ?? 1;
-  const pos = {
-    top,
-    left: `calc(${((p.lane ?? 0) / lanes) * 100}% + 2px)`,
-    width: `calc(${100 / lanes}% - 4px)`,
-  };
+  const pos = position(p);
   const open = () => useUI.getState().openDetail(p.task.id);
   if (p.kind === "point") {
     return (
@@ -229,6 +273,97 @@ function Block({ p, lookups, compact }: { p: Placed; lookups: Lookups; compact?:
           </span>
         )}
       </span>
+    </button>
+  );
+}
+
+function position(p: Laid) {
+  const lanes = p.lanes ?? 1;
+  return {
+    top: ((p.start - START * 60) / 60) * HOUR,
+    left: `calc(${((p.lane ?? 0) / lanes) * 100}% + 2px)`,
+    width: `calc(${100 / lanes}% - 4px)`,
+  };
+}
+
+/** Another calendar's event: tinted in its calendar's color, opens the event editor. */
+function EventBlock({ p, compact }: { p: EventPlaced; compact?: boolean }) {
+  const open = useContext(OpenEvent);
+  const color = p.event.color ?? "#64748b";
+  const h = Math.max((p.minutes / 60) * HOUR, 22) - 2;
+  const tall = h >= 40;
+  return (
+    <button
+      type="button"
+      onClick={() => open(p.event)}
+      title={`${p.event.title} · ${p.event.calendar_name}`}
+      className="absolute overflow-hidden rounded-md border text-left text-ink"
+      style={{ ...position(p), height: h, background: `${color}26`, borderColor: `${color}59` }}
+    >
+      <span className="absolute inset-y-0 left-0 w-[3px]" style={{ background: color }} />
+      <span
+        className={`flex h-full pl-2.5 pr-1.5 ${tall ? "flex-col pt-1" : "items-center gap-1.5"}`}
+      >
+        <span className={`truncate font-medium ${compact ? "text-micro" : "text-meta"}`}>
+          {p.event.title || "(no title)"}
+        </span>
+        {!compact && (
+          <span className="flex shrink-0 items-center gap-1 text-micro tabular-nums text-ink2">
+            {p.event.repeating && <IconRepeat size={10} />}
+            {clock(p.start)}
+            {tall && `–${clock(p.start + p.minutes)}`}
+            {tall && ` · ${p.event.calendar_name}`}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+function Laid({ p, lookups, compact }: { p: Laid; lookups: Lookups; compact?: boolean }) {
+  return "event" in p ? (
+    <EventBlock p={p} compact={compact} />
+  ) : (
+    <Block p={p} lookups={lookups} compact={compact} />
+  );
+}
+
+/** All-day events from other calendars, above the hours. */
+function AllDay({ events }: { events: ExternalEvent[] }) {
+  const open = useContext(OpenEvent);
+  if (!events.length) return null;
+  return (
+    <div className="flex flex-wrap gap-1 border-b border-line px-4 py-1.5 desk:px-5">
+      {events.map((e) => (
+        <button
+          key={`${e.href}-${e.date}`}
+          type="button"
+          onClick={() => open(e)}
+          className="flex h-7 max-w-full items-center gap-1.5 rounded px-2 text-meta font-medium text-ink"
+          style={{ background: `${e.color ?? "#64748b"}26` }}
+        >
+          <span
+            className="h-2 w-2 shrink-0 rounded-sm"
+            style={{ background: e.color ?? "#64748b" }}
+          />
+          <span className="truncate">{e.title || "(no title)"}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Calendars that could not be read, so a gap in the day isn't taken for free time. */
+function CalendarErrors({ errors }: { errors: string[] }) {
+  const go = useGo();
+  if (!errors.length) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => go("/settings/calendars")}
+      className="block w-full border-b border-line bg-red/5 px-4 py-2 text-left text-meta text-red desk:px-5"
+    >
+      Couldn't read {errors.join("; ")}. Open Settings → Calendars.
     </button>
   );
 }
@@ -440,10 +575,12 @@ function useApplyPlan() {
 }
 
 function DayView({ planning }: { planning: boolean }) {
-  const { today, days, overdue } = useDays(7);
+  const { today, days, overdue, errors } = useDays(7);
   const lookups = useLookups();
   const go = useGo();
   const now = useNowMinutes();
+  const openEvent = useContext(OpenEvent);
+  const hasCalendars = Boolean(useCalendarAccounts().data?.accounts.length);
   const [selected, setSelected] = useState<string | null>(null);
   const date = selected ?? today;
   // After 6 there is no free time left today, so Plan works on tomorrow.
@@ -461,7 +598,7 @@ function DayView({ planning }: { planning: boolean }) {
     planning && day ? plan(day, [...late, ...anytime].filter(movable), isToday ? now : 0) : [];
   const apply = useApplyPlan();
   const placed = new Set(suggestions.map((s) => s.task.id));
-  const blocks = lay([...(day?.timed ?? []), ...suggestions]);
+  const blocks = lay<Laid>([...(day?.timed ?? []), ...(day?.events ?? []), ...suggestions]);
   const sub = day ? `${formatLong(day.date)} · ${formatDuration(day.planned)} planned` : undefined;
   const fits = `fits ${suggestions.length} anytime ${suggestions.length === 1 ? "item" : "items"} into free time between 9 and 6.`;
   const banner = !suggestions.length
@@ -476,6 +613,16 @@ function DayView({ planning }: { planning: boolean }) {
       sub={sub}
       actions={
         <div className="flex items-center gap-1.5">
+          {!planning && hasCalendars && day && (
+            <button
+              type="button"
+              onClick={() => openEvent({ date: day.date, start: null })}
+              title="New event on another calendar"
+              className="h-7 rounded-md border border-line2 px-2.5 text-meta font-medium text-ink2 hover:bg-hover"
+            >
+              Event
+            </button>
+          )}
           {!planning && (
             <button
               type="button"
@@ -518,6 +665,8 @@ function DayView({ planning }: { planning: boolean }) {
           </button>
         </div>
       )}
+      <CalendarErrors errors={errors} />
+      <AllDay events={day?.allDay ?? []} />
       <AnytimeTray
         items={anytime.filter((t) => !placed.has(t.id))}
         overdue={late.filter((t) => !placed.has(t.id))}
@@ -527,7 +676,7 @@ function DayView({ planning }: { planning: boolean }) {
         <div className="relative min-w-0 flex-1">
           <Grid now={isToday ? now : undefined}>
             {blocks.map((p) => (
-              <Block key={p.key} p={p} lookups={lookups} />
+              <Laid key={p.key} p={p} lookups={lookups} />
             ))}
           </Grid>
         </div>
@@ -537,7 +686,7 @@ function DayView({ planning }: { planning: boolean }) {
 }
 
 function WeekView() {
-  const { today, days } = useDays(7);
+  const { today, days, errors } = useDays(7);
   const lookups = useLookups();
   const go = useGo();
   const now = useNowMinutes();
@@ -554,11 +703,29 @@ function WeekView() {
       }
       actions={<ModeToggle week />}
     >
+      <CalendarErrors errors={errors} />
       {/* Phone: one row per day, with how full it is and its timed items. */}
       <div className="desk:hidden">
         {days.map((d) => {
           const load = d.planned / (8 * 60);
-          const timed = [...d.timed].sort((a, b) => a.start - b.start);
+          const timed = [
+            ...d.timed.map((p) => ({
+              key: p.key,
+              start: p.start,
+              minutes: p.minutes,
+              title: p.task.title,
+              faint: p.kind === "ghost",
+              color: p.kind === "point" ? "rgb(var(--red))" : colorOf(p.task, lookups),
+            })),
+            ...d.events.map((p) => ({
+              key: p.key,
+              start: p.start,
+              minutes: p.minutes,
+              title: p.event.title || "(no title)",
+              faint: false,
+              color: p.event.color ?? "#64748b",
+            })),
+          ].sort((a, b) => a.start - b.start);
           return (
             <button
               key={d.date}
@@ -585,20 +752,27 @@ function WeekView() {
                 />
               </div>
               <div className="mt-1.5 space-y-0.5">
+                {d.allDay.map((e) => (
+                  <div
+                    key={`${e.href}-${e.date}`}
+                    className="flex items-center gap-2 text-meta text-ink2"
+                  >
+                    <span className="w-14 shrink-0 text-ink3">all day</span>
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-sm"
+                      style={{ background: e.color ?? "#64748b" }}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{e.title || "(no title)"}</span>
+                  </div>
+                ))}
                 {timed.map((p) => (
                   <div
                     key={p.key}
-                    className={`flex items-center gap-2 text-meta ${p.kind === "ghost" ? "italic text-ink3" : "text-ink2"}`}
+                    className={`flex items-center gap-2 text-meta ${p.faint ? "italic text-ink3" : "text-ink2"}`}
                   >
                     <span className="w-14 shrink-0 tabular-nums text-ink3">{clock(p.start)}</span>
-                    <span
-                      className="h-2 w-2 shrink-0 rounded-sm"
-                      style={{
-                        background:
-                          p.kind === "point" ? "rgb(var(--red))" : colorOf(p.task, lookups),
-                      }}
-                    />
-                    <span className="min-w-0 flex-1 truncate">{p.task.title}</span>
+                    <span className="h-2 w-2 shrink-0 rounded-sm" style={{ background: p.color }} />
+                    <span className="min-w-0 flex-1 truncate">{p.title}</span>
                     <span className="shrink-0 tabular-nums text-ink3">
                       {p.minutes ? formatDuration(p.minutes) : "due"}
                     </span>
@@ -636,6 +810,15 @@ function WeekView() {
               <div className="truncate text-micro text-ink3">
                 {d.anytime.length ? `${d.anytime.length} anytime` : " "}
               </div>
+              {d.allDay.map((e) => (
+                <div
+                  key={`${e.href}-${e.date}`}
+                  className="mt-0.5 truncate rounded px-1 text-micro font-medium text-ink"
+                  style={{ background: `${e.color ?? "#64748b"}26` }}
+                >
+                  {e.title || "(no title)"}
+                </div>
+              ))}
             </div>
           ))}
         </div>
@@ -644,8 +827,8 @@ function WeekView() {
           {days.map((d) => (
             <div key={d.date} className="relative min-w-0 flex-1 border-l border-line/60">
               <Grid now={d.date === today ? now : undefined}>
-                {lay(d.timed).map((p) => (
-                  <Block key={p.key} p={p} lookups={lookups} compact />
+                {lay<Laid>([...d.timed, ...d.events]).map((p) => (
+                  <Laid key={p.key} p={p} lookups={lookups} compact />
                 ))}
               </Grid>
             </div>
@@ -658,6 +841,11 @@ function WeekView() {
 
 export function CalendarPanel() {
   const [, , mode] = usePath().split("/");
-  if (mode === "week") return <WeekView />;
-  return <DayView planning={mode === "plan"} />;
+  const [draft, setDraft] = useState<EventDraft | null>(null);
+  return (
+    <OpenEvent.Provider value={setDraft}>
+      {mode === "week" ? <WeekView /> : <DayView planning={mode === "plan"} />}
+      {draft && <EventSheet draft={draft} onClose={() => setDraft(null)} />}
+    </OpenEvent.Provider>
+  );
 }

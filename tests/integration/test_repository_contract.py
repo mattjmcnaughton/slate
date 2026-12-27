@@ -20,6 +20,7 @@ from slate.domain import (
     ApiKey,
     ApiKeyKind,
     Area,
+    CalendarAccount,
     Comment,
     ItemType,
     Label,
@@ -853,3 +854,31 @@ async def test_push_devices_and_reminder_claims(raw_factory):
         await uow.commit()
     async with raw_factory() as uow:
         assert not await uow.reminder_sends.claim(task.id, at)
+
+
+async def test_calendar_accounts_belong_to_one_workspace(raw_factory):
+    ws_a = await new_workspace(raw_factory, "a")
+    ws_b = await new_workspace(raw_factory, "b")
+    cals = [{"url": "https://dav/cal/", "name": "Personal", "color": "#3a7bd5", "show": True}]
+    async with raw_factory(ws_a) as uow:
+        account = await uow.calendar_accounts.add(
+            CalendarAccount("caldav", "Fastmail", "https://dav/", "me", "cipher", "word", cals)
+        )
+        await uow.commit()
+    async with raw_factory(ws_b) as uow:
+        assert await uow.calendar_accounts.list() == []
+        assert await uow.calendar_accounts.get(account.id) is None
+    async with raw_factory(ws_a) as uow:
+        [got] = await uow.calendar_accounts.list()
+        assert (got.calendars, got.write_calendar_url, got.created_at) == (cals, None, NOW)
+        got.calendars = [{**cals[0], "show": False}]
+        got.write_calendar_url = "https://dav/cal/"
+        await uow.calendar_accounts.update(got)
+        await uow.commit()
+    async with raw_factory(ws_a) as uow:
+        saved = await uow.calendar_accounts.get(account.id)
+        assert saved is not None and saved.calendars[0]["show"] is False
+        assert saved.write_calendar_url == "https://dav/cal/"
+        await uow.calendar_accounts.delete(account.id)
+        await uow.commit()
+        assert await uow.calendar_accounts.list() == []

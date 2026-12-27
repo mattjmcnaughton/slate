@@ -11,7 +11,9 @@ import type {
   ApiKey,
   Area,
   BackgroundAgent,
+  CalendarAccount,
   Comment,
+  ExternalEvent,
   FieldChange,
   ItemTypeOut,
   Label,
@@ -877,6 +879,10 @@ export function resetMockApi(s: Scenario) {
     daily_message_cap: 200,
   };
   setModelKey(SAVED_KEY);
+  if (s === "empty") {
+    calendarAccounts = [];
+    externalEvents = [];
+  } else demoCalendars();
 }
 
 const closed = (s: TaskStatus) => s === "done" || s === "canceled";
@@ -1139,8 +1145,167 @@ function create(fields: Partial<Task> & { title: string }): Task {
   return withCounts(t);
 }
 
+// --- other calendars: a Fastmail account and a Google one, with events near today ---------
+
+const FM = uuid(12, 1);
+const GOOGLE = uuid(12, 2);
+const FM_PERSONAL = "https://caldav.fastmail.com/dav/calendars/user/matt@fastmail.com/personal/";
+const FM_WORK = "https://caldav.fastmail.com/dav/calendars/user/matt@fastmail.com/work/";
+const G_PRIMARY = "https://apidata.googleusercontent.com/caldav/v2/matt@gmail.com/events/";
+let calendarAccounts: CalendarAccount[] = [];
+let externalEvents: ExternalEvent[] = [];
+
+function demoCalendars() {
+  calendarAccounts = [
+    {
+      id: FM,
+      provider: "caldav",
+      name: "Fastmail",
+      base_url: "https://caldav.fastmail.com/dav/",
+      username: "matt@fastmail.com",
+      hint: "x7Qe",
+      calendars: [
+        { url: FM_PERSONAL, name: "Personal", color: "#3a7bd5", show: true },
+        { url: FM_WORK, name: "Work", color: "#8e44ad", show: true },
+      ],
+      write_calendar_url: FM_PERSONAL,
+    },
+    {
+      id: GOOGLE,
+      provider: "google",
+      name: "Google (matt@gmail.com)",
+      base_url: "https://apidata.googleusercontent.com/caldav/v2/matt@gmail.com/user",
+      username: "matt@gmail.com",
+      hint: "f9Kd",
+      calendars: [{ url: G_PRIMARY, name: "matt@gmail.com", color: "#0b8043", show: true }],
+      write_calendar_url: null,
+    },
+  ];
+  const ev = (
+    account: string,
+    cal: string,
+    name: string,
+    uid: string,
+    title: string,
+    date: string,
+    start: string | null,
+    minutes: number,
+    repeating = false,
+  ): ExternalEvent => ({
+    account_id: account,
+    calendar_url: cal,
+    calendar_name: name,
+    color: calendarAccounts.flatMap((a) => a.calendars).find((c) => c.url === cal)?.color as string,
+    href: `${cal}${uid}.ics`,
+    etag: `"${uid}"`,
+    uid,
+    title,
+    date,
+    start,
+    minutes,
+    all_day: start === null,
+    repeating,
+  });
+  externalEvents = [
+    ev(FM, FM_PERSONAL, "Personal", "dentist", "Dentist", d(0), "08:30:00", 45),
+    ev(FM, FM_WORK, "Work", "review", "Design review", d(0), "13:00:00", 60),
+    ev(FM, FM_PERSONAL, "Personal", "dinner", "Dinner with Sam", d(1), "19:00:00", 120),
+    ev(FM, FM_PERSONAL, "Personal", "trip", "Trip to Boston", d(3), null, 1440),
+    ev(FM, FM_PERSONAL, "Personal", "trip", "Trip to Boston", d(4), null, 1440),
+    ev(GOOGLE, G_PRIMARY, "matt@gmail.com", "gym", "Climbing gym", d(2), "18:00:00", 90),
+    ...[1, 2, 3, 4, 5, 6]
+      .map((n) => d(n))
+      .filter((date) => weekday(date) >= 1 && weekday(date) <= 5)
+      .map((date) =>
+        ev(FM, FM_WORK, "Work", "standup", "Team standup", date, "09:00:00", 15, true),
+      ),
+  ];
+}
+
+function calendarRoute(
+  method: string,
+  parts: string[],
+  q: URLSearchParams,
+  body: Record<string, unknown>,
+) {
+  const [, what, id, action] = parts;
+  const shown = (e: ExternalEvent) =>
+    calendarAccounts
+      .find((a) => a.id === e.account_id)
+      ?.calendars.find((c) => c.url === e.calendar_url)?.show !== false;
+  if (what === "accounts" && method === "GET") {
+    return {
+      available: true,
+      google: true,
+      fastmail_url: "https://caldav.fastmail.com/dav/",
+      accounts: calendarAccounts,
+    };
+  }
+  if (what === "accounts" && method === "PATCH" && id) {
+    const a = calendarAccounts.find((x) => x.id === id) as CalendarAccount;
+    const shownBody = body.shown as Record<string, boolean> | undefined;
+    if (shownBody)
+      a.calendars = a.calendars.map((c) => ({ ...c, show: shownBody[c.url] ?? c.show }));
+    if ("write_calendar_url" in body) {
+      for (const other of calendarAccounts) other.write_calendar_url = null;
+      a.write_calendar_url = (body.write_calendar_url as string | null) ?? null;
+    }
+    return a;
+  }
+  if (what === "accounts" && method === "DELETE" && id) {
+    calendarAccounts = calendarAccounts.filter((a) => a.id !== id);
+    externalEvents = externalEvents.filter((e) => e.account_id !== id);
+    return undefined;
+  }
+  if (what === "accounts" && action === "refresh") return calendarAccounts.find((a) => a.id === id);
+  if (what === "events" && method === "GET") {
+    const start = q.get("start") ?? today;
+    const end = q.get("end") ?? today;
+    return {
+      events: externalEvents.filter((e) => e.date >= start && e.date <= end && shown(e)),
+      errors: [],
+    };
+  }
+  if (what === "events" && method === "POST" && id === "delete") {
+    externalEvents = externalEvents.filter((e) => e.href !== body.href);
+    return undefined;
+  }
+  if (what === "events" && method === "POST") {
+    const cal = calendarAccounts
+      .flatMap((a) => a.calendars.map((c) => ({ a, c })))
+      .find((x) => x.c.url === body.calendar_url);
+    const minutes = Number(body.minutes);
+    const fields = {
+      title: String(body.title),
+      date: String(body.date),
+      start: body.start ? `${String(body.start).slice(0, 5)}:00` : null,
+      minutes,
+      all_day: !body.start,
+    };
+    if (body.href) {
+      externalEvents = externalEvents.map((e) => (e.href === body.href ? { ...e, ...fields } : e));
+    } else if (cal) {
+      const uid = `new-${externalEvents.length}`;
+      externalEvents.push({
+        account_id: cal.a.id,
+        calendar_url: cal.c.url,
+        calendar_name: cal.c.name,
+        color: cal.c.color,
+        href: `${cal.c.url}${uid}.ics`,
+        etag: `"${uid}"`,
+        uid,
+        repeating: false,
+        ...fields,
+      });
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
 function route(method: string, path: string, q: URLSearchParams, body: Record<string, unknown>) {
   const parts = path.split("/").filter(Boolean).slice(1); // drop "api"
+  if (parts[0] === "calendar") return calendarRoute(method, parts, q, body);
   const [head, ref, sub] = parts;
   // /api/agent/* paths are fixed names, not ids.
   const id = head === "agent" ? `/${ref}` : ref ? "/:ref" : "";
@@ -1573,7 +1738,13 @@ export function tuneMockApi(opts: {
   quiet?: boolean;
   /** saved (default): an OpenRouter key. none: no key yet. unavailable: the server cannot store keys. */
   modelKey?: "saved" | "none" | "unavailable";
+  /** Other calendars connected (default) or none. */
+  calendars?: boolean;
 }) {
+  if (opts.calendars === false) {
+    calendarAccounts = [];
+    externalEvents = [];
+  }
   if (opts.modelKey === "none") setModelKey(NO_KEY);
   if (opts.modelKey === "unavailable") setModelKey({ ...NO_KEY, available: false });
   if (opts.conversation === false) db.conversation = [];

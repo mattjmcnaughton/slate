@@ -5,6 +5,7 @@ import {
   type ApiKeyKind,
   type BackgroundAgent,
   type BackgroundAgentPatch,
+  type CalendarAccountPatch,
   type ItemTypeOut,
   type McpAgent,
   api,
@@ -18,6 +19,7 @@ import {
   useAgents,
   useApiKeyMutations,
   useApiKeys,
+  useCalendarAccounts,
   useItemTypeMutations,
   useItemTypes,
   useMcpAgents,
@@ -43,8 +45,8 @@ import {
   typeIcon,
 } from "./ItemType";
 import { Markdown } from "./Markdown";
-import { Notifications } from "./Notifications";
 import { ModelKeySection } from "./ModelKey";
+import { Notifications } from "./Notifications";
 import { signOut } from "./Palette";
 import { Avatar } from "./People";
 import { ModeSeg, modeDoes } from "./Review";
@@ -54,6 +56,7 @@ const TABS = [
   { to: "/settings/types", label: "Types" },
   { to: "/settings/rules", label: "How I work" },
   { to: "/settings/agents", label: "Agents" },
+  { to: "/settings/calendars", label: "Calendars" },
   { to: "/settings/general", label: "General" },
 ];
 
@@ -972,7 +975,231 @@ function GeneralTab() {
   );
 }
 
-/** Settings takes the whole workspace: Types, How I work, Agents, and General. */
+/** What the Google sign-in left in the address: ?connected=google or ?error=… */
+function returnedFromGoogle(): { error?: string; connected?: boolean } {
+  const q = new URLSearchParams(window.location.search);
+  return { error: q.get("error") ?? undefined, connected: q.get("connected") === "google" };
+}
+
+function CalendarsTab() {
+  const qc = useQueryClient();
+  const data = useCalendarAccounts().data;
+  const [notice] = useState(returnedFromGoogle);
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: qk.calendarAccounts });
+    qc.invalidateQueries({ queryKey: ["calendar-events"] });
+  };
+  const fail = (e: unknown) =>
+    useUI.getState().toast({
+      tone: "error",
+      message: e instanceof Error ? e.message : "The calendar did not answer",
+    });
+  const patchAccount = (id: string, body: CalendarAccountPatch) =>
+    api.patchCalendarAccount(id, body).then(refresh, fail);
+  const accounts = data?.accounts ?? [];
+  const target = accounts.find((a) => a.write_calendar_url);
+  const targets = accounts.flatMap((a) =>
+    a.calendars.map((c) => ({ value: `${a.id} ${c.url}`, label: `${c.name} · ${a.name}` })),
+  );
+  return (
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-panel">
+      <div className="mx-auto max-w-[760px] px-5 pb-16 pt-6 desk:px-8 desk:pt-7">
+        <h2 className="text-heading font-semibold tracking-[-0.01em]">Calendars</h2>
+        <p className="mt-1 text-ui text-ink2">
+          Events from these calendars show on Slate's calendar, where you can change them, and Plan
+          works around them. Slate reads them only while the calendar is open.
+        </p>
+        {notice.error && (
+          <p className="mt-3 rounded-md bg-red/10 px-3 py-2 text-ui text-red">{notice.error}</p>
+        )}
+        {notice.connected && (
+          <p className="mt-3 rounded-md bg-done/10 px-3 py-2 text-ui text-done">
+            Google is connected.
+          </p>
+        )}
+        {data && !data.available && (
+          <p className="mt-3 rounded-md bg-hover px-3 py-2 text-ui text-ink2">
+            This server can't store calendar sign-ins yet: it needs MODEL_KEY_ENCRYPTION_KEY.
+          </p>
+        )}
+        <div className="mt-3">
+          {accounts.length > 0 && (
+            <Row
+              label="Slate's items"
+              hint="Items with a day, a time, and a duration are kept as events in this calendar, so your phone's calendar shows them too."
+            >
+              <select
+                aria-label="Calendar for Slate's items"
+                value={target ? `${target.id} ${target.write_calendar_url}` : ""}
+                onChange={(e) => {
+                  const [id, ...url] = e.target.value.split(" ");
+                  if (!e.target.value) {
+                    if (target) patchAccount(target.id, { write_calendar_url: null });
+                    return;
+                  }
+                  patchAccount(id, { write_calendar_url: url.join(" ") });
+                }}
+                className="field h-10 w-full max-w-[360px] desk:h-8"
+              >
+                <option value="">Keep them in Slate only</option>
+                {targets.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </Row>
+          )}
+          {accounts.map((a) => (
+            <div key={a.id} className="border-b border-line py-4">
+              <div className="flex items-start gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-ui font-semibold">{a.name}</div>
+                  <div className="mt-0.5 truncate text-meta text-ink3">
+                    {a.provider === "google" ? "Google" : "CalDAV"} · {a.username}
+                    {a.provider === "caldav" && ` · app password ending ${a.hint}`}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() => api.refreshCalendarAccount(a.id).then(refresh, fail)}
+                >
+                  Find calendars
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm text-red"
+                  onClick={() =>
+                    useUI.getState().setConfirm({
+                      title: `Remove ${a.name}?`,
+                      body: "Its events leave Slate's calendar. Nothing changes on the calendar itself.",
+                      confirmLabel: "Remove",
+                      onConfirm: () => api.deleteCalendarAccount(a.id).then(refresh, fail),
+                    })
+                  }
+                >
+                  Remove
+                </button>
+              </div>
+              <div className="mt-2">
+                {a.calendars.map((c) => (
+                  <div key={c.url} className="flex min-h-[40px] items-center gap-2.5">
+                    <span
+                      className="h-3 w-3 shrink-0 rounded-sm"
+                      style={{ background: c.color ?? "rgb(var(--ink3))" }}
+                    />
+                    <span className="min-w-0 flex-1 truncate text-ui">{c.name}</span>
+                    <Switch
+                      on={c.show}
+                      label={`Show ${c.name}`}
+                      onChange={(show) => patchAccount(a.id, { shown: { [c.url]: show } })}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+          <Row
+            label="Add Fastmail"
+            hint="Or any CalDAV calendar. In Fastmail, make an app password under Settings → Privacy & Security → Integrations, with access to calendars (CalDAV)."
+          >
+            <AddCalDav
+              defaultUrl={data?.fastmail_url ?? ""}
+              disabled={!data?.available}
+              onAdded={refresh}
+            />
+          </Row>
+          <Row
+            label="Add Google"
+            hint={
+              data?.google
+                ? "Signs in with Google and reads your calendars over CalDAV."
+                : "Not set up on this server: it needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET."
+            }
+          >
+            <button
+              type="button"
+              className="btn"
+              disabled={!data?.google || !data.available}
+              onClick={() => window.location.assign("/api/calendar/google/start")}
+            >
+              Connect Google
+            </button>
+          </Row>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AddCalDav({
+  defaultUrl,
+  disabled,
+  onAdded,
+}: { defaultUrl: string; disabled: boolean; onAdded: () => void }) {
+  const [url, setUrl] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const server = url || defaultUrl;
+  return (
+    <form
+      className="flex max-w-[360px] flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setBusy(true);
+        setError(null);
+        api
+          .addCalendarAccount({ base_url: server, username, password })
+          .then(
+            () => {
+              setUsername("");
+              setPassword("");
+              onAdded();
+            },
+            (err) => setError(err instanceof Error ? err.message : "Could not connect"),
+          )
+          .finally(() => setBusy(false));
+      }}
+    >
+      <input
+        aria-label="Server"
+        value={server}
+        onChange={(e) => setUrl(e.target.value)}
+        className="field h-10 desk:h-8"
+      />
+      <input
+        aria-label="Username"
+        placeholder="you@fastmail.com"
+        autoComplete="username"
+        value={username}
+        onChange={(e) => setUsername(e.target.value)}
+        className="field h-10 desk:h-8"
+      />
+      <input
+        aria-label="App password"
+        placeholder="App password"
+        type="password"
+        autoComplete="new-password"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        className="field h-10 desk:h-8"
+      />
+      {error && <p className="text-meta text-red">{error}</p>}
+      <button
+        type="submit"
+        className="btn self-start"
+        disabled={disabled || busy || !server || !username || !password}
+      >
+        {busy ? "Connecting…" : "Connect"}
+      </button>
+    </form>
+  );
+}
+
+/** Settings takes the whole workspace: Types, How I work, Agents, Calendars, and General. */
 export default function SettingsScreen({ path }: { path: string }) {
   const go = useGo();
   const [, , tab = "types", id] = path.split("/");
@@ -1010,6 +1237,8 @@ export default function SettingsScreen({ path }: { path: string }) {
         <RulesTab />
       ) : tab === "agents" ? (
         <AgentsTab />
+      ) : tab === "calendars" ? (
+        <CalendarsTab />
       ) : (
         <GeneralTab />
       )}

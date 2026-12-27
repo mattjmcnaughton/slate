@@ -22,6 +22,7 @@ from slate.domain import (
     AgentMode,
     ApiKey,
     Area,
+    CalendarAccount,
     Comment,
     ItemType,
     Label,
@@ -203,6 +204,13 @@ class MemoryAgentRepository(_Repo[Agent]):
         return next((a for a in self._all() if a.client_id == client_id), None)
 
     async def list(self) -> builtins.list[Agent]:
+        return sorted(self._all(), key=lambda a: (a.created_at, a.id))
+
+
+class MemoryCalendarAccountRepository(_Repo[CalendarAccount]):
+    name = "calendar_accounts"
+
+    async def list(self) -> builtins.list[CalendarAccount]:
         return sorted(self._all(), key=lambda a: (a.created_at, a.id))
 
 
@@ -574,6 +582,7 @@ class MemoryUnitOfWork:
         self.labels = MemoryLabelRepository(db, clock, workspace_id)
         self.item_types = MemoryItemTypeRepository(db, clock, workspace_id)
         self.agents = MemoryAgentRepository(db, clock, workspace_id)
+        self.calendar_accounts = MemoryCalendarAccountRepository(db, clock, workspace_id)
         self.tasks = MemoryTaskRepository(db, clock, workspace_id)
         self.comments = MemoryCommentRepository(db, clock, workspace_id)
         self.activity = MemoryActivityRepository(db, clock, workspace_id)

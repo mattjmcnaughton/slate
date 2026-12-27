@@ -276,6 +276,87 @@ export interface QuickAddIn {
   parent_id?: string | null;
 }
 
+export interface CalendarInfo {
+  url: string;
+  name: string;
+  color: string | null;
+  show: boolean;
+}
+
+/** Another calendar: Fastmail or another CalDAV server, or Google. */
+export interface CalendarAccount {
+  id: string;
+  provider: "caldav" | "google";
+  name: string;
+  base_url: string;
+  username: string;
+  /** Last four characters of the app password or token. */
+  hint: string;
+  calendars: CalendarInfo[];
+  /** Where Slate keeps its timed items as events; null keeps them in Slate. */
+  write_calendar_url: string | null;
+}
+
+export interface CalendarAccounts {
+  /** False when this server can't store sign-ins. */
+  available: boolean;
+  /** True when Google sign-in is set up on the server. */
+  google: boolean;
+  fastmail_url: string;
+  accounts: CalendarAccount[];
+}
+
+export interface CalendarAccountIn {
+  name?: string;
+  base_url: string;
+  username: string;
+  password: string;
+}
+
+export interface CalendarAccountPatch {
+  name?: string;
+  shown?: Record<string, boolean>;
+  write_calendar_url?: string | null;
+}
+
+/** One day's part of an event on another calendar, in the workspace's zone. */
+export interface ExternalEvent {
+  account_id: string;
+  calendar_url: string;
+  calendar_name: string;
+  color: string | null;
+  href: string;
+  etag: string | null;
+  uid: string;
+  title: string;
+  date: string;
+  /** "HH:MM:SS" local start on this day; null when all day. */
+  start: string | null;
+  /** Minutes on this day. */
+  minutes: number;
+  all_day: boolean;
+  /** Repeating events are changed in their own app. */
+  repeating: boolean;
+}
+
+export interface CalendarEvents {
+  events: ExternalEvent[];
+  errors: { account_id: string; message: string }[];
+}
+
+export interface ExternalEventIn {
+  account_id: string;
+  calendar_url: string;
+  /** Omit to create an event. */
+  href?: string | null;
+  etag?: string | null;
+  title: string;
+  date: string;
+  /** "HH:MM"; null for all day. */
+  start: string | null;
+  minutes: number;
+}
+
 export interface Ghost {
   task_id: string;
   date: string;
@@ -585,6 +666,20 @@ const put = <T>(path: string, body: unknown) => request<T>("PUT", path, body);
 const ref = (r: string) => encodeURIComponent(String(r));
 
 export const api = {
+  calendarAccounts: () => get<CalendarAccounts>("/api/calendar/accounts"),
+  addCalendarAccount: (body: CalendarAccountIn) =>
+    post<CalendarAccount>("/api/calendar/accounts", body),
+  patchCalendarAccount: (id: string, body: CalendarAccountPatch) =>
+    patch<CalendarAccount>(`/api/calendar/accounts/${id}`, body),
+  refreshCalendarAccount: (id: string) =>
+    post<CalendarAccount>(`/api/calendar/accounts/${id}/refresh`),
+  deleteCalendarAccount: (id: string) => del(`/api/calendar/accounts/${id}`),
+  calendarEvents: (start: string, end: string) =>
+    get<CalendarEvents>(`/api/calendar/events${queryString({ start, end })}`),
+  saveCalendarEvent: (body: ExternalEventIn) => post<void>("/api/calendar/events", body),
+  deleteCalendarEvent: (body: { account_id: string; href: string; etag: string | null }) =>
+    post<void>("/api/calendar/events/delete", body),
+
   me: () => get<User>("/api/me"),
   settings: () => get<Settings>("/api/settings"),
   patchSettings: (body: Settings) => patch<Settings>("/api/settings", body),

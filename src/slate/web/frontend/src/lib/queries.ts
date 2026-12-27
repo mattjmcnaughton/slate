@@ -53,6 +53,8 @@ export const qk = {
   agentSettings: ["agent-settings"] as const,
   pending: ["pending-changes"] as const,
   conversation: ["conversation"] as const,
+  calendarAccounts: ["calendar-accounts"] as const,
+  calendarEvents: (start: string, end: string) => ["calendar-events", start, end] as const,
 };
 
 // --- reads ------------------------------------------------------------------------
@@ -118,6 +120,21 @@ export const useTasks = (q: TaskQuery, enabled = true) =>
 export function useAgenda(days = 14) {
   const qc = useQueryClient();
   return useQuery({ ...agendaQuery(qc, days), placeholderData: keepPreviousData });
+}
+
+export const useCalendarAccounts = () =>
+  useQuery({ queryKey: qk.calendarAccounts, queryFn: api.calendarAccounts });
+
+/** Events of the shown calendars in [start, end]; nothing is fetched without a range. */
+export function useCalendarEvents(start?: string, end?: string) {
+  const accounts = useCalendarAccounts().data?.accounts;
+  return useQuery({
+    queryKey: qk.calendarEvents(start ?? "", end ?? ""),
+    queryFn: () => api.calendarEvents(start as string, end as string),
+    enabled: Boolean(start && end && accounts?.length),
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
+  });
 }
 
 /** Today's date in the user's time zone, from the server. */
