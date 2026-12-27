@@ -191,10 +191,18 @@ class OIDCProvider:
         self._meta: dict | None = None
         self._keys: dict[str, jwt.PyJWK] = {}
 
+    async def _request(self, method: str, url: str, **kw: object) -> httpx.Response:
+        """One call to the provider. A network failure is an ``OAuthError`` like any
+        other refusal, so sign-in shows its own page (and sign-out still works)."""
+        try:
+            return await self.http.request(method, url, **kw)  # ty: ignore[invalid-argument-type]
+        except httpx.HTTPError as e:
+            raise OAuthError(f"provider unreachable ({type(e).__name__})") from e
+
     async def _discover(self) -> dict:
         if self._meta is None:
             url = self.issuer.rstrip("/") + "/.well-known/openid-configuration"
-            resp = await self.http.get(url)
+            resp = await self._request("GET", url)
             if resp.status_code != 200:
                 raise OAuthError(f"discovery failed with HTTP {resp.status_code}")
             meta = resp.json()
@@ -206,7 +214,7 @@ class OIDCProvider:
     async def _signing_key(self, id_token: str) -> jwt.PyJWK:
         kid = jwt.get_unverified_header(id_token).get("kid")
         if kid not in self._keys:  # first use or key rotation
-            resp = await self.http.get((await self._discover())["jwks_uri"])
+            resp = await self._request("GET", (await self._discover())["jwks_uri"])
             if resp.status_code != 200:
                 raise OAuthError(f"JWKS fetch failed with HTTP {resp.status_code}")
             jwks = jwt.PyJWKSet.from_dict(resp.json())
@@ -231,7 +239,8 @@ class OIDCProvider:
 
     async def exchange(self, code: str, tx: OAuthTransaction) -> Identity:
         meta = await self._discover()
-        resp = await self.http.post(
+        resp = await self._request(
+            "POST",
             meta["token_endpoint"],
             data={
                 "client_id": self.client_id,

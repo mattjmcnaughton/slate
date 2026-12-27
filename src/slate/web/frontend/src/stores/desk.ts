@@ -35,12 +35,21 @@ export interface ComposerSeed {
 }
 
 const BY_HAND = "slate-by-hand";
+const SETUP_HIDDEN = "slate-setup-hidden";
 
-function readByHand(): boolean {
+function readFlag(key: string): boolean {
   try {
-    return localStorage.getItem(BY_HAND) === "1";
+    return localStorage.getItem(key) === "1";
   } catch {
     return false;
+  }
+}
+
+function writeFlag(key: string, on: boolean) {
+  try {
+    localStorage.setItem(key, on ? "1" : "0");
+  } catch {
+    // Private mode: keep it for the session.
   }
 }
 
@@ -48,6 +57,9 @@ interface DeskState {
   /** The agent column is hidden: the app by hand. Remembered on this device. */
   byHand: boolean;
   setByHand: (byHand: boolean) => void;
+  /** Home's setup steps are done or hidden. Remembered on this device. */
+  setupHidden: boolean;
+  setSetupHidden: (hidden: boolean) => void;
   /** Projects open as a board instead of a list. */
   board: boolean;
   setBoard: (board: boolean) => void;
@@ -64,14 +76,15 @@ interface DeskState {
 }
 
 export const useDesk = create<DeskState>((set) => ({
-  byHand: readByHand(),
+  byHand: readFlag(BY_HAND),
   setByHand: (byHand) => {
-    try {
-      localStorage.setItem(BY_HAND, byHand ? "1" : "0");
-    } catch {
-      // Private mode: keep it for the session.
-    }
+    writeFlag(BY_HAND, byHand);
     set({ byHand });
+  },
+  setupHidden: readFlag(SETUP_HIDDEN),
+  setSetupHidden: (setupHidden) => {
+    writeFlag(SETUP_HIDDEN, setupHidden);
+    set({ setupHidden });
   },
   board: false,
   setBoard: (board) => set({ board }),

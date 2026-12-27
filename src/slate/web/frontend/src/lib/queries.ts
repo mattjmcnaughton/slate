@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useUI } from "../stores/ui";
 import {
   type Agenda,
+  type AgentRun,
   type AgentSettings,
   ApiError,
   type Area,
@@ -830,6 +831,22 @@ export function usePatchAgent() {
   });
 }
 
+/** What Run now did, or why it did not look. */
+function ranMessage(r: AgentRun): string {
+  switch (r.skipped) {
+    case "no_key":
+      return "This agent needs your AI key. Add it at the top of this page.";
+    case "cap":
+      return "This agent has used today's model calls. It runs again tomorrow.";
+    case "failed":
+      return "Your AI provider did not answer. Check the key and the model name.";
+    case "bulk":
+      return "Left a large batch of new items alone, as it does after a bulk add.";
+  }
+  if (r.proposed + r.applied === 0) return "Looked, and found nothing to change";
+  return `${r.proposed} proposed, ${r.applied} applied`;
+}
+
 export function useRunAgent() {
   const qc = useQueryClient();
   return useMutation({
@@ -839,9 +856,7 @@ export function useRunAgent() {
       qc.invalidateQueries({ queryKey: qk.pending });
       qc.invalidateQueries({ queryKey: qk.agents });
       if (r.applied) refreshAfterAgent(qc);
-      useUI.getState().toast({
-        message: `${r.proposed} proposed, ${r.applied} applied`,
-      });
+      useUI.getState().toast({ message: ranMessage(r) });
     },
   });
 }

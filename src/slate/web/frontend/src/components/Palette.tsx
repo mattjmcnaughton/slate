@@ -4,6 +4,7 @@ import { useTaskActions } from "../lib/actions";
 import { api } from "../lib/api";
 import { keyLabels } from "../lib/keys";
 import { useGo } from "../lib/nav";
+import { disablePush } from "../lib/push";
 import { useDebounced, useLookups, useToday } from "../lib/queries";
 import { useDesk } from "../stores/desk";
 import { useTheme } from "../stores/theme";
@@ -61,7 +62,13 @@ function score(query: string, text: string): number | null {
   return 10;
 }
 
-export function signOut() {
+export async function signOut() {
+  // Reminders carry item titles: stop them reaching this browser once signed out.
+  // Signing back in as the same person turns them on again. Never hold sign-out up.
+  await Promise.race([
+    disablePush(false).catch(() => undefined),
+    new Promise((done) => window.setTimeout(done, 1500)),
+  ]);
   const form = document.createElement("form");
   form.method = "post";
   form.action = "/auth/signout";
@@ -297,6 +304,17 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
         label: theme.theme === "dark" ? "Switch to light theme" : "Switch to dark theme",
         icon: theme.theme === "dark" ? <IconSun size={14} /> : <IconMoon size={14} />,
         run: theme.toggle,
+      },
+      {
+        id: "setup",
+        group: "Commands",
+        label: "Show the setup steps",
+        icon: <StatusIcon status="todo" />,
+        run: () => {
+          useDesk.getState().setSetupHidden(false);
+          useDesk.getState().setByHand(false);
+          navigate("/");
+        },
       },
       {
         id: "keys",

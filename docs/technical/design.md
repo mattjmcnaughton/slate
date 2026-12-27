@@ -173,7 +173,9 @@ because Boxes do not guarantee a Python runtime. `.box/run.sh` sets
 
 Deploy pushed code with `amp boxes deploy --domain slate.mattjmcnaughton.com`.
 Check it with `curl -s https://slate.mattjmcnaughton.com/readyz` and confirm
-`/api/tasks` returns 401 without credentials.
+`/api/tasks` returns 401 without credentials. `/readyz` queries the database, so
+point any uptime monitor at `/healthz` instead: polling `/readyz` would keep Neon
+awake.
 
 ## Background agents
 
@@ -195,16 +197,19 @@ The agents:
 - `duplicates`: no model call. Titles that say the same thing (case, punctuation,
   and filler words ignored) become a `merge_tasks` change: the newer item is
   canceled, its labels move to the older one, and both get a linking comment.
-- `triage`: one model call per run for new Inbox items, given the owner's AGENT.md
-  ("How I work") and the item type descriptions. Changes type, project, labels,
-  priority, or date.
+- `triage`: one model call per run for every new Inbox item (a run never sees more
+  than a bulk add's 25), given the owner's AGENT.md ("How I work") and the item type
+  descriptions. Changes type, project, labels, priority, or date. A call that fails
+  leaves the items for the next run.
 - `categorize`: one model call per run; moves project-less items, old ones too,
   into the project they clearly belong in.
 - `cleanup`: one model call per run for items whose title and description run to
   at least 15 words, worked through in the order they were last saved. Rewrites
   unstructured free text as a structured note (title, Markdown body, and a
   non-actionable type such as note), keeping every point and adding none. An item
-  it proposed or rewrote comes up again only after the owner saves it.
+  it proposed or rewrote comes up again only after the owner saves it. Text longer
+  than 4,000 characters is left alone, because a rewrite replaces the whole text
+  and must have read all of it.
 
 **Bulk adds are left alone.** When more than 25 items were created since an
 agent's last run, such as a copy from Todoist or Linear over MCP, the agent records
@@ -221,7 +226,14 @@ Modes per agent (workspace `background_agents` JSON, with `trigger` and `hour`):
 and cleanup rewrites), `autonomous` (applies everything).
 A change an agent applies itself is stored as an applied Pending change with its
 reason, before/after `changes`, and an `undo` recipe; `POST
-/api/pending-changes/{id}/undo` runs it once (status `undone`).
+/api/pending-changes/{id}/undo` runs it once (status `undone`). A proposal keeps the
+same recipe as `revert`, so a change the owner applies can be undone too. Applying a
+proposed rewrite of an item's title or text answers 409 when the owner has edited
+those words since, instead of replacing the edit.
+
+A run records only its own state (`last_run_at`, the day's calls, its cursor) and
+reads the agent's mode again after the model answers, so a mode or schedule the
+owner changes during a model call is neither ignored nor written back.
 
 Voice memos: `POST /api/agent/transcribe` sends the audio to
 the user's speech-to-text model on their own key and returns text;
@@ -250,8 +262,18 @@ reminder opens Today.
 - **Devices** (`push_devices`) belong to a person and are keyed by endpoint, at most
   10 per person. Endpoints must be HTTPS on Apple's, Google's, Mozilla's, or
   Microsoft's push service. Endpoints and keys never reach a log. iOS can drop a
-  subscription silently, so the app registers its device again on every launch and
-  return to the foreground. On iPhone, push works only from the Home Screen app.
+  subscription silently, so the app checks its subscription on every launch and
+  return to the foreground, and sends it to the server once a day or when it
+  changes. The browser remembers which account turned reminders on: Turn off stays
+  off, signing out removes the device, and another account on the same browser gets
+  nothing until it turns reminders on itself. On iPhone, push works only from the
+  Home Screen app.
+- **Failures.** A send that fails is tried again after 30 seconds, doubling, six
+  times, then left until the next write. It is never retried at once, and never for
+  ever: either would keep Neon awake.
+- **Writes outside REST.** An MCP tool write and the end of a chat reply wake the
+  reminder, calendar, and background runners themselves, since the middleware that
+  does it for REST writes does not see them (or sees them too early).
 - **Sender.** Hand-written over `httpx` and `cryptography`, ported from koach and
   aleph: VAPID ES256 and RFC 8291 `aes128gcm`, tested against the RFC's Appendix A.
   One try, no redirects; 404 or 410 forgets the device. `VAPID_PRIVATE_KEY` (make

@@ -110,6 +110,64 @@ describe("phone layout", () => {
   });
 });
 
+describe("first run", () => {
+  // Each of these leaves a whole app mounted; clear it so later tests find one of each.
+  afterEach(cleanup);
+
+  it("home lists what is left to set up, and a failed capture puts the words back", async () => {
+    render(
+      <StoryApp
+        params={{
+          route: "/",
+          scenario: "empty",
+          desk: { conversation: "none", setup: true, modelKey: "none", calendars: false },
+        }}
+      >
+        {null}
+      </StoryApp>,
+    );
+    const steps = await screen.findByRole("region", { name: /Set up Slate/ });
+    for (const step of [/Add your AI key/, /Write how you work/, /Connect your calendar/]) {
+      expect(within(steps).getByRole("button", { name: step })).toBeTruthy();
+    }
+    fireEvent.click(within(steps).getByRole("button", { name: "Hide" }));
+    expect(screen.queryByRole("region", { name: /Set up Slate/ })).toBeNull();
+
+    // The server refuses the save: the capture must still be in the box to send again.
+    const real = window.fetch;
+    vi.spyOn(window, "fetch").mockImplementation((input, init) =>
+      String(input).includes("/api/tasks/quick-add")
+        ? Promise.resolve(new Response(JSON.stringify({ detail: "down" }), { status: 503 }))
+        : real(input, init),
+    );
+    const box = screen.getByRole("textbox", { name: "Capture a thought or ask Slate" });
+    fireEvent.change(box, { target: { value: "Call Sam fri" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(useUI.getState().toasts.some((t) => t.tone === "error")).toBe(true));
+    expect((box as HTMLTextAreaElement).value).toBe("Call Sam fri");
+  });
+
+  it("an empty workspace can make its first project and area by hand", async () => {
+    render(
+      <StoryApp params={{ route: "/projects", scenario: "empty", desk: { conversation: "none" } }}>
+        {null}
+      </StoryApp>,
+    );
+    expect(await screen.findByText("No projects yet")).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "New project name" }), {
+      target: { value: "Kitchen remodel" },
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Area" }), { target: { value: "new" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "New area name" }), {
+      target: { value: "Home" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    const panel = screen.getByRole("region", { name: "Projects" });
+    expect(await within(panel).findByRole("button", { name: /Kitchen remodel/ })).toBeTruthy();
+    expect(within(panel).getByRole("heading", { name: "Home" })).toBeTruthy();
+  });
+});
+
 describe("bring your own key", () => {
   it("with the agent on but no AI key, home points to Settings and Enter files as typed", async () => {
     render(

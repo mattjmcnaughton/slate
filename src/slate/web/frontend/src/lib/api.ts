@@ -568,6 +568,13 @@ export interface BackgroundAgent {
   last_run_at: string | null;
 }
 
+/** What one run of a background agent did, or why it did not look at all. */
+export interface AgentRun {
+  proposed: number;
+  applied: number;
+  skipped?: "no_key" | "cap" | "failed" | "bulk";
+}
+
 export interface AgentMessage {
   id: string;
   role: "owner" | "agent";
@@ -750,8 +757,7 @@ export const api = {
   agents: () => get<BackgroundAgent[]>("/api/agents"),
   patchAgent: (key: string, body: BackgroundAgentPatch) =>
     patch<BackgroundAgent>(`/api/agents/${ref(key)}`, body),
-  runAgent: (key: string) =>
-    post<{ proposed: number; applied: number }>(`/api/agents/${ref(key)}/run`),
+  runAgent: (key: string) => post<AgentRun>(`/api/agents/${ref(key)}/run`),
   /** A voice memo to text. The audio is not stored. */
   transcribe: async (audio: Blob): Promise<{ text: string }> => {
     const form = new FormData();

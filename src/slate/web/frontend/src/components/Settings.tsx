@@ -34,7 +34,7 @@ import {
 import { useDesk } from "../stores/desk";
 import { useTheme } from "../stores/theme";
 import { useUI } from "../stores/ui";
-import { composer } from "./Composer";
+import { useAskAgent } from "./Composer";
 import {
   TYPE_COLORS,
   TypeGlyph,
@@ -425,6 +425,7 @@ function RulesTab() {
   const [editing, setEditing] = useState(() => useDesk.getState().editingRules);
   const [draft, setDraft] = useState<string | null>(null);
   const go = useGo();
+  const ask = useAskAgent();
   const text = draft ?? s?.instructions ?? "";
   const save = () => {
     if (draft !== null && draft !== s?.instructions) patch.mutate({ instructions: draft });
@@ -510,7 +511,7 @@ function RulesTab() {
             className="btn mt-2 w-full"
             onClick={() => {
               go("/inbox");
-              window.setTimeout(() => composer.fill("Triage my Inbox by my rules"), 50);
+              window.setTimeout(() => ask("Triage my Inbox by my rules"), 50);
             }}
           >
             Triage my Inbox
@@ -655,7 +656,9 @@ function AgentsTab() {
             {!s
               ? ""
               : !s.enabled
-                ? "Off. The capture box still files what you type; nothing goes to a model."
+                ? s.has_model_key
+                  ? "Off. The capture box files what you type as written. The background agents below still read what you save."
+                  : "Off. The capture box files what you type as written; nothing goes to a model."
                 : s.has_model_key === false
                   ? "On, but there is no AI key yet. Add one above; until then the capture box files what you type."
                   : s.mode === "suggest"
@@ -789,19 +792,70 @@ function McpAgents() {
         Each MCP client acts as a named agent. What it changes is marked with its name, and items
         assigned to it are its queue. Reconnecting joins the same agent. Click a name to rename it.
       </p>
-      {agents && agents.length === 0 && (
-        <p className="mt-4 rounded-md border border-dashed border-line2 px-3 py-3 text-ui text-ink3">
-          No agents yet. Sign in from Claude Code or another MCP client at{" "}
-          <code className="font-mono text-meta">{window.location.origin}/mcp</code>, or create an
-          MCP key in General.
-        </p>
-      )}
+      {agents && agents.length === 0 && <ConnectHelp />}
       <ul className="mt-3 space-y-3">
         {agents?.map((a) => (
           <McpAgentCard key={a.id} agent={a} />
         ))}
       </ul>
     </section>
+  );
+}
+
+/** A line to copy: the text, and a button that says when it has been copied. */
+function CopyLine({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="mt-1.5 flex items-start gap-2 rounded-md bg-hover px-2.5 py-2">
+      <code className="min-w-0 flex-1 break-all font-mono text-meta text-ink">{text}</code>
+      <button
+        type="button"
+        aria-label={`Copy ${label}`}
+        className="btn btn-sm shrink-0"
+        onClick={() =>
+          navigator.clipboard?.writeText(text).then(
+            () => {
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1600);
+            },
+            () => useUI.getState().toast({ tone: "error", message: "Could not copy" }),
+          )
+        }
+      >
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </div>
+  );
+}
+
+/** No MCP client yet: the two ways to connect one, with what to paste. */
+function ConnectHelp() {
+  const go = useGo();
+  const url = `${window.location.origin}/mcp`;
+  return (
+    <div className="mt-4 rounded-lg border border-dashed border-line2 px-3.5 py-3.5 text-ui text-ink2">
+      <p className="font-medium text-ink">Connect your first client</p>
+      <p className="mt-2.5">
+        Claude Code: run this, then /mcp inside Claude Code to sign in. Slate asks you to approve
+        it.
+      </p>
+      <CopyLine text={`claude mcp add --transport http slate ${url}`} label="command" />
+      <p className="mt-3.5">
+        claude.ai and the Claude apps: add a custom connector with this address, and sign in when
+        asked.
+      </p>
+      <CopyLine text={url} label="address" />
+      <p className="mt-3.5 text-meta text-ink3">
+        A client that cannot sign in this way can use an MCP key instead.{" "}
+        <button
+          type="button"
+          className="text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink"
+          onClick={() => go("/settings/general")}
+        >
+          Create one in General
+        </button>
+      </p>
+    </div>
   );
 }
 
@@ -1216,6 +1270,14 @@ export default function SettingsScreen({ path }: { path: string }) {
 const inputCls =
   "h-8 rounded-md border border-line2 bg-panel px-2 text-ui outline-none focus:border-ink/50";
 
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
 function ApiKeys() {
   const keys = useApiKeys().data ?? [];
   const { create, revoke } = useApiKeyMutations();
@@ -1288,16 +1350,14 @@ function ApiKeys() {
           <div className="mb-1 font-medium">
             Copy “{fresh.name}” now. It will not be shown again.
           </div>
-          <code data-testid="new-key" className="block break-all font-mono text-meta">
-            {fresh.secret}
-          </code>
+          <CopyLine text={fresh.secret} label="key" />
           {fresh.kind === "mcp" && (
             <div className="mt-2 text-ink2">
               <div className="mb-1">Add it to an MCP client, for example Claude Code:</div>
-              <code className="block break-all rounded bg-panel p-2 font-mono text-meta">
-                claude mcp add --transport http slate {window.location.origin}/mcp --header
-                "Authorization: Bearer {fresh.secret}"
-              </code>
+              <CopyLine
+                text={`claude mcp add --transport http slate ${window.location.origin}/mcp --header "Authorization: Bearer ${fresh.secret}"`}
+                label="command"
+              />
               <div className="mt-1 text-ink3">
                 MCP keys work only at /mcp. Your Agent mode decides whether their writes apply.
               </div>
@@ -1318,7 +1378,7 @@ function ApiKeys() {
             <li key={k.id} className="flex items-center gap-3 px-3 py-2 text-ui">
               <span className="min-w-0 flex-1 truncate">
                 {k.name}
-                {k.client_id && <span className="text-ink3"> · {new URL(k.client_id).host}</span>}
+                {k.client_id && <span className="text-ink3"> · {hostOf(k.client_id)}</span>}
               </span>
               <span className="chip" title={k.client_id ? "Connected by signing in" : undefined}>
                 {k.client_id ? "OAuth" : k.kind === "rest" ? "REST" : "MCP"}

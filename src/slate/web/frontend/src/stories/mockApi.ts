@@ -1319,6 +1319,24 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
       db.labels.push(label);
       return label;
     }
+    case "POST areas": {
+      const area = {
+        id: aid(++db.seq + 100),
+        name: String(body.name),
+        color: String(body.color ?? "#6b7280"),
+        position: db.areas.length,
+      };
+      db.areas.push(area);
+      return area;
+    }
+    case "POST projects": {
+      const made: Project = {
+        ...project(++db.seq + 100, String(body.name), 0, {}),
+        area_id: (body.area_id as string | null) ?? null,
+      };
+      db.projects.push(made);
+      return made;
+    }
     case "GET projects":
       return projectsWithProgress();
     case "GET projects/:ref":

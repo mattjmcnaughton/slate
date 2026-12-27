@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { type PushState, disablePush, enablePush, pushKey, pushState } from "../lib/push";
+import { useMe } from "../lib/queries";
 
 const EXPLAIN: Partial<Record<PushState, string>> = {
   unsupported: "This browser can’t show notifications.",
@@ -16,10 +17,11 @@ export function Notifications() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
+  const me = useMe().data;
   useEffect(() => {
     void pushKey().then(setKey);
-    void pushState().then(setState);
-  }, []);
+    void pushState(me?.id).then(setState);
+  }, [me?.id]);
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -81,8 +83,8 @@ export function Notifications() {
           <button
             type="button"
             className="btn"
-            disabled={busy}
-            onClick={() => run(async () => setState(await enablePush(key)))}
+            disabled={busy || !me}
+            onClick={() => run(async () => setState(await enablePush(key, me?.id ?? "")))}
           >
             Turn on reminders
           </button>
