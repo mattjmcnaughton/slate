@@ -94,7 +94,6 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | PATCH | `/api/calendar/accounts/{account_id}` | Patch Account |
 | DELETE | `/api/calendar/accounts/{account_id}` | Remove Account |
 | POST | `/api/calendar/accounts/{account_id}/refresh` | Find the account's calendars again |
-| GET | `/api/calendar/google/start` | Sign in to Google to connect its calendars |
 | GET | `/api/calendar/events` | Events of shown calendars |
 | POST | `/api/calendar/events` | Create an event, or change one (with href) |
 | POST | `/api/calendar/events/delete` | Delete an event |

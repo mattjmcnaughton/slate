@@ -1145,13 +1145,11 @@ function create(fields: Partial<Task> & { title: string }): Task {
   return withCounts(t);
 }
 
-// --- other calendars: a Fastmail account and a Google one, with events near today ---------
+// --- other calendars: a Fastmail account with events near today ----------------------------
 
 const FM = uuid(12, 1);
-const GOOGLE = uuid(12, 2);
 const FM_PERSONAL = "https://caldav.fastmail.com/dav/calendars/user/matt@fastmail.com/personal/";
 const FM_WORK = "https://caldav.fastmail.com/dav/calendars/user/matt@fastmail.com/work/";
-const G_PRIMARY = "https://apidata.googleusercontent.com/caldav/v2/matt@gmail.com/events/";
 let calendarAccounts: CalendarAccount[] = [];
 let externalEvents: ExternalEvent[] = [];
 
@@ -1169,16 +1167,6 @@ function demoCalendars() {
         { url: FM_WORK, name: "Work", color: "#8e44ad", show: true },
       ],
       write_calendar_url: FM_PERSONAL,
-    },
-    {
-      id: GOOGLE,
-      provider: "google",
-      name: "Google (matt@gmail.com)",
-      base_url: "https://apidata.googleusercontent.com/caldav/v2/matt@gmail.com/user",
-      username: "matt@gmail.com",
-      hint: "f9Kd",
-      calendars: [{ url: G_PRIMARY, name: "matt@gmail.com", color: "#0b8043", show: true }],
-      write_calendar_url: null,
     },
   ];
   const ev = (
@@ -1212,7 +1200,7 @@ function demoCalendars() {
     ev(FM, FM_PERSONAL, "Personal", "dinner", "Dinner with Sam", d(1), "19:00:00", 120),
     ev(FM, FM_PERSONAL, "Personal", "trip", "Trip to Boston", d(3), null, 1440),
     ev(FM, FM_PERSONAL, "Personal", "trip", "Trip to Boston", d(4), null, 1440),
-    ev(GOOGLE, G_PRIMARY, "matt@gmail.com", "gym", "Climbing gym", d(2), "18:00:00", 90),
+    ev(FM, FM_PERSONAL, "Personal", "gym", "Climbing gym", d(2), "18:00:00", 90),
     ...[1, 2, 3, 4, 5, 6]
       .map((n) => d(n))
       .filter((date) => weekday(date) >= 1 && weekday(date) <= 5)
@@ -1236,7 +1224,6 @@ function calendarRoute(
   if (what === "accounts" && method === "GET") {
     return {
       available: true,
-      google: true,
       fastmail_url: "https://caldav.fastmail.com/dav/",
       accounts: calendarAccounts,
     };

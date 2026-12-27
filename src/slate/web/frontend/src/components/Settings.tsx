@@ -975,16 +975,9 @@ function GeneralTab() {
   );
 }
 
-/** What the Google sign-in left in the address: ?connected=google or ?error=… */
-function returnedFromGoogle(): { error?: string; connected?: boolean } {
-  const q = new URLSearchParams(window.location.search);
-  return { error: q.get("error") ?? undefined, connected: q.get("connected") === "google" };
-}
-
 function CalendarsTab() {
   const qc = useQueryClient();
   const data = useCalendarAccounts().data;
-  const [notice] = useState(returnedFromGoogle);
   const refresh = () => {
     qc.invalidateQueries({ queryKey: qk.calendarAccounts });
     qc.invalidateQueries({ queryKey: ["calendar-events"] });
@@ -1009,14 +1002,6 @@ function CalendarsTab() {
           Events from these calendars show on Slate's calendar, where you can change them, and Plan
           works around them. Slate reads them only while the calendar is open.
         </p>
-        {notice.error && (
-          <p className="mt-3 rounded-md bg-red/10 px-3 py-2 text-ui text-red">{notice.error}</p>
-        )}
-        {notice.connected && (
-          <p className="mt-3 rounded-md bg-done/10 px-3 py-2 text-ui text-done">
-            Google is connected.
-          </p>
-        )}
         {data && !data.available && (
           <p className="mt-3 rounded-md bg-hover px-3 py-2 text-ui text-ink2">
             This server can't store calendar sign-ins yet: it needs MODEL_KEY_ENCRYPTION_KEY.
@@ -1056,8 +1041,7 @@ function CalendarsTab() {
                 <div className="min-w-0 flex-1">
                   <div className="text-ui font-semibold">{a.name}</div>
                   <div className="mt-0.5 truncate text-meta text-ink3">
-                    {a.provider === "google" ? "Google" : "CalDAV"} · {a.username}
-                    {a.provider === "caldav" && ` · app password ending ${a.hint}`}
+                    CalDAV · {a.username} · app password ending {a.hint}
                   </div>
                 </div>
                 <button
@@ -1109,23 +1093,6 @@ function CalendarsTab() {
               disabled={!data?.available}
               onAdded={refresh}
             />
-          </Row>
-          <Row
-            label="Add Google"
-            hint={
-              data?.google
-                ? "Signs in with Google and reads your calendars over CalDAV."
-                : "Not set up on this server: it needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET."
-            }
-          >
-            <button
-              type="button"
-              className="btn"
-              disabled={!data?.google || !data.available}
-              onClick={() => window.location.assign("/api/calendar/google/start")}
-            >
-              Connect Google
-            </button>
           </Row>
         </div>
       </div>

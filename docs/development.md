@@ -108,24 +108,27 @@ MCP is at `http://localhost:8000/mcp` with an MCP key; see
 ## Calendars
 
 Settings → Calendars connects Fastmail (or any CalDAV server) with a username and app
-password, and Google through its CalDAV endpoint with OAuth (`services/calendars.py`,
-`services/caldav.py`). Sign-ins are stored under `MODEL_KEY_ENCRYPTION_KEY`. Events
-are read live while the calendar is open, never stored, and Slate's own timed items
-are pushed to the calendar you choose a few seconds after a write, so nothing runs on
-a timer.
+password. The app password is stored Fernet-encrypted under `MODEL_KEY_ENCRYPTION_KEY`
+and is never returned or logged. Events are read live while the calendar is open,
+never stored, and Slate's own timed items are pushed to the calendar you choose a few
+seconds after a write, so nothing runs on a timer.
 
-`slate.fakes.calendar` is a working fake of both: a CalDAV server with Basic auth and
-a Google OAuth server with Bearer CalDAV. The integration tests run against it in
-process. To use it by hand:
+The calendar views and push code (`services/calendars.py`) talk only to the
+`CalendarProvider` interface in `services/calendar_provider.py`: list calendars, read
+events in a range, and create, change, or delete one event. CalDAV
+(`services/caldav.py`) is the one implementation. To add a provider, implement the
+interface, return it from `open_provider` for a new `CalendarAccount.provider` value,
+and add its connect route and sign-in form in Settings.
+
+`slate.fakes.calendar` is a working fake CalDAV server with Basic auth. The
+integration tests run against it in process. To use it by hand:
 
 ```bash
 uv run python -m slate.fakes.calendar          # http://localhost:5232
 ```
 
 Then in Settings → Calendars add server `http://localhost:5232/dav/`, username
-`matt@fastmail.test`, app password `fake-app-password`. For Google, start the backend
-with the `GOOGLE_*` values from `.env.example` pointed at the fake; Connect Google
-approves at once as `matt@gmail.test`.
+`matt@fastmail.test`, app password `fake-app-password`.
 
 ## Deploying to the Box
 

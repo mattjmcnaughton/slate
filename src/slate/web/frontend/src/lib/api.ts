@@ -283,14 +283,14 @@ export interface CalendarInfo {
   show: boolean;
 }
 
-/** Another calendar: Fastmail or another CalDAV server, or Google. */
+/** Another calendar: Fastmail or another CalDAV server. */
 export interface CalendarAccount {
   id: string;
-  provider: "caldav" | "google";
+  provider: "caldav";
   name: string;
   base_url: string;
   username: string;
-  /** Last four characters of the app password or token. */
+  /** Last four characters of the app password. */
   hint: string;
   calendars: CalendarInfo[];
   /** Where Slate keeps its timed items as events; null keeps them in Slate. */
@@ -300,8 +300,6 @@ export interface CalendarAccount {
 export interface CalendarAccounts {
   /** False when this server can't store sign-ins. */
   available: boolean;
-  /** True when Google sign-in is set up on the server. */
-  google: boolean;
   fastmail_url: string;
   accounts: CalendarAccount[];
 }

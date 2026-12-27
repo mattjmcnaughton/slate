@@ -69,14 +69,6 @@ class Settings(BaseSettings):
     # `python -m slate.services.push`. Without it nothing is sent and Settings hides
     # notifications.
     vapid_private_key: str = ""
-    # Google calendars (services/calendars.py): an OAuth client with the CalDAV API
-    # on. The URLs default to Google's; point them at `python -m slate.fakes.calendar`
-    # (http://localhost:5232/o/oauth2/v2/auth, /token, /caldav/v2/) to develop offline.
-    google_client_id: str = ""
-    google_client_secret: str = ""
-    google_authorize_url: str = ""
-    google_token_url: str = ""
-    google_caldav_url: str = ""
 
     @property
     def allowed_user_ids(self) -> frozenset[str]:

@@ -1,14 +1,11 @@
-"""A fake calendar server for development and tests: CalDAV like Fastmail, and Google.
+"""A fake CalDAV server, like Fastmail, for development and tests.
 
 Not a mock: a small working server that keeps calendars in memory and speaks the
-same subset of CalDAV and OAuth that Slate uses, so the sync code runs against it
+same subset of CalDAV that Slate uses, so the sync code runs against it
 unchanged and can be pointed at the real services later.
 
-- **CalDAV (Fastmail)**: HTTP Basic with a username and app password. Discovery
-  starts at ``/dav/`` (current-user-principal -> calendar-home-set -> calendars).
-- **Google**: ``/o/oauth2/v2/auth`` approves at once and redirects back with a
-  code; ``/token`` trades it, or a refresh token, for a Bearer access token. The
-  CalDAV principal is ``/caldav/v2/<email>/user``, as on Google.
+It signs in with HTTP Basic (a username and app password), and discovery starts at
+``/dav/`` (current-user-principal -> calendar-home-set -> calendars).
 
 Calendars hold whole iCalendar objects with ETags. PUT honors If-Match and
 If-None-Match (412 on a mismatch), DELETE honors If-Match, and REPORT
@@ -23,18 +20,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
-import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
-from urllib.parse import urlencode
 from xml.etree import ElementTree as ET
 from zoneinfo import ZoneInfo
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse, RedirectResponse, Response
+from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
 from slate.services import ics
@@ -42,9 +35,6 @@ from slate.services.caldav import NS
 
 FASTMAIL_USER = "matt@fastmail.test"
 FASTMAIL_PASSWORD = "fake-app-password"
-GOOGLE_USER = "matt@gmail.test"
-GOOGLE_CLIENT_ID = "fake-google-client"
-GOOGLE_CLIENT_SECRET = "fake-google-secret"
 
 
 @dataclass
@@ -61,13 +51,10 @@ class FakeCalendar:
 
 @dataclass
 class FakeCalendarServer:
-    """State of the fake: users, calendars, and OAuth grants."""
+    """State of the fake: users and their calendars."""
 
     passwords: dict[str, str] = field(default_factory=dict)
     calendars: dict[str, dict[str, FakeCalendar]] = field(default_factory=dict)  # user -> id
-    codes: dict[str, str] = field(default_factory=dict)  # auth code -> email
-    refresh_tokens: dict[str, str] = field(default_factory=dict)
-    access_tokens: dict[str, str] = field(default_factory=dict)
     requests: int = 0  # every request served, for tests that count calls
 
     def user(self, email: str, password: str | None = None) -> dict[str, FakeCalendar]:
@@ -79,62 +66,15 @@ class FakeCalendarServer:
         methods = ["GET", "PUT", "DELETE", "PROPFIND", "REPORT", "OPTIONS"]
         return Starlette(
             routes=[
-                Route("/o/oauth2/v2/auth", self.authorize),
-                Route("/token", self.token, methods=["POST"]),
                 Route("/.well-known/caldav", lambda r: RedirectResponse("/dav/", 301)),
                 Route("/{path:path}", self.dav, methods=methods),
             ]
         )
 
-    # --- Google OAuth ---------------------------------------------------------------
-
-    async def authorize(self, request: Request) -> Response:
-        q = request.query_params
-        if q.get("client_id") != GOOGLE_CLIENT_ID:
-            return Response("unknown client", 400)
-        email = q.get("login_hint") or GOOGLE_USER
-        self.user(email)
-        code = secrets.token_urlsafe(12)
-        self.codes[code] = email
-        sep = "&" if "?" in q["redirect_uri"] else "?"
-        query = urlencode({"code": code, "state": q.get("state", "")})
-        return RedirectResponse(f"{q['redirect_uri']}{sep}{query}", 302)
-
-    def _grant(self, email: str, refresh: str | None = None) -> dict[str, Any]:
-        access = "ya29.fake-" + secrets.token_urlsafe(12)
-        self.access_tokens[access] = email
-        out: dict[str, Any] = {"access_token": access, "expires_in": 3600, "token_type": "Bearer"}
-        if refresh is None:
-            refresh = "1//fake-" + secrets.token_urlsafe(12)
-            self.refresh_tokens[refresh] = email
-            out["refresh_token"] = refresh
-            claims = json.dumps({"email": email, "email_verified": True}).encode()
-            body = base64.urlsafe_b64encode(claims).decode().rstrip("=")
-            out["id_token"] = f"e30.{body}.fake"
-        return out
-
-    async def token(self, request: Request) -> Response:
-        form = await request.form()
-        if (form.get("client_id"), form.get("client_secret")) != (
-            GOOGLE_CLIENT_ID,
-            GOOGLE_CLIENT_SECRET,
-        ):
-            return JSONResponse({"error": "invalid_client"}, 401)
-        if form.get("grant_type") == "authorization_code":
-            email = self.codes.pop(str(form.get("code")), None)
-            return JSONResponse(self._grant(email)) if email else _bad_grant()
-        if form.get("grant_type") == "refresh_token":
-            refresh = str(form.get("refresh_token"))
-            email = self.refresh_tokens.get(refresh)
-            return JSONResponse(self._grant(email, refresh)) if email else _bad_grant()
-        return _bad_grant()
-
     # --- CalDAV -----------------------------------------------------------------------
 
     def _who(self, request: Request) -> str | None:
         header = request.headers.get("authorization", "")
-        if header.startswith("Bearer "):
-            return self.access_tokens.get(header[7:])
         if header.startswith("Basic "):
             user, _, password = base64.b64decode(header[6:]).decode().partition(":")
             return user if self.passwords.get(user) == password else None
@@ -157,9 +97,7 @@ class FakeCalendarServer:
                     )
                 ]
             )
-        principal = (parts[:2] == ["dav", "principals"] and len(parts) == 3) or (
-            parts[:2] == ["caldav", "v2"] and parts[3:] == ["user"]
-        )
+        principal = parts[:2] == ["dav", "principals"] and len(parts) == 3
         if principal and method == "PROPFIND":
             user = parts[2]
             if user != who:
@@ -243,10 +181,6 @@ class FakeCalendarServer:
         return _multistatus(rows)
 
 
-def _bad_grant() -> Response:
-    return JSONResponse({"error": "invalid_grant"}, 400)
-
-
 def _parse_utc(v: str | None) -> datetime | None:
     return datetime.strptime(v, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC) if v else None
 
@@ -266,8 +200,8 @@ def _multistatus(rows: list[tuple[str, str]]) -> Response:
 
 
 def demo_server(today: date | None = None, tz: str = "America/New_York") -> FakeCalendarServer:
-    """A Fastmail user with Personal and Work calendars and a Google user, with
-    events around ``today``: meetings, an all-day trip, and a weekly repeat."""
+    """A Fastmail user with Personal and Work calendars, with events around
+    ``today``: meetings, an all-day trip, and a weekly repeat."""
     zone = ZoneInfo(tz)
     today = today or datetime.now(zone).date()
     server = FakeCalendarServer()
@@ -305,9 +239,6 @@ def demo_server(today: date | None = None, tz: str = "America/New_York") -> Fake
         "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
     )
     event(work, "review", "Design review", at(0, 13), at(0, 14))
-    g = server.user(GOOGLE_USER)
-    primary = g.setdefault(GOOGLE_USER, FakeCalendar(GOOGLE_USER, "#0b8043"))
-    event(primary, "gym", "Climbing gym", at(2, 18), at(2, 19, 30))
     return server
 
 
@@ -316,7 +247,7 @@ def main() -> None:
 
     import uvicorn
 
-    parser = argparse.ArgumentParser(description="Fake CalDAV and Google calendar server")
+    parser = argparse.ArgumentParser(description="Fake CalDAV calendar server")
     parser.add_argument("--port", type=int, default=5232)
     args = parser.parse_args()
     uvicorn.run(demo_server().app(), host="127.0.0.1", port=args.port, log_level="warning")
