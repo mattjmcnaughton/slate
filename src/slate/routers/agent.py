@@ -381,7 +381,16 @@ async def send_message(user: BrowserUserDep, request: Request) -> StreamingRespo
         )
     except AgentError as e:
         raise HTTPException(e.status, {"code": e.code, "message": e.message}) from e
-    return _Stream(turns.stream(turn), lambda: turns.release(turn))
+
+    def done() -> None:
+        turns.release(turn)
+        # The reply's tools may write long after the response began, which is when the
+        # app's middleware woke these; wake them again now that every write is in.
+        state = request.app.state
+        for runner in (state.reminders, state.calendar_pusher, state.background):
+            runner.wake()
+
+    return _Stream(turns.stream(turn), done)
 
 
 # --- background agents ----------------------------------------------------------------
@@ -447,15 +456,25 @@ async def patch_background_agent(
     return next(a for a in agents if a["key"] == key)
 
 
+class AgentRunOut(BaseModel):
+    proposed: int
+    applied: int
+    skipped: Literal["no_key", "cap", "failed", "bulk"] | None = Field(
+        default=None,
+        description="Why it did not look: no AI key, the day's model calls are spent, "
+        "the provider did not answer, or the new items were a bulk add.",
+    )
+
+
 @router.post(
     "/agents/{key}/run",
     tags=["background agents"],
+    response_model=AgentRunOut,
+    response_model_exclude_none=True,
     responses={**ERRORS, 404: {"description": "No such agent"}},
     summary="Run a background agent now",
 )
-async def run_background_agent(
-    key: str, user: BrowserUserDep, container: ContainerDep
-) -> dict[str, int]:
+async def run_background_agent(key: str, user: BrowserUserDep, container: ContainerDep) -> dict:
     from slate.services import background
 
     if key not in background.AGENTS:

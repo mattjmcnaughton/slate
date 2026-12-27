@@ -169,3 +169,49 @@ async def test_a_gone_device_is_forgotten():
     assert c.post("/api/push/test").json() == {"devices": 0}
     assert c.post("/api/push/test").json() == {"devices": 0}
     assert len(sender.sent) == 1
+
+
+async def test_a_reminder_that_cannot_be_sent_is_retried_later_not_at_once():
+    c, container, clock, _ = _app()
+    _subscribe(c)
+    _add(c, "Call the plumber", due_date="2026-11-21", due_time="15:00")
+    runner = ReminderRunner(container)
+    await runner.refresh_all()
+    tries = 0
+    send_due = runner.send_due
+
+    async def failing(workspace_id, now):
+        nonlocal tries
+        tries += 1
+        raise ConnectionError("database asleep")
+
+    runner.send_due = failing
+    clock.set(AT_3PM + timedelta(seconds=1))
+    await runner.run_due()
+    await runner.run_due()
+    await runner.run_due()
+    # One try, and the loop's next look at this workspace is half a minute away.
+    [ws] = runner.next
+    assert tries == 1 and runner._due_at(ws) == clock.now() + timedelta(seconds=30)
+
+    clock.set(clock.now() + timedelta(seconds=31))
+    runner.send_due = send_due
+    await runner.run_due()
+    assert runner._retry_at == {} and runner.next == {}
+
+
+def test_a_timed_item_added_over_mcp_wakes_reminders_and_the_calendar():
+    from tests.integration.test_agent import call
+
+    c, container, _, _ = _app()
+    c.patch("/api/agent/settings", json={"mode": "apply"})
+    key = c.post("/api/api-keys", json={"name": "Claude", "kind": "mcp"}).json()["secret"]
+    woken: list[bool] = []
+    wake = container.on_write
+    container.on_write = lambda: (woken.append(True), wake())[1]
+    headers = {"Authorization": f"Bearer {key}"}
+    call(c, headers, "get_overview", {})
+    assert woken == []  # a read
+    call(c, headers, "save_tasks", {"tasks": [{"title": "Call Bob", "due_string": "today 3pm"}]})
+    assert woken == [True]
+    assert c.app.state.reminders._changed.is_set()

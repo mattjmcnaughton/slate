@@ -78,7 +78,10 @@ async def get_uow(container: ContainerDep, user: UserDep) -> AsyncIterator[UnitO
         await uow.commit()
 
 
-UowDep = Annotated[UnitOfWork, Depends(get_uow)]
+# scope="function": the commit runs when the handler returns, before the response is
+# sent. Otherwise a 201 can go out for a write whose commit then fails, and the page's
+# refetch can read before the write is there.
+UowDep = Annotated[UnitOfWork, Depends(get_uow, scope="function")]
 
 
 def get_service(uow: UowDep, container: ContainerDep) -> TaskService:

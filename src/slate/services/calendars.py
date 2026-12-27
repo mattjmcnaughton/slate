@@ -125,10 +125,15 @@ def open_provider(
     raise CalendarError(f"Slate can't read {account.provider} calendars.", 422)
 
 
-def _check_url(url: str) -> str:
+def _check_url(container: Container, url: str) -> str:
     parts = urlsplit(url.strip())
     if parts.scheme not in ("https", "http") or not parts.netloc:
         raise CalendarError("The server address must be a web address.", 422)
+    # The app password travels with every request. Plain http is for local work only:
+    # a dev server (insecure cookies) or a test's fake transport.
+    local = not container.secure_cookies or container.calendar_transport is not None
+    if parts.scheme != "https" and not local:
+        raise CalendarError("The server address must start with https://.", 422)
     return url.strip() if url.strip().endswith("/") else url.strip() + "/"
 
 
@@ -164,7 +169,7 @@ async def connect_caldav(
     account = CalendarAccount(
         provider="caldav",
         name=name.strip() or urlsplit(base_url).netloc,
-        base_url=_check_url(base_url),
+        base_url=_check_url(container, base_url),
         username=username.strip(),
         ciphertext=ciphertext,
         hint=hint,
@@ -453,7 +458,10 @@ class CalendarPusher:
             await self._changed.wait()
             await asyncio.sleep(PUSH_DELAY)
             self._changed.clear()
-            await self.push_all()
+            try:
+                await self.push_all()
+            except Exception as e:  # the database did not answer: wait for the next write
+                log.warning("calendar_push_failed", error=type(e).__name__)
 
     async def push_all(self) -> None:
         async with self.c.uow_factory() as uow:

@@ -8,7 +8,7 @@ from typing import Annotated, Any
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from slate.deps import BrowserUserDep, ContainerDep, ServiceDep, UserDep
 from slate.domain import (
@@ -196,7 +196,9 @@ async def get_settings(svc: ServiceDep) -> SettingsOut:
 
 
 @router.patch("/settings", response_model=SettingsOut, tags=["account"])
-async def patch_settings(body: SettingsPatch, svc: ServiceDep, _: BrowserUserDep) -> SettingsOut:
+async def patch_settings(
+    body: SettingsPatch, svc: ServiceDep, user: BrowserUserDep, request: Request
+) -> SettingsOut:
     try:
         ZoneInfo(body.timezone)
     except (ZoneInfoNotFoundError, ValueError) as e:
@@ -204,6 +206,9 @@ async def patch_settings(body: SettingsPatch, svc: ServiceDep, _: BrowserUserDep
     s = await svc.uow.settings.get()
     s.timezone = body.timezone
     await svc.uow.settings.save(s)
+    await svc.uow.commit()
+    # Daily agents run at an hour in this zone; their schedule is held in memory.
+    await request.app.state.background.refresh(user.workspace_id)
     return SettingsOut(timezone=s.timezone)
 
 
@@ -624,6 +629,20 @@ async def create_task(body: TaskIn, svc: ServiceDep) -> TaskOut:
     return await present_task(svc, task)
 
 
+TITLE_MAX = 500
+
+
+def _long_capture(text: str) -> tuple[str, str]:
+    """A title and description for captured text. A paragraph longer than a title can
+    hold keeps every word as the description, under a title cut from its opening."""
+    if len(text) <= TITLE_MAX:
+        return text, ""
+    opening = text.splitlines()[0][:120]
+    if len(opening) == 120 and " " in opening:
+        opening = opening.rsplit(" ", 1)[0]
+    return opening.rstrip(" ,;:.") + "…", text
+
+
 @router.post("/tasks/quick-add", response_model=TaskOut, status_code=201, tags=["tasks"])
 async def quick_add(body: QuickAddIn, svc: ServiceDep) -> TaskOut:
     r = await svc.parse(body.text)
@@ -638,8 +657,10 @@ async def quick_add(body: QuickAddIn, svc: ServiceDep) -> TaskOut:
             project_id, area_id = p.id, None
         for name in r.unknown_labels:
             label_ids.append((await svc.uow.labels.add(Label(name=name))).id)
+    title, description = _long_capture(r.title)
     task = Task(
-        title=r.title,
+        title=title,
+        description=description,
         status=TaskStatus(r.status) if r.status else TaskStatus.TODO,
         priority=r.priority or 0,
         project_id=project_id,
@@ -811,13 +832,17 @@ async def agenda(
     if end < start or (end - start).days > 92:
         raise HTTPException(422, "Range must be 0 to 92 days")
     ag = await build_agenda(svc.uow, today, start, end)
+    # Present every task in one pass: presenting reads the whole workspace, so doing
+    # it per day cost dozens of queries on the first screen the app loads.
+    listed = [*ag.overdue, *(t for d in ag.days for t in d.tasks)]
+    shown = {t.id: out for t, out in zip(listed, await present_tasks(svc, listed), strict=True)}
     return AgendaOut(
         today=ag.today,
-        overdue=await present_tasks(svc, ag.overdue),
+        overdue=[shown[t.id] for t in ag.overdue],
         days=[
             AgendaDayOut(
                 date=d.date,
-                tasks=await present_tasks(svc, d.tasks),
+                tasks=[shown[t.id] for t in d.tasks],
                 ghosts=[GhostOut(task_id=g.task.id, date=g.date) for g in d.ghosts],
             )
             for d in ag.days

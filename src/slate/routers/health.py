@@ -17,7 +17,11 @@ async def healthz() -> dict:
 
 @router.get("/readyz")
 async def readyz(container: ContainerDep):  # noqa: ANN201
-    """Readiness probe: the storage answers a query."""
+    """Readiness probe: the storage answers a query.
+
+    For checking a deploy by hand. Point uptime monitors at ``/healthz`` instead: each
+    call here reaches the database, and polling it would keep Neon awake all day.
+    """
     try:
         async with container.uow_factory() as uow:
             await uow.users.get(new_id())  # not workspace-scoped: no user needed

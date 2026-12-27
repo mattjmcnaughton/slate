@@ -49,6 +49,11 @@ LATE = timedelta(hours=2)
 # Seconds after a write before the schedule is read again, so a burst of writes
 # (a bulk copy) reads it once.
 REFRESH_DELAY = 5.0
+# After a failed read or send, wait this long before trying again, doubling each
+# time, and give up after RETRIES until the next write. Retrying at once would spin,
+# and retrying for ever would wake the database all day over one broken item.
+RETRY_FIRST = 30.0
+RETRIES = 6
 # A person's devices beyond this many, least recently seen first, are forgotten.
 MAX_DEVICES = 10
 
@@ -123,10 +128,34 @@ class ReminderRunner:
         self._changed = asyncio.Event()
         self._rescheduled = asyncio.Event()
         self._tasks: list[asyncio.Task] = []
+        # Per workspace after a failed send: how many in a row, and when to try again.
+        self._fails: dict[UUID, int] = {}
+        self._retry_at: dict[UUID, datetime] = {}
 
     def wake(self) -> None:
         """Items may have changed: read the schedule again shortly."""
         self._changed.set()
+
+    def _failed(self, workspace_id: UUID) -> None:
+        n = self._fails.get(workspace_id, 0) + 1
+        if n > RETRIES:
+            # Leave it until the next write reads the schedule again.
+            self._worked(workspace_id)
+            self.next.pop(workspace_id, None)
+            log.error("reminders_gave_up")
+            return
+        self._fails[workspace_id] = n
+        wait = RETRY_FIRST * 2 ** (n - 1)
+        self._retry_at[workspace_id] = self.c.clock.now() + timedelta(seconds=wait)
+
+    def _worked(self, workspace_id: UUID) -> None:
+        self._fails.pop(workspace_id, None)
+        self._retry_at.pop(workspace_id, None)
+
+    def _due_at(self, workspace_id: UUID) -> datetime:
+        """When to look at the workspace next: its reminder, or its retry if later."""
+        at = self.next[workspace_id]
+        return max(at, self._retry_at.get(workspace_id, at))
 
     def start(self) -> None:
         self._tasks = [asyncio.create_task(self._watch()), asyncio.create_task(self._loop())]
@@ -138,36 +167,47 @@ class ReminderRunner:
                 await task
 
     async def _watch(self) -> None:
-        with contextlib.suppress(Exception):
-            await self.refresh_all()
+        # The first read sets every schedule, so a failed read is tried again: a
+        # database that is slow to wake at startup must not leave reminders off.
+        fails, read_now = 0, True
         while True:
-            await self._changed.wait()
-            await asyncio.sleep(REFRESH_DELAY)
+            if not read_now:
+                await self._changed.wait()
+                await asyncio.sleep(REFRESH_DELAY)
             self._changed.clear()
             try:
                 await self.refresh_all()
+                fails, read_now = 0, False
             except Exception as e:
                 log.warning("reminder_refresh_failed", error=type(e).__name__)
+                fails += 1
+                read_now = fails <= RETRIES
+                if read_now:  # sooner if items change meanwhile
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(self._changed.wait(), RETRY_FIRST * 2 ** (fails - 1))
 
     async def _loop(self) -> None:
         while True:
             self._rescheduled.clear()
-            soonest = min(self.next.values(), default=None)
+            soonest = min((self._due_at(ws) for ws in self.next), default=None)
             wait = None if soonest is None else (soonest - self.c.clock.now()).total_seconds()
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(
                     self._rescheduled.wait(), None if wait is None else max(0.0, wait)
                 )
-            try:
-                await self.run_due()
-            except Exception as e:
-                log.warning("reminder_run_failed", error=type(e).__name__)
+            await self.run_due()
 
     async def refresh_all(self) -> None:
         async with self.c.uow_factory() as uow:
             workspaces = await uow.workspaces.list()
+        failed: Exception | None = None
         for ws in workspaces:
-            await self.refresh(ws.id)
+            try:
+                await self.refresh(ws.id)
+            except Exception as e:  # one workspace's trouble must not hide the others
+                failed = e
+        if failed is not None:
+            raise failed
 
     async def refresh(self, workspace_id: UUID) -> None:
         """Work out one workspace's next reminder from its items."""
@@ -188,9 +228,16 @@ class ReminderRunner:
 
     async def run_due(self) -> None:
         now = self.c.clock.now()
-        for ws, at in list(self.next.items()):
-            if at <= now:
+        for ws in list(self.next):
+            if self._due_at(ws) > now:
+                continue
+            try:
                 await self.send_due(ws, now)
+                self._worked(ws)
+            except Exception as e:
+                # Try this workspace again later, and go on to the others now.
+                self._failed(ws)
+                log.warning("reminder_run_failed", error=type(e).__name__)
 
     async def send_due(self, workspace_id: UUID, now: datetime) -> int:
         """Send every reminder of the workspace that fell due by ``now``; returns how many."""

@@ -324,8 +324,9 @@ class AgentTurns:
                 "too_many_steps", "That needed too many steps. Try a narrower request.", 422
             ) from None
         except Exception as e:
-            log.warning("agent_model_failed", error=type(e).__name__)
-            raise AgentError("upstream_error", "The model did not answer.", 502) from None
+            status = getattr(e, "status_code", None)
+            log.warning("agent_model_failed", error=type(e).__name__, status=status)
+            raise AgentError("upstream_error", provider_said(status), 502) from None
         if text is None:
             raise AgentError("upstream_error", "The model did not answer.", 502)
         return text, pending, usage
@@ -340,6 +341,20 @@ class AgentTurns:
         async with self.c.uow_factory(user.workspace_id) as uow:
             await uow.agent_messages.clear(user.id)
             await uow.commit()
+
+
+def provider_said(status: object) -> str:
+    """What to tell the owner when their AI provider refuses a call: the HTTP status
+    says whether the key, the balance, the model name, or the moment is the problem."""
+    if status in (401, 403):
+        return "Your AI provider refused the key. Check it in Settings → Agents."
+    if status == 402:
+        return "Your AI provider says the account is out of credit."
+    if status == 404:
+        return "Your AI provider does not know that model. Check its name in Settings → Agents."
+    if status == 429:
+        return "Your AI provider is limiting requests right now. Try again in a minute."
+    return "The model did not answer."
 
 
 def _history(messages: list[AgentMessage]) -> list[ModelMessage]:

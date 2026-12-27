@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING
 from urllib.parse import urljoin
 from xml.etree import ElementTree as ET
 
+import structlog
+
 from slate.services import ics
 from slate.services.calendar_provider import (
     CalendarAuthError,
@@ -33,6 +35,8 @@ if TYPE_CHECKING:
 
     import httpx
 
+log = structlog.get_logger(__name__)
+
 NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav", "a": "http://apple.com/ns/ical/"}
 
 
@@ -45,6 +49,13 @@ class CalendarObject:
 
 def _xml(body: str) -> bytes:
     return ('<?xml version="1.0" encoding="utf-8"?>' + body).encode()
+
+
+def _parse(content: bytes) -> ET.Element:
+    try:
+        return ET.fromstring(content)
+    except ET.ParseError as e:
+        raise CalendarError("That address did not answer like a calendar server.", 422) from e
 
 
 def _utc(at: datetime) -> str:
@@ -95,7 +106,7 @@ class CalDAVClient:
             body,
             {"Depth": depth, "Content-Type": "application/xml; charset=utf-8"},
         )
-        return ET.fromstring(r.content)
+        return _parse(r.content)
 
     def _href(self, url: str, el: ET.Element | None) -> str | None:
         text = (el.text or "").strip() if el is not None else ""
@@ -149,7 +160,7 @@ class CalDAVClient:
             {"Depth": "1", "Content-Type": "application/xml; charset=utf-8"},
         )
         out: list[CalendarObject] = []
-        for resp in ET.fromstring(r.content).findall("d:response", NS):
+        for resp in _parse(r.content).findall("d:response", NS):
             href = self._href(calendar_url, resp.find("d:href", NS))
             data = resp.findtext(".//c:calendar-data", None, NS)
             if href and data:
@@ -189,20 +200,29 @@ class CalDAVProvider:
     async def events(
         self, calendar_url: str, start: datetime, end: datetime, tz: ZoneInfo
     ) -> list[RemoteEvent]:
-        return [
-            RemoteEvent(
-                href=obj.href,
-                etag=obj.etag,
-                uid=occ.uid,
-                title=occ.summary,
-                start=occ.start,
-                end=occ.end,
-                all_day=occ.all_day,
-                repeating=occ.repeating,
-            )
-            for obj in await self.client.events(calendar_url, start, end)
-            for occ in ics.occurrences(obj.ics, start, end, tz)
-        ]
+        out: list[RemoteEvent] = []
+        for obj in await self.client.events(calendar_url, start, end):
+            try:
+                found = ics.occurrences(obj.ics, start, end, tz)
+            except Exception as e:
+                # Calendars hold events written by many apps, not all to the letter of
+                # the standard. One this parser cannot read must not hide the others.
+                log.warning("calendar_event_unreadable", error=type(e).__name__)
+                continue
+            out += [
+                RemoteEvent(
+                    href=obj.href,
+                    etag=obj.etag,
+                    uid=occ.uid,
+                    title=occ.summary,
+                    start=occ.start,
+                    end=occ.end,
+                    all_day=occ.all_day,
+                    repeating=occ.repeating,
+                )
+                for occ in found
+            ]
+        return out
 
     async def create_event(
         self,
