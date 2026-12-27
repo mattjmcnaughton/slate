@@ -40,7 +40,9 @@ const preview: Preview = {
     layout: "fullscreen",
     controls: { expanded: true },
     options: {
-      storySort: { order: ["Foundations", "Revamp", "Screens", "Calendar", "Overlays", "Components"] },
+      storySort: {
+        order: ["Foundations", "Revamp", "Screens", "Calendar", "Overlays", "Components"],
+      },
     },
   },
   decorators: [withSlate],
