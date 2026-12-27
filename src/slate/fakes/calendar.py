@@ -42,11 +42,17 @@ class FakeCalendar:
     name: str
     color: str
     objects: dict[str, tuple[str, str]] = field(default_factory=dict)  # name -> (etag, ics)
+    version: int = 0  # the getctag: goes up with every change made through put or remove
 
     def put(self, name: str, text: str) -> str:
         etag = '"' + hashlib.sha1(text.encode()).hexdigest()[:16] + '"'
         self.objects[name] = (etag, text)
+        self.version += 1
         return etag
+
+    def remove(self, name: str) -> None:
+        del self.objects[name]
+        self.version += 1
 
 
 @dataclass
@@ -63,7 +69,7 @@ class FakeCalendarServer:
         return self.calendars.setdefault(email, {})
 
     def app(self) -> Starlette:
-        methods = ["GET", "PUT", "DELETE", "PROPFIND", "REPORT", "OPTIONS"]
+        methods = ["GET", "PUT", "DELETE", "PROPFIND", "REPORT", "MKCALENDAR", "OPTIONS"]
         return Starlette(
             routes=[
                 Route("/.well-known/caldav", lambda r: RedirectResponse("/dav/", 301)),
@@ -131,10 +137,19 @@ class FakeCalendarServer:
                     )
                 )
             return _multistatus(rows)
+        if len(parts) == 4 and method == "MKCALENDAR":
+            if parts[3] in cals:
+                return Response(status_code=405)
+            body = ET.fromstring(await request.body())
+            name = body.findtext(".//d:displayname", parts[3], NS)
+            cals[parts[3]] = FakeCalendar(name, "#c0392b")
+            return Response(status_code=201)
         cal = cals.get(parts[3]) if len(parts) > 3 else None
         if cal is None:
             return Response(status_code=404)
         base = f"/dav/calendars/{user}/{parts[3]}/"
+        if len(parts) == 4 and method == "PROPFIND":
+            return _multistatus([(base, f'<cs:getctag>"{cal.version}"</cs:getctag>')])
         if len(parts) == 4 and method == "REPORT":
             return self._report(base, cal, await request.body())
         if len(parts) != 5:
@@ -158,7 +173,7 @@ class FakeCalendarServer:
                 return Response(status_code=404)
             if if_match and current[0] != if_match:
                 return Response(status_code=412)
-            del cal.objects[name]
+            cal.remove(name)
             return Response(status_code=204)
         return Response(status_code=405)
 
@@ -196,7 +211,8 @@ def _multistatus(rows: list[tuple[str, str]]) -> Response:
     )
     xml = (
         '<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:" '
-        'xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/">'
+        'xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/" '
+        'xmlns:cs="http://calendarserver.org/ns/">'
         f"{body}</d:multistatus>"
     )
     return Response(xml, status_code=207, media_type="application/xml")

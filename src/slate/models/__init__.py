@@ -209,6 +209,8 @@ class CalendarAccountRow(OwnedMixin, Base):
     hint: Mapped[str] = mapped_column(String(8))
     calendars: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     write_calendar_url: Mapped[str | None] = mapped_column(String(2048))
+    synced_uids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    synced_at: Mapped[datetime | None] = mapped_column(TS)
     created_at: Mapped[datetime] = mapped_column(TS)
     updated_at: Mapped[datetime] = mapped_column(TS)
 

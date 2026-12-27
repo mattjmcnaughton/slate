@@ -105,6 +105,8 @@ _SIMPLE = {
             "hint",
             "calendars",
             "write_calendar_url",
+            "synced_uids",
+            "synced_at",
         ),
     ),
 }

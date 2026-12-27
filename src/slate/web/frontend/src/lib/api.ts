@@ -293,7 +293,7 @@ export interface CalendarAccount {
   /** Last four characters of the app password. */
   hint: string;
   calendars: CalendarInfo[];
-  /** Where Slate keeps its timed items as events; null keeps them in Slate. */
+  /** The "Slate" calendar synced with Slate's timed items; null keeps them in Slate. */
   write_calendar_url: string | null;
 }
 
@@ -314,7 +314,8 @@ export interface CalendarAccountIn {
 export interface CalendarAccountPatch {
   name?: string;
   shown?: Record<string, boolean>;
-  write_calendar_url?: string | null;
+  /** true: sync Slate's items with this account's "Slate" calendar, made if missing. */
+  sync?: boolean;
 }
 
 /** One day's part of an event on another calendar, in the workspace's zone. */

@@ -10,7 +10,7 @@ from datetime import date
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from slate.deps import BrowserUserDep, ContainerDep, UowDep
 from slate.domain import CalendarAccount
@@ -85,17 +85,20 @@ async def add_account(
 
 @router.patch("/accounts/{account_id}", response_model=CalendarAccountOut)
 async def patch_account(
-    account_id: UUID, body: CalendarAccountPatch, _: BrowserUserDep, uow: UowDep
+    account_id: UUID,
+    body: CalendarAccountPatch,
+    _: BrowserUserDep,
+    container: ContainerDep,
+    uow: UowDep,
 ) -> CalendarAccountOut:
-    sent = body.model_fields_set
     account = await _call(
         calendars.update_account,
+        container,
         uow,
         account_id,
         name=body.name,
         shown=body.shown,
-        write_calendar_url=body.write_calendar_url,
-        clear_write="write_calendar_url" in sent and body.write_calendar_url is None,
+        sync=body.sync,
     )
     return _out(account)
 
@@ -119,6 +122,7 @@ async def remove_account(account_id: UUID, _: BrowserUserDep, uow: UowDep) -> Re
 
 @router.get("/events", response_model=CalendarEventsOut, summary="Events of shown calendars")
 async def list_events(
+    request: Request,
     _: BrowserUserDep,
     container: ContainerDep,
     uow: UowDep,
@@ -128,6 +132,8 @@ async def list_events(
     if end < start or (end - start).days > 62:
         raise HTTPException(422, "Range must be 0 to 62 days")
     events, errors = await calendars.list_events(container, uow, start, end)
+    # The calendar is open, so look for edits on the Slate calendar now, not in 10 minutes.
+    request.app.state.calendar_pusher.check()
     return CalendarEventsOut(events=[ExternalEventOut(**e.__dict__) for e in events], errors=errors)
 
 

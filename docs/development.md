@@ -109,18 +109,37 @@ MCP is at `http://localhost:8000/mcp` with an MCP key; see
 
 Settings → Calendars connects Fastmail (or any CalDAV server) with a username and app
 password. The app password is stored Fernet-encrypted under `MODEL_KEY_ENCRYPTION_KEY`
-and is never returned or logged. Events are read live while the calendar is open,
-never stored, and Slate's own timed items are pushed to the calendar you choose a few
-seconds after a write, so nothing runs on a timer.
+and is never returned or logged. Events are read live while the calendar is open and
+never stored.
 
-The calendar views and push code (`services/calendars.py`) talk only to the
-`CalendarProvider` interface in `services/calendar_provider.py`: list calendars, read
-events in a range, and create, change, or delete one event. CalDAV
+Turning on "Sync Slate's items" gives the account a calendar named "Slate" (made with
+MKCALENDAR if missing) and syncs it both ways (`sync` in `services/calendars.py`):
+
+- Each open item with a date, a time, and a duration is an event with UID
+  `slate-<item id>`.
+- Where an item and its event differ, the one edited last wins: the event's
+  LAST-MODIFIED (else DTSTAMP) against the item's `updated_at`.
+- An event deleted on the calendar clears its item's time and keeps the item.
+  `synced_uids` and `synced_at` on the account tell that apart from an item never
+  put there. Slate only deletes `slate-` events it put there itself.
+- A new event added there becomes an item, and Slate's own event replaces it.
+  Repeating events there are left alone.
+
+`CalendarSync` runs a sync a few seconds after a write, and when a check finds the
+Slate calendar changed. The check runs every 10 minutes and when the calendar view
+loads. It asks the server for the calendar's change tag (getctag, else sync-token)
+using the account kept in memory from the last sync, so it reads no database and Neon
+can sleep. A sync runs once at startup to fill that memory.
+
+The calendar views and sync code talk only to the `CalendarProvider` interface in
+`services/calendar_provider.py`: list or create calendars, read events in a range,
+create, change, or delete one event, and read a calendar's change tag. CalDAV
 (`services/caldav.py`) is the one implementation. To add a provider, implement the
 interface, return it from `open_provider` for a new `CalendarAccount.provider` value,
 and add its connect route and sign-in form in Settings.
 
-`slate.fakes.calendar` is a working fake CalDAV server with Basic auth. The
+`slate.fakes.calendar` is a working fake CalDAV server with Basic auth, MKCALENDAR,
+and getctag. The
 integration tests run against it in process. To use it by hand:
 
 ```bash

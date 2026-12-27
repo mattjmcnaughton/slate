@@ -7,7 +7,7 @@ run the same requests Slate sends to Fastmail.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -55,8 +55,8 @@ def _events(c, start: str = "2026-11-21", end: str = "2026-11-27") -> dict:
     return r.json()
 
 
-def _push(c) -> None:
-    c.portal.call(c.app.state.calendar_pusher.push_all)
+def _sync(c) -> None:
+    c.portal.call(c.app.state.calendar_pusher.sync_all)
 
 
 def test_fastmail_connects_with_an_app_password_and_shows_its_events(client):
@@ -125,49 +125,179 @@ def test_editing_an_event_keeps_its_other_lines_and_refuses_a_stale_copy(client,
     assert "dentist.ics" not in personal.objects
 
 
-def test_slate_blocks_are_kept_in_the_chosen_calendar(client, fake):
-    account = _fastmail(client).json()
-    personal = account["calendars"][0]["url"]
-    block = client.post(
-        "/api/tasks",
-        json={
-            "title": "Deep work",
-            "due_date": "2026-11-23",
-            "due_time": "10:00",
-            "duration_minutes": 90,
-        },
-    ).json()
-    # No time or no duration: not a block, so not pushed.
-    client.post("/api/tasks", json={"title": "Anytime", "due_date": "2026-11-23"})
-    _push(client)
-    cal = fake.calendars[FASTMAIL_USER]["personal"]
-    assert not any(n.startswith("slate-") for n in cal.objects), (
-        "nothing until a calendar is chosen"
-    )
+def _sync_on(c) -> dict:
+    """Connect Fastmail and turn on sync; returns the account."""
+    account = _fastmail(c).json()
+    r = c.patch(f"/api/calendar/accounts/{account['id']}", json={"sync": True})
+    assert r.status_code == 200
+    return r.json()
 
-    r = client.patch(
-        f"/api/calendar/accounts/{account['id']}", json={"write_calendar_url": personal}
-    )
-    assert r.json()["write_calendar_url"] == personal
-    _push(client)
+
+def _block(c, title: str = "Deep work", time: str = "10:00", minutes: int = 90) -> dict:
+    body = {"title": title, "due_date": "2026-11-23", "due_time": time, "duration_minutes": minutes}
+    return c.post("/api/tasks", json=body).json()
+
+
+def _slate_cal(fake) -> FakeCalendar:
+    [cal] = [c for c in fake.calendars[FASTMAIL_USER].values() if c.name == "Slate"]
+    return cal
+
+
+def _edit_on_fastmail(cal: FakeCalendar, name: str, title: str, start, end, at) -> None:
+    """Change an event the way Fastmail's own app would, stamped ``at``."""
+    cal.put(name, ics.edit_event(cal.objects[name][1], title, start, end, at))
+
+
+def test_sync_keeps_slate_blocks_on_a_slate_calendar(client, fake):
+    account = _sync_on(client)
+    cal = _slate_cal(fake)
+    assert account["write_calendar_url"].endswith("/") and "Slate" in [
+        c["name"] for c in account["calendars"]
+    ]
+    # Turning it on again reuses the same calendar.
+    client.patch(f"/api/calendar/accounts/{account['id']}", json={"sync": False})
+    client.patch(f"/api/calendar/accounts/{account['id']}", json={"sync": True})
+    assert len([c for c in fake.calendars[FASTMAIL_USER].values() if c.name == "Slate"]) == 1
+
+    block = _block(client)
+    # No time or no duration: not a block, so not on the calendar.
+    client.post("/api/tasks", json={"title": "Anytime", "due_date": "2026-11-23"})
+    _sync(client)
     name = f"slate-{block['id']}.ics"
-    assert [n for n in cal.objects if n.startswith("slate-")] == [name]
+    assert list(cal.objects) == [name]
     assert "DTSTART:20261123T150000Z" in cal.objects[name][1]
     # Slate's own events do not show twice on Slate's calendar.
     assert "Deep work" not in {e["title"] for e in _events(client)["events"]}
 
-    requests = fake.requests
-    _push(client)
-    assert fake.requests == requests + 1, "an unchanged block is read, not written again"
+    version = cal.version
+    _sync(client)
+    assert cal.version == version, "an unchanged block is read, not written again"
 
     client.patch(f"/api/tasks/{block['id']}", json={"due_time": "11:00", "title": "Deep work 2"})
-    _push(client)
+    _sync(client)
     assert "DTSTART:20261123T160000Z" in cal.objects[name][1]
     assert "SUMMARY:Deep work 2" in cal.objects[name][1]
 
     client.post(f"/api/tasks/{block['id']}/complete")
-    _push(client)
+    _sync(client)
     assert name not in cal.objects
+
+    # A deleted item takes its event along; another workspace's event is left alone.
+    gone = _block(client, "Gone")
+    _sync(client)
+    start = datetime(2026, 11, 23, 15, 0, tzinfo=UTC)
+    other = "slate-00000000-0000-0000-0000-000000000001"
+    cal.put(f"{other}.ics", ics.new_event(other, "Theirs", start, start, datetime.now(UTC)))
+    client.delete(f"/api/tasks/{gone['id']}")
+    _sync(client)
+    assert list(cal.objects) == [f"{other}.ics"]
+
+
+def test_edits_on_the_calendar_come_back_and_the_latest_edit_wins(client, fake):
+    _sync_on(client)
+    cal = _slate_cal(fake)
+    block = _block(client)
+    _sync(client)
+    name = f"slate-{block['id']}.ics"
+    clock = client.app.state.container.clock
+    start = datetime(2026, 11, 24, 18, 30, tzinfo=UTC)  # 13:30 in New York, the next day
+
+    # Moved and renamed on Fastmail after Slate's last edit: the item follows.
+    _edit_on_fastmail(
+        cal,
+        name,
+        "Deep work (moved)",
+        start,
+        start + timedelta(minutes=45),
+        clock.now() + timedelta(minutes=5),
+    )
+    _sync(client)
+    item = client.get(f"/api/tasks/{block['id']}").json()
+    assert (item["title"], item["due_date"], item["due_time"], item["duration_minutes"]) == (
+        "Deep work (moved)",
+        "2026-11-24",
+        "13:30:00",
+        45,
+    )
+
+    # Edited on Fastmail, but Slate's edit came later: Slate's wins and goes back.
+    clock.advance(minutes=10)
+    _edit_on_fastmail(
+        cal,
+        name,
+        "Stale title",
+        start,
+        start + timedelta(minutes=45),
+        clock.now() - timedelta(minutes=1),
+    )
+    client.patch(f"/api/tasks/{block['id']}", json={"title": "Fresh title"})
+    _sync(client)
+    assert client.get(f"/api/tasks/{block['id']}").json()["title"] == "Fresh title"
+    assert "SUMMARY:Fresh title" in cal.objects[name][1]
+
+    # Deleted on Fastmail: the item stays, without its time, and is not put back.
+    clock.advance(minutes=10)
+    cal.remove(name)
+    _sync(client)
+    item = client.get(f"/api/tasks/{block['id']}").json()
+    assert (item["status"], item["due_date"], item["due_time"]) == ("todo", "2026-11-24", None)
+    _sync(client)
+    assert name not in cal.objects
+
+
+def test_an_event_added_to_the_slate_calendar_becomes_an_item(client, fake):
+    _sync_on(client)
+    cal = _slate_cal(fake)
+    start = datetime(2026, 11, 23, 20, 0, tzinfo=UTC)  # 15:00 in New York
+    cal.put(
+        "call.ics",
+        ics.new_event(
+            "call@phone",
+            "Call the plumber",
+            start,
+            start + timedelta(minutes=30),
+            datetime.now(UTC),
+        ),
+    )
+    _sync(client)
+    [item] = [t for t in client.get("/api/tasks").json() if t["title"] == "Call the plumber"]
+    assert (item["due_date"], item["due_time"], item["duration_minutes"]) == (
+        "2026-11-23",
+        "15:00:00",
+        30,
+    )
+    # Slate's own event takes the place of the one added on the phone.
+    assert list(cal.objects) == [f"slate-{item['id']}.ics"]
+
+
+class CountingFactory:
+    """Counts how often the database is opened, around the real unit of work."""
+
+    def __init__(self, inner) -> None:
+        self.inner, self.opened = inner, 0
+
+    def __call__(self, *a, **kw):
+        self.opened += 1
+        return self.inner(*a, **kw)
+
+
+def test_the_change_check_reads_no_database_until_the_calendar_changes(client, fake):
+    _sync_on(client)
+    _block(client)
+    _sync(client)
+    sync = client.app.state.calendar_pusher
+    container = client.app.state.container
+    counting = CountingFactory(container.uow_factory)
+    container.uow_factory = counting
+    try:
+        assert client.portal.call(sync.changed_remotely) is False
+        cal = _slate_cal(fake)
+        start = datetime(2026, 11, 25, 15, 0, tzinfo=UTC)
+        cal.put("new.ics", ics.new_event("new@phone", "New", start, start, datetime.now(UTC)))
+        assert client.portal.call(sync.changed_remotely) is True
+        assert counting.opened == 0, "a check asks Fastmail only"
+    finally:
+        container.uow_factory = counting.inner
 
 
 async def _stored(container):
@@ -183,10 +313,7 @@ def test_the_app_password_is_stored_encrypted_and_never_returned_or_logged(clien
     with capture_logs() as logs:
         assert _fastmail(client, "wrong-app-password").status_code == 422
         account = _fastmail(client).json()
-        client.patch(
-            f"/api/calendar/accounts/{account['id']}",
-            json={"write_calendar_url": account["calendars"][0]["url"]},
-        )
+        client.patch(f"/api/calendar/accounts/{account['id']}", json={"sync": True})
         client.post(
             "/api/tasks",
             json={
@@ -197,7 +324,7 @@ def test_the_app_password_is_stored_encrypted_and_never_returned_or_logged(clien
             },
         )
         _events(client)
-        _push(client)
+        _sync(client)
         listed = client.get("/api/calendar/accounts").text
 
     [stored] = client.portal.call(_stored, client.app.state.container)

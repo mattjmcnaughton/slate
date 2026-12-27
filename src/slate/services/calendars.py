@@ -14,14 +14,16 @@ servers, signed in with the username and an app password.
 - *Writing other events*: changing or deleting an event edits it on its server
   with its ETag, so a change made elsewhere in the meantime is refused instead of
   lost. Repeating events are changed in their own app.
-- *Writing Slate's items*: with a calendar chosen to write to, each open item
-  with a date, a time, and a duration is kept there as an event (UID
-  ``slate-<item id>``), and removed when it is done or loses its time.
-  ``CalendarPusher`` does this a few seconds after a write.
+- *Syncing Slate's items*: with sync on, an account gets a calendar named "Slate".
+  Each open item with a date, a time, and a duration is an event there (UID
+  ``slate-<item id>``), changes flow both ways with the latest edit winning, and
+  an event added there becomes an item (``sync``). ``CalendarSync`` runs it.
 
-**The database sleeps.** Events are read only while the calendar is open, and
-pushing happens only after a write, while Neon is already awake from it. Nothing
-polls the database or the calendar servers.
+**The database sleeps.** Events are read only while the calendar is open. A sync
+runs a few seconds after a write, while Neon is already awake from it, or when the
+10-minute check finds the Slate calendar changed. That check asks the calendar
+server for a change tag using what the last sync left in memory, and reads no
+database.
 
 App passwords are Fernet ciphertext under ``MODEL_KEY_ENCRYPTION_KEY`` (the key the
 AI keys use), decrypted only to make a request, and never returned or logged.
@@ -43,7 +45,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import structlog
 
-from slate.domain import CalendarAccount, TaskFilter
+from slate.domain import CalendarAccount, Task, TaskFilter
 from slate.services.caldav import CalDAVProvider
 from slate.services.calendar_provider import (
     CalendarAuthError,
@@ -51,6 +53,7 @@ from slate.services.calendar_provider import (
     CalendarProvider,
     RemoteEvent,
 )
+from slate.services.tasks import TaskService
 
 if TYPE_CHECKING:
     from slate.container import Container
@@ -61,6 +64,9 @@ log = structlog.get_logger(__name__)
 FASTMAIL_URL = "https://caldav.fastmail.com/dav/"
 CACHE_SECONDS = 60
 PUSH_DELAY = 5.0
+# While nothing is written, how often Slate asks the calendar server for changes.
+POLL_SECONDS = 600
+SLATE_CALENDAR = "Slate"
 # Slate's items are kept on the other calendar from yesterday to this many days out.
 PUSH_DAYS = 60
 SLATE_UID = re.compile(r"slate-[0-9a-f-]{36}")
@@ -193,13 +199,13 @@ async def refresh_calendars(
 
 
 async def update_account(
+    container: Container,
     uow: UnitOfWork,
     account_id: UUID,
     *,
     name: str | None = None,
     shown: dict[str, bool] | None = None,
-    write_calendar_url: str | None = None,
-    clear_write: bool = False,
+    sync: bool | None = None,
 ) -> CalendarAccount:
     account = await _account(uow, account_id)
     if name is not None and name.strip():
@@ -208,17 +214,17 @@ async def update_account(
         account.calendars = [
             {**c, "show": shown.get(c["url"], c.get("show", True))} for c in account.calendars
         ]
-    if clear_write:
+    if sync is False:
         account.write_calendar_url = None
-    elif write_calendar_url is not None:
-        if write_calendar_url not in {c["url"] for c in account.calendars}:
-            raise CalendarError("That calendar isn't in this account.", 422)
-        # One calendar receives Slate's items, across all accounts.
+    elif sync and account.write_calendar_url is None:
+        # One account syncs Slate's items.
         for other in await uow.calendar_accounts.list():
             if other.id != account.id and other.write_calendar_url:
                 other.write_calendar_url = None
                 await uow.calendar_accounts.update(other)
-        account.write_calendar_url = write_calendar_url
+        account.write_calendar_url = await ensure_slate_calendar(container, uow, account)
+    if sync is not None:
+        account.synced_uids, account.synced_at = [], None
     _forget(account.id)
     return await uow.calendar_accounts.update(account)
 
@@ -388,70 +394,193 @@ async def delete_event(
     _forget(account.id)
 
 
-# --- writing Slate's items ----------------------------------------------------------------
+# --- syncing Slate's items ----------------------------------------------------------------
 
 
-async def push(container: Container, uow: UnitOfWork) -> int:
-    """Make the chosen calendar hold exactly this workspace's timed blocks; returns how
-    many events it created, changed, or removed."""
+@dataclass
+class SyncResult:
+    changed: int = 0  # events created, changed, or removed on the calendar
+    items_changed: bool = False  # items Slate changed or created from the calendar
+
+
+def _newer(ev: RemoteEvent, task: Task) -> bool:
+    """True when the event was edited after the item: the latest edit wins."""
+    return bool(ev.modified and task.updated_at and ev.modified > task.updated_at)
+
+
+def _times(ev: RemoteEvent, tz: ZoneInfo) -> dict[str, Any]:
+    """An item's date, time, and duration from an event's start and end."""
+    if ev.all_day or not isinstance(ev.start, datetime) or not isinstance(ev.end, datetime):
+        start = ev.start.date() if isinstance(ev.start, datetime) else ev.start
+        return {"due_date": start, "due_time": None}
+    start = ev.start.astimezone(tz)
+    minutes = int((ev.end - ev.start).total_seconds() // 60)
+    return {
+        "due_date": start.date(),
+        "due_time": start.time().replace(second=0, microsecond=0),
+        "duration_minutes": minutes or None,
+    }
+
+
+def _block(task: Task, tz: ZoneInfo) -> tuple[datetime, datetime] | None:
+    if task.is_closed or not (task.due_date and task.due_time and task.duration_minutes):
+        return None
+    start = datetime.combine(task.due_date, task.due_time, tz)
+    return start, start + timedelta(minutes=task.duration_minutes)
+
+
+async def sync(container: Container, uow: UnitOfWork) -> SyncResult:
+    """Sync the workspace's timed items with its Slate calendar, both ways.
+
+    Each open item with a date, a time, and a duration is an event with UID
+    ``slate-<item id>``. Where the two differ, the one edited last wins. An event
+    deleted on the calendar clears its item's time and keeps the item. A new event
+    someone adds there becomes an item, and Slate's own event replaces it.
+    """
+    result = SyncResult()
     account = next((a for a in await uow.calendar_accounts.list() if a.write_calendar_url), None)
     if account is None or account.write_calendar_url is None:
-        return 0
+        return result
     url = account.write_calendar_url
     tz = ZoneInfo((await uow.settings.get()).timezone)
-    today = container.clock.now().astimezone(tz).date()
+    now = container.clock.now()
+    today = now.astimezone(tz).date()
     first, last = today - timedelta(days=1), today + timedelta(days=PUSH_DAYS)
     lo, hi = _bounds(first, last, tz)
-    want: dict[str, tuple[str, datetime, datetime]] = {}
+    tasks = TaskService(uow, container.clock)
+    tasks.via = "calendar"
+    want: dict[str, Task] = {}
     for t in await uow.tasks.list(TaskFilter(has_due=True, due_after=first, due_before=last)):
-        if t.due_date and t.due_time and t.duration_minutes and not t.is_closed:
-            start = datetime.combine(t.due_date, t.due_time, tz)
-            want[f"slate-{t.id}"] = (t.title, start, start + timedelta(minutes=t.duration_minutes))
-    changed = 0
+        if _block(t, tz):
+            want[f"slate-{t.id}"] = t
+    synced = set(account.synced_uids)
+
+    async def pull(task: Task, ev: RemoteEvent | None) -> Task:
+        changes = {"title": ev.title or task.title, **_times(ev, tz)} if ev else {"due_time": None}
+        result.items_changed = True
+        return await tasks.update(task.id, changes)
+
     async with _http(container) as http:
         provider = open_provider(container, http, account)
-        have = {
-            ev.uid: ev
-            for ev in await provider.events(url, lo, hi, tz)
-            if SLATE_UID.fullmatch(ev.uid)
-        }
-        for uid, (title, start, end) in want.items():
-            ev = have.get(uid)
+        found = await provider.events(url, lo, hi, tz)
+        mine = {ev.uid: ev for ev in found if SLATE_UID.fullmatch(ev.uid)}
+        theirs = [ev for ev in found if not SLATE_UID.fullmatch(ev.uid) and not ev.repeating]
+
+        async def put(task: Task, ev: RemoteEvent | None) -> None:
+            block = _block(task, tz)
+            uid = f"slate-{task.id}"
+            if block is None:
+                if ev is not None:
+                    await provider.delete_event(ev.href, ev.etag)
+                    mine.pop(uid, None)
+                    result.changed += 1
+                return
             if ev is None:
-                await provider.create_event(url, uid, title, start, end, note="From Slate")
-            elif (ev.title, ev.start, ev.end) != (title, start, end):
-                await provider.update_event(ev.href, ev.etag, title, start, end)
+                await provider.create_event(url, uid, task.title, *block, note="From Slate")
+            elif (ev.title, ev.start, ev.end) != (task.title, *block):
+                await provider.update_event(ev.href, ev.etag, task.title, *block)
             else:
+                return
+            mine[uid] = ev or RemoteEvent(uid, None, uid, task.title, *block, False, False)
+            result.changed += 1
+
+        for uid, ev in list(mine.items()):
+            task = want.get(uid) or await uow.tasks.get(UUID(uid.removeprefix("slate-")))
+            if task is None:
+                del mine[uid]
+                # Deleted in Slate. An event this workspace never put there is another's.
+                if uid in synced:
+                    await provider.delete_event(ev.href, ev.etag)
+                    result.changed += 1
+            elif (ev.title, ev.start, ev.end) == (task.title, *(_block(task, tz) or ())):
                 continue
-            changed += 1
-        for uid, ev in have.items():
-            if uid not in want:
-                await provider.delete_event(ev.href, ev.etag)
-                changed += 1
-    if changed:
+            elif not task.is_closed and _newer(ev, task):
+                await put(await pull(task, ev), ev)
+            else:
+                await put(task, ev)
+
+        for uid, task in want.items():
+            if uid in mine:
+                continue
+            gone = uid in synced and account.synced_at and task.updated_at
+            if gone and task.updated_at <= account.synced_at:
+                await pull(task, None)  # deleted on the calendar: clear the time, keep the item
+            else:
+                await put(task, None)
+
+        for ev in theirs:
+            created = await tasks.create(Task(title=ev.title or "Untitled", **_times(ev, tz)))
+            result.items_changed = True
+            await provider.delete_event(ev.href, ev.etag)
+            result.changed += 1
+            await put(created, None)
+
+    account.synced_uids = sorted(mine)
+    account.synced_at = container.clock.now()
+    await uow.calendar_accounts.update(account)
+    if result.changed:
         _forget(account.id)
-    return changed
+    return result
 
 
-class CalendarPusher:
-    """Pushes each workspace's blocks a few seconds after a write, never on a timer."""
+async def ensure_slate_calendar(
+    container: Container, uow: UnitOfWork, account: CalendarAccount
+) -> str:
+    """The account's calendar named "Slate", made if it has none; returns its url."""
+    async with _http(container) as http:
+        provider = open_provider(container, http, account)
+        found = next((c for c in await provider.calendars() if c.name == SLATE_CALENDAR), None)
+        if found is None:
+            found = await provider.create_calendar(SLATE_CALENDAR)
+        account.calendars = await _discover(container, http, account)
+    if found.url not in {c["url"] for c in account.calendars}:
+        account.calendars.append(
+            {"url": found.url, "name": found.name, "color": found.color, "show": True}
+        )
+    return found.url
+
+
+@dataclass
+class _Watched:
+    account: CalendarAccount
+    url: str
+    tag: str | None
+
+
+class CalendarSync:
+    """Keeps each workspace's Slate calendar in sync with its items.
+
+    A sync runs a few seconds after a write, while the database is awake from it,
+    and when a check finds the calendar changed. Every 10 minutes, and when the
+    calendar view loads, the check asks the calendar server for its change tag,
+    using the account it keeps in memory from the last sync. Only a changed tag
+    opens the database, so a quiet calendar lets Neon sleep.
+    """
 
     def __init__(self, container: Container) -> None:
         self.c = container
         self._changed = asyncio.Event()
-        self._task: asyncio.Task | None = None
+        self._check_now = asyncio.Event()
+        self._tasks: list[asyncio.Task] = []
+        self._watched: dict[UUID, _Watched] = {}
 
     def wake(self) -> None:
+        """Sync soon: something was written."""
         self._changed.set()
 
+    def check(self) -> None:
+        """Ask the calendars for changes now instead of at the next 10-minute check."""
+        self._check_now.set()
+
     def start(self) -> None:
-        self._task = asyncio.create_task(self._watch())
+        self._tasks = [asyncio.create_task(self._watch()), asyncio.create_task(self._poll())]
+        self.wake()  # learn the accounts and tags while startup has the database awake
 
     async def stop(self) -> None:
-        if self._task:
-            self._task.cancel()
+        for task in self._tasks:
+            task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
-                await self._task
+                await task
 
     async def _watch(self) -> None:
         while True:
@@ -459,20 +588,65 @@ class CalendarPusher:
             await asyncio.sleep(PUSH_DELAY)
             self._changed.clear()
             try:
-                await self.push_all()
+                await self.sync_all()
             except Exception as e:  # the database did not answer: wait for the next write
-                log.warning("calendar_push_failed", error=type(e).__name__)
+                log.warning("calendar_sync_failed", error=type(e).__name__)
 
-    async def push_all(self) -> None:
+    async def _poll(self) -> None:
+        while True:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._check_now.wait(), POLL_SECONDS)
+            self._check_now.clear()
+            if await self.changed_remotely():
+                self.wake()
+
+    async def _tag(self, http: httpx.AsyncClient, w: _Watched) -> str | None:
+        provider = open_provider(self.c, http, w.account)
+        tag = await provider.change_tag(w.url)
+        if tag is None:  # no tag on this server: the events' own versions stand in
+            tz = ZoneInfo("UTC")
+            start = self.c.clock.now() - timedelta(days=2)
+            found = await provider.events(w.url, start, start + timedelta(days=PUSH_DAYS + 2), tz)
+            tag = str(hash(tuple(sorted((e.href, e.etag or "") for e in found))))
+        return tag
+
+    async def changed_remotely(self) -> bool:
+        """True when a watched calendar changed since the last sync. Reads no database."""
+        changed = False
+        async with _http(self.c) as http:
+            for w in list(self._watched.values()):
+                try:
+                    changed |= await self._tag(http, w) != w.tag
+                except CalendarError as e:
+                    log.warning("calendar_check_failed", error=e.message)
+        return changed
+
+    async def sync_all(self) -> None:
         async with self.c.uow_factory() as uow:
             workspaces = await uow.workspaces.list()
         for ws in workspaces:
             try:
                 async with self.c.uow_factory(ws.id) as uow:
-                    n = await push(self.c, uow)
-                if n:
-                    log.info("calendar_pushed", changed=n)
+                    result = await sync(self.c, uow)
+                    account = next(
+                        (a for a in await uow.calendar_accounts.list() if a.write_calendar_url),
+                        None,
+                    )
+                if result.changed or result.items_changed:
+                    log.info("calendar_synced", changed=result.changed)
+                if result.items_changed:
+                    self.c.on_write()  # reminders and agents see the items the calendar changed
+                await self._remember(ws.id, account)
             except CalendarError as e:
-                log.warning("calendar_push_failed", error=e.message)
+                log.warning("calendar_sync_failed", error=e.message)
             except Exception as e:
-                log.warning("calendar_push_failed", error=type(e).__name__)
+                log.warning("calendar_sync_failed", error=type(e).__name__)
+
+    async def _remember(self, workspace_id: UUID, account: CalendarAccount | None) -> None:
+        if account is None or account.write_calendar_url is None:
+            self._watched.pop(workspace_id, None)
+            return
+        w = _Watched(account, account.write_calendar_url, None)
+        async with _http(self.c) as http:
+            w.tag = await self._tag(http, w)
+        self._watched[workspace_id] = w
