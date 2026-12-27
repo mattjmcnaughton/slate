@@ -3,7 +3,8 @@
 ``parse_schedule`` reads a whole string as one schedule phrase with the grammar
 in ``grammar.py``. ``parse_quick_add`` finds the tokens in a line of free text:
 
-1. Sigils: ``#project``, ``@label``, ``p1``..``p4``, ``/status``.
+1. Sigils: ``#project``, ``@label``, ``p1``..``p4``, ``/status``, and a
+   duration: "for 45m", "for 1h30m", "for 1.5 hours".
 2. Schedule phrases anywhere in what is left. A phrase that could be ordinary
    title text ("sun", "12/3", "weekly") only counts at the end of the line.
    When several phrases qualify, the one at the end of the line wins, then one
@@ -66,6 +67,14 @@ _SIGIL = re.compile(
     re.IGNORECASE,
 )
 _PRIORITY = {"1": 1, "2": 2, "3": 3, "4": 0}
+# "for 45m", "for 1h30m", "for 1.5 hours", "for 90 min": how long an item takes.
+_DURATION = re.compile(
+    r"(?<!\S)for\s+(?:(?P<h>\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hours?)"
+    r"(?:\s*(?P<hm>\d{1,2})\s*(?:m|min|mins|minutes?))?"
+    r"|(?P<m>\d+)\s*(?:m|min|mins|minutes?))(?=[.,;:!?)]*(?:\s|$))",
+    re.IGNORECASE,
+)
+MAX_DURATION = 24 * 60
 _SPAN = {
     "day": lambda n: relativedelta(days=n),
     "week": lambda n: relativedelta(weeks=n),
@@ -200,7 +209,21 @@ class _Fields:
     unknown_labels: list[str] = field(default_factory=list)
     priority: int | None = None
     status: str | None = None
+    duration_minutes: int | None = None
     tokens: list[Token] = field(default_factory=list)
+
+
+def _read_duration(text: str, fields: _Fields) -> None:
+    """The last "for <length>" between 1 minute and a day; the others stay in the title."""
+    for m in reversed(list(_DURATION.finditer(text))):
+        if m.group("h"):
+            minutes = round(float(m.group("h")) * 60) + int(m.group("hm") or 0)
+        else:
+            minutes = int(m.group("m"))
+        if 0 < minutes <= MAX_DURATION:
+            fields.duration_minutes = minutes
+            fields.tokens.append(Token(TokenKind.DURATION, m.start(), m.end(), m.group(0)))
+            return
 
 
 def _read_sigils(text: str, ctx: ParseContext) -> _Fields:
@@ -245,6 +268,7 @@ def _read_sigils(text: str, ctx: ParseContext) -> _Fields:
             fields.priority = _PRIORITY[raw[1]]
             token_kind = TokenKind.PRIORITY
         fields.tokens.append(Token(token_kind, m.start(), m.end(), raw, unresolved))
+    _read_duration(text, fields)
     return fields
 
 
@@ -367,5 +391,6 @@ def parse_quick_add(text: str, ctx: ParseContext) -> QuickAddResult:
         unknown_labels=tuple(fields.unknown_labels),
         priority=fields.priority,
         status=fields.status,
+        duration_minutes=fields.duration_minutes,
         tokens=tuple(tokens),
     )

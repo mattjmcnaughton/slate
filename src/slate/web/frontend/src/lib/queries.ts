@@ -252,7 +252,13 @@ function invalidateTasks(qc: QueryClient, id?: string) {
 /** Fields that decide which lists an item is in, or the counts on projects. */
 const MEMBERSHIP = ["status", "project_id", "area_id", "parent_id", "kind", "assignee"] as const;
 /** Fields that decide where an item sits in the agenda or a list sorted by due date. */
-const DATES = ["due_date", "due_time", "due_string", "clear_recurrence"] as const;
+const DATES = [
+  "due_date",
+  "due_time",
+  "duration_minutes",
+  "due_string",
+  "clear_recurrence",
+] as const;
 
 /**
  * After an edit the server's record is already in every cache, so refetch only what the
@@ -287,6 +293,7 @@ const OPTIMISTIC_FIELDS = [
   "label_ids",
   "due_date",
   "due_time",
+  "duration_minutes",
 ] as const;
 
 // --- writes -----------------------------------------------------------------------------

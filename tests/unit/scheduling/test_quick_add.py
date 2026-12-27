@@ -429,3 +429,23 @@ def test_a_time_alone_rolls_to_tomorrow_once_it_has_passed() -> None:
 def test_empty_line() -> None:
     result = parse_quick_add("   ", ctx("sat"))
     assert (result.title, result.tokens, result.due) == ("", (), None)
+
+
+@pytest.mark.parametrize(
+    ("line", "title", "minutes"),
+    [
+        ("Write report tomorrow 2pm for 45m", "Write report", 45),
+        ("Deep work for 1h30m fri", "Deep work", 90),
+        ("Long run for 1.5 hours #home", "Long run", 90),
+        ("Call mom for 90 min.", "Call mom.", 90),
+        # Not a length, or not between a minute and a day: left in the title.
+        ("Pay for 2 items", "Pay for 2 items", None),
+        ("Wait for 0m", "Wait for 0m", None),
+        ("Fast for 25h", "Fast for 25h", None),
+        # Two lengths: the last one counts.
+        ("Read for 10m for 20m", "Read for 10m", 20),
+    ],
+)
+def test_for_a_length_sets_the_duration(line: str, title: str, minutes: int | None) -> None:
+    result = parse_quick_add(line, ctx("sat"))
+    assert (result.title, result.duration_minutes) == (title, minutes)

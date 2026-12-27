@@ -302,6 +302,7 @@ class TaskRow(OwnedMixin, Base):
     parent_id: Mapped[UUID | None] = mapped_column(Uuid)
     due_date: Mapped[date | None] = mapped_column(Date)
     due_time: Mapped[time | None] = mapped_column(Time)
+    duration_minutes: Mapped[int | None] = mapped_column(Integer)
     recurrence_rrule: Mapped[str | None] = mapped_column(String(500))
     recurrence_mode: Mapped[str | None] = mapped_column(String(32))
     recurrence_dtstart: Mapped[date | None] = mapped_column(Date)

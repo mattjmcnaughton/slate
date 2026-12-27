@@ -91,6 +91,7 @@ class TaskRow(Out):
     label_ids: list[UUID]
     due_date: date | None
     due_time: time | None
+    duration_minutes: int | None = None
     repeat: Untrusted | None = None
     parent_key: str | None = None
     assignee: str | None = Field(
@@ -228,6 +229,13 @@ class TaskFields(In):
     due_date: date | None = None
     due_time: time | None = None
     clear_due: bool = Field(default=False, description="Remove the due date.")
+    duration_minutes: int | None = Field(
+        default=None,
+        ge=0,
+        le=1440,
+        description="How long it takes, in minutes; 0 removes it. With a due time the item "
+        "is a block on the calendar from that time, so to schedule work give it both.",
+    )
     repeat_string: str | None = Field(
         default=None, description="Repeat rule in words, such as 'every weekday at 9am'."
     )

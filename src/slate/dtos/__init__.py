@@ -294,6 +294,9 @@ class TaskIn(Model):
     label_ids: list[UUID] = []
     due_date: date | None = None
     due_time: time | None = None
+    duration_minutes: int | None = Field(
+        default=None, ge=1, le=1440, description="How long it takes, in minutes."
+    )
     due_string: str | None = Field(
         default=None,
         description="Natural-language date or repeat, such as 'next fri 5pm' or 'every weekday'. "
@@ -313,7 +316,7 @@ class TaskPatch(Model):
         default=None,
         pattern=KIND_KEY,
         description="An item type key. Moving to a non-actionable type clears the due date, "
-        "repeat, and priority.",
+        "duration, repeat, and priority.",
     )
     status: TaskStatus | None = None
     priority: int | None = Field(default=None, ge=0, le=4)
@@ -323,6 +326,9 @@ class TaskPatch(Model):
     label_ids: list[UUID] | None = None
     due_date: date | None = None
     due_time: time | None = None
+    duration_minutes: int | None = Field(
+        default=None, ge=1, le=1440, description="How long it takes, in minutes; null clears it."
+    )
     due_string: str | None = Field(
         default=None,
         description="Natural-language date or repeat. A date moves only this run of a "
@@ -360,6 +366,7 @@ class TaskOut(Model):
     label_ids: list[UUID]
     due_date: date | None
     due_time: time | None
+    duration_minutes: int | None = None
     recurrence: RecurrenceOut | None
     completed_runs: int
     completed_at: datetime | None
@@ -438,6 +445,7 @@ class ParseOut(Model):
     title: str
     due_date: date | None
     due_time: time | None
+    duration_minutes: int | None = None
     recurrence: RecurrenceOut | None
     area_id: UUID | None
     project_id: UUID | None

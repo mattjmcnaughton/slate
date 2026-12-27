@@ -160,7 +160,12 @@ function demo(): Db {
     return next.toISOString().slice(0, 10);
   })();
   const tasks: Task[] = [
-    task(1, "Call the dentist to reschedule", { due_date: d(0), priority: 2, label_ids: [lid(2)] }),
+    task(1, "Call the dentist to reschedule", {
+      due_date: d(0),
+      priority: 2,
+      label_ids: [lid(2)],
+      duration_minutes: 15,
+    }),
     task(2, "Return library books", { due_date: d(-2), label_ids: [lid(1)] }),
     task(3, "Look into a standing desk", { description: "Budget around $500." }),
     task(4, "Buy birthday card for Sam", { due_date: d(3), label_ids: [lid(1), lid(4)] }),
@@ -180,6 +185,7 @@ function demo(): Db {
       kind: "habit",
       area_id: aid(1),
       due_date: d(1),
+      duration_minutes: 10,
       recurrence: rec("FREQ=DAILY;INTERVAL=3", "every! 3 days"),
     }),
     task(8, "Stretch", {
@@ -187,6 +193,7 @@ function demo(): Db {
       area_id: aid(2),
       due_date: d(0),
       due_time: "07:00:00",
+      duration_minutes: 15,
       recurrence: rec("FREQ=DAILY", "every day", "07:00:00"),
       completed_runs: 40,
       streak: { current: 12, best: 21 },
@@ -224,7 +231,12 @@ function demo(): Db {
       label_ids: [lid(4)],
       assignee: matt,
     }),
-    task(13, "Buy paint and rollers", { project_id: pid(1), due_date: d(-1), label_ids: [lid(1)] }),
+    task(13, "Buy paint and rollers", {
+      project_id: pid(1),
+      due_date: d(-1),
+      label_ids: [lid(1)],
+      duration_minutes: 45,
+    }),
     task(14, "Paint the walls", { project_id: pid(1), due_date: d(6) }),
     task(15, "Swap the faucet", { project_id: pid(1), status: "backlog" }),
     task(16, "Get a plumber quote", {
@@ -259,6 +271,8 @@ function demo(): Db {
       status: "in_progress",
       priority: 1,
       due_date: d(1),
+      due_time: "09:30:00",
+      duration_minutes: 120,
       label_ids: [lid(3)],
       comment_count: 1,
       assignee: matt,
@@ -276,7 +290,20 @@ function demo(): Db {
       project_id: pid(3),
       due_date: d(0),
       due_time: "14:30:00",
+      duration_minutes: 30,
       label_ids: [lid(2)],
+    }),
+    // Spike: a time block and a deadline with a time but no length.
+    task(52, "Outline the offsite sessions", {
+      project_id: pid(3),
+      due_date: d(0),
+      due_time: "10:00:00",
+      duration_minutes: 90,
+    }),
+    task(53, "Submit the expense report", {
+      area_id: aid(3),
+      due_date: d(0),
+      due_time: "17:00:00",
     }),
     // Agents work their own queue over MCP (see Settings → Agents).
     task(29, "Natural-language parser", {
@@ -320,6 +347,7 @@ function demo(): Db {
       area_id: aid(2),
       due_date: d(0),
       due_time: "20:00:00",
+      duration_minutes: 45,
       recurrence: rec("FREQ=DAILY", "every day", "20:00:00"),
       completed_runs: 31,
     }),

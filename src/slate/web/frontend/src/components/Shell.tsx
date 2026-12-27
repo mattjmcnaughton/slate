@@ -55,6 +55,7 @@ export function useGlobalKeys(extra?: () => Binding[]) {
       { keys: "?", when: free, run: () => ui().setShortcuts(true) },
       { keys: "g t", when: free, run: go("/today") },
       { keys: "g u", when: free, run: go("/upcoming") },
+      { keys: "g c", when: free, run: go("/calendar") },
       { keys: "g i", when: free, run: go("/inbox") },
       { keys: "g a", when: free, run: go("/all") },
       { keys: "g p", when: free, run: go("/projects") },

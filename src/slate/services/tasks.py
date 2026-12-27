@@ -20,6 +20,7 @@ from slate.domain import (
 )
 from slate.repositories.base import NotFoundError
 from slate.scheduling import (
+    MAX_DURATION,
     EntityRef,
     ParseContext,
     QuickAddResult,
@@ -155,6 +156,7 @@ TRACKED = (
     "parent_id",
     "due_date",
     "due_time",
+    "duration_minutes",
     "recurrence",
     "label_ids",
     "assignee_user_id",
@@ -253,10 +255,14 @@ class TaskService:
         item_type = await self.uow.item_types.get_by_key(t.kind)
         if item_type is None:
             raise ValidationError(f"Unknown type {t.kind}")
-        if not item_type.actionable and (t.due_date or t.due_time or t.recurrence or t.priority):
+        if not item_type.actionable and (
+            t.due_date or t.due_time or t.duration_minutes or t.recurrence or t.priority
+        ):
             raise ValidationError(
-                f"A {item_type.name.lower()} has no due date, repeat, or priority"
+                f"A {item_type.name.lower()} has no due date, duration, repeat, or priority"
             )
+        if t.duration_minutes is not None and not 1 <= t.duration_minutes <= MAX_DURATION:
+            raise ValidationError("Duration must be 1 to 1440 minutes")
         if t.project_id is not None:
             project = await self.uow.projects.get(t.project_id)
             if project is None:
@@ -350,6 +356,7 @@ class TaskService:
                 for field, empty in (
                     ("due_date", None),
                     ("due_time", None),
+                    ("duration_minutes", None),
                     ("recurrence", None),
                     ("priority", 0),
                 ):

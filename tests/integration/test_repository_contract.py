@@ -107,7 +107,13 @@ async def _seed(uow):
     )
     t["c"] = await uow.tasks.add(Task(title="Inbox idea"))
     t["d"] = await uow.tasks.add(
-        Task(title="Write report", area_id=work.id, priority=1, due_date=date(2026, 11, 22))
+        Task(
+            title="Write report",
+            area_id=work.id,
+            priority=1,
+            due_date=date(2026, 11, 22),
+            duration_minutes=90,
+        )
     )
     t["e"] = await uow.tasks.add(
         Task(title="Old thing", status=TaskStatus.DONE, project_id=kitchen.id)
@@ -130,6 +136,7 @@ async def test_round_trip_and_filters(uow_factory):
     async with uow_factory() as uow:
         got = await uow.tasks.get(t["b"].id)
         assert got.recurrence == t["b"].recurrence
+        assert [x.duration_minutes for x in await uow.tasks.list(TaskFilter(q="report"))] == [90]
         # Tasks are numbered per workspace in creation order: SLT-1, SLT-2, ...
         assert [t[k].number for k in "abcdef"] == [1, 2, 3, 4, 5, 6]
         assert (await uow.tasks.get_by_number(2)).id == t["b"].id

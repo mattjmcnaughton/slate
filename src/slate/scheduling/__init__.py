@@ -7,7 +7,7 @@ The public API is re-exported here; the rest of the app imports only from
 ``slate.scheduling``.
 """
 
-from slate.scheduling.parser import parse_quick_add, parse_schedule
+from slate.scheduling.parser import MAX_DURATION, parse_quick_add, parse_schedule
 from slate.scheduling.recurrence import (
     describe,
     first_on_or_after,
@@ -28,6 +28,7 @@ from slate.scheduling.types import (
 )
 
 __all__ = [
+    "MAX_DURATION",
     "Due",
     "EntityRef",
     "ParseContext",

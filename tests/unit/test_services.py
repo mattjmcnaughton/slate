@@ -106,13 +106,37 @@ async def test_notes_have_no_schedule_and_a_task_becoming_a_note_drops_it(svc):
         await svc.create(Task(title="Idea", kind="note", due_date=date(2026, 12, 1)))
     with pytest.raises(ValidationError):
         await svc.create(Task(title="Idea", kind="ideas"))
+    with pytest.raises(ValidationError):
+        await svc.create(Task(title="Idea", kind="note", duration_minutes=30))
     t = await svc.create(
-        Task(title="Try zettelkasten", priority=2, due_date=date(2026, 12, 1), recurrence=DAILY)
+        Task(
+            title="Try zettelkasten",
+            priority=2,
+            due_date=date(2026, 12, 1),
+            duration_minutes=45,
+            recurrence=DAILY,
+        )
     )
     note = await svc.update(t.id, {"kind": "note"})
-    assert (note.kind, note.due_date, note.recurrence, note.priority) == ("note", None, None, 0)
+    assert (note.kind, note.due_date, note.duration_minutes, note.recurrence, note.priority) == (
+        "note",
+        None,
+        None,
+        None,
+        0,
+    )
     with pytest.raises(ValidationError):
         await svc.update(t.id, {"priority": 1})
+
+
+async def test_a_duration_is_one_minute_to_a_day_and_survives_completing_a_run(svc):
+    for bad in (0, 1441):
+        with pytest.raises(ValidationError):
+            await svc.create(Task(title="Stretch", duration_minutes=bad))
+    t = await svc.create(Task(title="Stretch", duration_minutes=15, recurrence=DAILY))
+    done = await svc.complete(t.id)
+    assert (done.due_date, done.duration_minutes) == (date(2026, 11, 22), 15)
+    assert (await svc.update(t.id, {"duration_minutes": None})).duration_minutes is None
 
 
 async def test_an_item_has_at_most_one_assignee_and_assigning_is_logged(svc):

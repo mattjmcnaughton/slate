@@ -86,6 +86,19 @@ export function formatTime(t: string | null | undefined): string {
   return m ? `${hour}:${String(m).padStart(2, "0")}${suffix}` : `${hour}${suffix}`;
 }
 
+/** 90 -> "1h 30m", 45 -> "45m", 120 -> "2h". */
+export function formatDuration(m: number): string {
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return h && r ? `${h}h ${r}m` : h ? `${h}h` : `${r}m`;
+}
+
+/** The wall-clock time `minutes` after "HH:MM[:SS]", as "HH:MM", wrapping past midnight. */
+export function addMinutes(t: string, minutes: number): string {
+  const m = (Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) + minutes) % (24 * 60);
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
 export type DueTone = "overdue" | "today" | "soon" | "later";
 
 export function dueTone(iso: string, today: string): DueTone {

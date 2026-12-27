@@ -55,6 +55,7 @@ class TokenKind(StrEnum):
     LABEL = "label"  # "@errand"
     PRIORITY = "priority"  # "p1"
     STATUS = "status"  # "/doing"
+    DURATION = "duration"  # "for 45m"
 
 
 @dataclass(frozen=True)
@@ -118,6 +119,7 @@ class QuickAddResult:
     Todoist; "low" has no shortcut. ``status`` is one of the task status values
     ("backlog", "todo", "in_progress", "done", "canceled") or None.
     ``unknown_project`` holds the name from an unresolved "#name".
+    ``duration_minutes`` comes from "for 45m", "for 1h30m", or "for 2 hours".
     """
 
     title: str
@@ -130,4 +132,5 @@ class QuickAddResult:
     unknown_labels: tuple[str, ...] = ()
     priority: int | None = None
     status: str | None = None
+    duration_minutes: int | None = None
     tokens: tuple[Token, ...] = field(default_factory=tuple)

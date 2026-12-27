@@ -26,6 +26,8 @@ export function prefetchPath(qc: QueryClient, path: string) {
       return qc.prefetchQuery(agendaQuery(qc));
     case "upcoming":
       return qc.prefetchQuery(agendaQuery(qc, 21));
+    case "calendar":
+      return qc.prefetchQuery(agendaQuery(qc, 7));
     case "inbox":
       return qc.prefetchQuery(tasksQuery(LISTS.inbox));
     case "all":

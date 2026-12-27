@@ -200,6 +200,24 @@ def test_task_lifecycle_by_key(client):
     ).json()
     assert cleared["recurrence"] is None and cleared["due_date"] is None
 
+    # A duration comes from quick-add's "for 45m" and clears with null.
+    block = client.post(
+        "/api/tasks/quick-add", json={"text": "Deep work tomorrow 9am for 1h30m"}, headers=agent
+    ).json()
+    assert (block["title"], block["due_time"], block["duration_minutes"]) == (
+        "Deep work",
+        "09:00:00",
+        90,
+    )
+    too_long = {"duration_minutes": 2000}
+    assert (
+        client.patch(f"/api/tasks/{block['key']}", json=too_long, headers=agent).status_code == 422
+    )
+    unset = client.patch(
+        f"/api/tasks/{block['key']}", json={"duration_minutes": None}, headers=agent
+    ).json()
+    assert unset["duration_minutes"] is None and unset["due_time"] == "09:00:00"
+
     client.post(f"/api/tasks/{t['id']}/comments", json={"body": "hi"}, headers=agent)
     kinds = [a["kind"] for a in client.get(f"/api/tasks/{t['id']}/activity", headers=agent).json()]
     assert kinds[:2] == ["created", "completed_run"] and "commented" in kinds

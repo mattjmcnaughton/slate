@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useTaskActions } from "../lib/actions";
 import { describeActivity } from "../lib/activity";
 import type { Activity, Comment, Task, TaskLink } from "../lib/api";
-import { formatDue, formatRelative, formatTime } from "../lib/dates";
+import { addMinutes, formatDue, formatDuration, formatRelative, formatTime } from "../lib/dates";
 import { keyLabels } from "../lib/keys";
 import {
   useActivity,
@@ -385,6 +385,35 @@ function Properties({ task }: { task: Task }) {
               <span className="text-ink3">No date</span>
             )}
           </PropButton>
+        </PropRow>
+      )}
+      {actionable && (
+        <PropRow label="Duration">
+          <select
+            aria-label="Duration"
+            value={task.duration_minutes ?? ""}
+            onChange={(e) =>
+              patch.mutate({
+                id: task.id,
+                patch: { duration_minutes: e.target.value ? Number(e.target.value) : null },
+              })
+            }
+            className={`-ml-1.5 h-11 rounded-md bg-transparent px-1.5 text-ui outline-none hover:bg-hover desk:h-8 ${
+              task.duration_minutes ? "text-ink" : "text-ink3"
+            }`}
+          >
+            <option value="">None</option>
+            {[5, 10, 15, 30, 45, 60, 90, 120, 180, 240].map((m) => (
+              <option key={m} value={m}>
+                {formatDuration(m)}
+              </option>
+            ))}
+          </select>
+          {task.duration_minutes && task.due_time && (
+            <span className="text-meta text-ink3">
+              until {formatTime(addMinutes(task.due_time, task.duration_minutes))}
+            </span>
+          )}
         </PropRow>
       )}
       {actionable && (

@@ -1,5 +1,5 @@
 import type { Activity, TaskStatus } from "./api";
-import { formatShort, formatTime } from "./dates";
+import { formatDuration, formatShort, formatTime } from "./dates";
 import type { Lookups } from "./queries";
 
 const STATUS: Record<string, string> = {
@@ -31,6 +31,8 @@ function value(field: string, v: unknown, lookups: Lookups): string | null {
       return formatShort(s);
     case "due_time":
       return formatTime(s);
+    case "duration_minutes":
+      return formatDuration(Number(s));
     case "label_ids":
       return Array.isArray(v)
         ? v.map((id) => lookups.labels.get(String(id))?.name ?? `#${id}`).join(", ") || null
@@ -50,6 +52,7 @@ const FIELD: Record<string, string> = {
   parent_id: "parent",
   due_date: "due date",
   due_time: "due time",
+  duration_minutes: "duration",
   recurrence: "repeat",
   label_ids: "labels",
 };

@@ -648,6 +648,7 @@ async def quick_add(body: QuickAddIn, svc: ServiceDep) -> TaskOut:
         label_ids=label_ids,
         due_date=r.due.date if r.due else None,
         due_time=r.due.time if r.due else None,
+        duration_minutes=r.duration_minutes,
         recurrence=r.recurrence,
     )
     return await present_task(svc, await _not_found(svc.create, task))
@@ -671,7 +672,7 @@ async def get_task(ref: str, svc: ServiceDep) -> TaskOut:
 )
 async def patch_task(ref: str, body: TaskPatch, svc: ServiceDep) -> TaskOut:
     sent = body.model_fields_set - {"due_string", "clear_recurrence", "assignee"}
-    nullable = {"project_id", "area_id", "parent_id", "due_date", "due_time"}
+    nullable = {"project_id", "area_id", "parent_id", "due_date", "due_time", "duration_minutes"}
     changes: dict[str, Any] = {}
     for k in sent:
         v = getattr(body, k)
@@ -831,6 +832,7 @@ async def parse(body: ParseIn, svc: ServiceDep) -> ParseOut:
         title=r.title,
         due_date=r.due.date if r.due else None,
         due_time=r.due.time if r.due else None,
+        duration_minutes=r.duration_minutes,
         recurrence=_rec(r.recurrence),
         area_id=r.area_id,
         project_id=r.project_id,

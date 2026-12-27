@@ -19,6 +19,7 @@ import {
 import { useDesk } from "../stores/desk";
 import { useTheme } from "../stores/theme";
 import { anyLayerOpen, useUI } from "../stores/ui";
+import { CalendarPanel } from "./Calendar";
 import { Composer, composer } from "./Composer";
 import { Conversation, useConversation } from "./Conversation";
 import { TypeGlyph, isBuiltin, plural, typeIcon } from "./ItemType";
@@ -45,6 +46,7 @@ import { TaskDetail } from "./TaskDetail";
 import {
   Dot,
   IconAll,
+  IconCalendar,
   IconColumns,
   IconInbox,
   IconMoon,
@@ -70,6 +72,8 @@ export function panelOf(path: string): { title: string; node: React.ReactNode } 
       return { title: "Today", node: <TodayPanel /> };
     case "upcoming":
       return { title: "Upcoming", node: <UpcomingPanel /> };
+    case "calendar":
+      return { title: "Calendar", node: <CalendarPanel /> };
     case "inbox":
       return { title: "Inbox", node: <InboxPanel /> };
     case "all":
@@ -206,6 +210,7 @@ function Rail() {
         <div className="mt-3">
           <RailItem to="/today" icon={<IconToday />} label="Today" count={todayCount} keys="g t" />
           <RailItem to="/upcoming" icon={<IconUpcoming />} label="Upcoming" keys="g u" />
+          <RailItem to="/calendar" icon={<IconCalendar />} label="Calendar" keys="g c" />
           <RailItem
             to="/inbox"
             icon={<IconInbox />}
@@ -532,6 +537,7 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
       >
         <div className="mx-auto mb-1 h-1 w-9 rounded-full bg-line2" />
         {item("/upcoming", <IconUpcoming size={18} />, "Upcoming")}
+        {item("/calendar", <IconCalendar size={18} />, "Calendar")}
         {item("/all", <IconAll size={18} />, "All items")}
         {item("/notes", <IconNote size={18} />, "Notes")}
         {item("/projects", <IconProjects size={18} />, "Projects")}

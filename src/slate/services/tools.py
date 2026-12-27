@@ -106,6 +106,7 @@ def task_row(task: Task, numbers: dict[UUID, int] | None = None) -> t.TaskRow:
         label_ids=list(task.label_ids),
         due_date=task.due_date,
         due_time=task.due_time,
+        duration_minutes=task.duration_minutes,
         repeat=task.recurrence.text if task.recurrence else None,
         parent_key=task_key(parent) if parent else None,
         assignee=assignee_ref(task),
@@ -345,6 +346,7 @@ async def _save_one(svc: TaskService, f: t.TaskFields) -> Task:
                 parent_id=parent_id,
                 due_date=None if f.clear_due else f.due_date,
                 due_time=None if f.clear_due else f.due_time,
+                duration_minutes=f.duration_minutes or None,
                 recurrence=recurrence,
                 **_assignee_fields(f.assignee or "none"),
                 source_note_id=f.source_note_id,
@@ -371,6 +373,8 @@ async def _save_one(svc: TaskService, f: t.TaskFields) -> Task:
         changes["due_time"] = f.due_time
     if f.clear_due:
         changes["due_date"] = changes["due_time"] = None
+    if "duration_minutes" in sent:
+        changes["duration_minutes"] = f.duration_minutes or None
     if recurrence is not None:
         changes["recurrence"] = recurrence
     if "assignee" in sent:
@@ -650,7 +654,8 @@ CATALOG: tuple[CatalogTool, ...] = (
         "write",
         "Create or update one or many tasks in one call (omit ref to create). Use due_string "
         "and repeat_string for dates in words; never compute dates yourself. A missing date "
-        "stays empty: never default it to today. assignee gives the item to 'me' (you), "
+        "stays empty: never default it to today. duration_minutes is how long it takes; with "
+        "a due time the item is a block on the calendar. assignee gives the item to 'me' (you), "
         "'owner' (the person), or an agent by id or name; 'none' unassigns.",
         t.SaveTasks,
         save_tasks,

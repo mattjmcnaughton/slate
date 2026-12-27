@@ -181,6 +181,8 @@ class Task:
     parent_id: UUID | None = None
     due_date: date | None = None
     due_time: time | None = None
+    # How long it takes. With a due time it is a block on the calendar from that time.
+    duration_minutes: int | None = None
     recurrence: Recurrence | None = None
     completed_runs: int = 0
     completed_at: datetime | None = None

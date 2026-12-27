@@ -111,9 +111,16 @@ def test_suggest_mode_pends_and_only_a_browser_applies_once(client):
 def test_apply_mode_runs_writes_but_deletes_still_pend(client):
     key = _key(client, "mcp")
     _set(client, mode="apply")
-    made = call(client, key, "save_tasks", {"tasks": [{"title": "Call Sam"}]})
-    assert made["outcome"] == "applied"
+    made = call(
+        client, key, "save_tasks", {"tasks": [{"title": "Call Sam", "duration_minutes": 20}]}
+    )
+    assert made["outcome"] == "applied" and made["tasks"][0]["duration_minutes"] == 20
     ref = made["tasks"][0]["key"]
+    # 0 removes a duration; leaving it out keeps it.
+    kept = call(client, key, "save_tasks", {"tasks": [{"ref": ref, "priority": 2}]})
+    assert kept["tasks"][0]["duration_minutes"] == 20
+    gone = call(client, key, "save_tasks", {"tasks": [{"ref": ref, "duration_minutes": 0}]})
+    assert gone["tasks"][0]["duration_minutes"] is None
     assert call(client, key, "complete_task", {"ref": ref})["tasks"][0]["status"] == "done"
     assert call(client, key, "delete_task", {"ref": ref})["outcome"] == "pending"
     assert "Call Sam" in _tasks(client)

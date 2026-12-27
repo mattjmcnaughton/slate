@@ -195,6 +195,14 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
         run: go("/upcoming"),
       },
       {
+        id: "calendar",
+        group: "Go to",
+        label: "Calendar",
+        icon: <IconCalendar size={14} />,
+        keys: "g c",
+        run: go("/calendar"),
+      },
+      {
         id: "inbox",
         group: "Go to",
         label: "Inbox",

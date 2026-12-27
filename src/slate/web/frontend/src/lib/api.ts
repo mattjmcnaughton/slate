@@ -141,6 +141,8 @@ export interface Task {
   label_ids: string[];
   due_date: string | null;
   due_time: string | null;
+  /** Spike: how long it takes, in minutes. With a due time it is a block on the calendar. */
+  duration_minutes?: number | null;
   recurrence: Recurrence | null;
   completed_runs: number;
   completed_at: string | null;
@@ -193,6 +195,7 @@ export interface TaskPatch {
   due_date?: string | null;
   due_time?: string | null;
   due_string?: string;
+  duration_minutes?: number | null;
   clear_recurrence?: boolean;
   /** null unassigns. */
   assignee?: AssigneeRef | null;
