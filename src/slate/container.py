@@ -45,10 +45,7 @@ class Container:
     # Fernet key; "" turns AI off. agent_model "stub" is the deterministic test model.
     model_key_secret: str = field(default="", repr=False)
     agent_model: str = ""
-    agent_daily_message_cap: int = 200
-    # Background agents (services/background.py): model calls per workspace per day,
-    # and how long after the last write they run.
-    background_daily_cap: int = 40
+    # Background agents (services/background.py): how long after the last write they run.
     background_debounce: float = 20.0
     # Where the provider sends the browser after sign-out; must be one of its
     # Allowed Logout URLs. "" means this request's own base URL.
@@ -109,8 +106,6 @@ def build_container(settings: Settings) -> Container:
     agent: dict[str, Any] = {
         "model_key_secret": settings.model_key_encryption_key,
         "agent_model": settings.agent_model,
-        "agent_daily_message_cap": settings.agent_daily_message_cap,
-        "background_daily_cap": settings.agent_background_daily_cap,
         "push_sender": make_sender(settings.vapid_private_key, settings.public_url),
     }
     if settings.slate_auth == "dev":

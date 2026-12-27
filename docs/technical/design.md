@@ -218,8 +218,8 @@ them later with the assistant or an MCP client, and items added after that are
 handled as usual. On-save runs wait until writes stop for `background_debounce`,
 so a copy is one run.
 
-Model agents are capped at `AGENT_BACKGROUND_DAILY_CAP` calls per workspace per
-day each, run on the workspace owner's own AI key, and are off until they save one.
+Model agents run on the workspace owner's own AI key, and are off until they save
+one. Spend limits live on that key, so Slate does not count calls.
 
 Each agent has a switch (`enabled`, on by default, in the same workspace
 `background_agents` JSON). An agent that is off never runs: not after a save, not at

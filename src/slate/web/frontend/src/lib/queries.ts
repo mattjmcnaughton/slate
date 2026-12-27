@@ -838,8 +838,6 @@ function ranMessage(r: AgentRun): string {
       return "This agent is off. Turn it on in Settings to run it.";
     case "no_key":
       return "This agent needs your AI key. Add it at the top of this page.";
-    case "cap":
-      return "This agent has used today's model calls. It runs again tomorrow.";
     case "failed":
       return "Your AI provider did not answer. Check the key and the model name.";
     case "bulk":

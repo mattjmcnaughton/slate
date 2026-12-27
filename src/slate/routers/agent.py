@@ -48,7 +48,6 @@ class AgentSettingsOut(BaseModel):
     )
     instructions: str = Field(description="AGENT.md: standing instructions for the assistant.")
     provider: str = Field(description="Where messages are sent: the owner's own key, or none.")
-    daily_message_cap: int
     has_model_key: bool = Field(
         default=False, description="The owner saved an AI key; without one AI features are off."
     )
@@ -148,7 +147,6 @@ async def get_agent_settings(user: BrowserUserDep, container: ContainerDep) -> A
         mode=s.agent_mode,
         instructions=s.agent_instructions,
         provider=provider_label(config, stub=container.agent_model.strip() == STUB),
-        daily_message_cap=container.agent_daily_message_cap,
         has_model_key=config is not None,
     )
 
@@ -350,7 +348,7 @@ class _Stream(StreamingResponse):
         },
         409: {"description": "Assistant off, or a reply is already in progress"},
         422: {"description": "Empty message, or an image was rejected"},
-        429: {"description": "Daily cap reached, or the assistant is busy"},
+        429: {"description": "The assistant is busy"},
         503: {"description": "The assistant is not configured"},
     },
     summary="Send a message to the assistant",
@@ -407,7 +405,7 @@ class BackgroundAgentOut(BaseModel):
         description="save: shortly after you change items. schedule: once a day at hour."
     )
     hour: int = Field(description="Hour of the day (0-23, workspace time zone) for schedule.")
-    budget: dict[str, int] = Field(description="Model calls today: {used, cap}.")
+    uses_model: bool = Field(description="It sends what it reads to the owner's AI provider.")
     last_run_at: str | None
 
 
@@ -467,10 +465,10 @@ async def patch_background_agent(
 class AgentRunOut(BaseModel):
     proposed: int
     applied: int
-    skipped: Literal["off", "no_key", "cap", "failed", "bulk"] | None = Field(
+    skipped: Literal["off", "no_key", "failed", "bulk"] | None = Field(
         default=None,
-        description="Why it did not look: it is off, no AI key, the day's model calls are spent, "
-        "the provider did not answer, or the new items were a bulk add.",
+        description="Why it did not look: it is off, no AI key, the provider did not answer, "
+        "or the new items were a bulk add.",
     )
 
 

@@ -1,9 +1,8 @@
 """Sidebar assistant turns: admit, stream, settle.
 
-``admit`` checks everything before the first byte: the assistant is on, the
-daily cap, one reply per user at a time, and the process-wide reply limit. It
-stores the owner's message at once, so the daily cap counts attempts and a
-failing turn cannot be retried around it. ``stream`` runs the agent with the
+``admit`` checks everything before the first byte: the assistant is on, one
+reply per user at a time, and the process-wide reply limit. It stores the
+owner's message at once. ``stream`` runs the agent with the
 model injected and yields SSE frames; each tool call opens its own short unit
 of work. ``settle`` stores the reply.
 
@@ -147,21 +146,11 @@ class AgentTurns:
     async def _admit(
         self, user: User, content: str, images: list[bytes], screen: str | None
     ) -> Turn:
-        now = self.c.clock.now()
         async with self.c.uow_factory(user.workspace_id) as uow:
             settings = await uow.settings.get()
             if not settings.agent_enabled:
                 raise AgentError("agent_disabled", "Turn on the assistant in Settings.", 409)
             messages = await self._expire(uow, user)
-            sent = sum(
-                1
-                for m in messages
-                if m.role == "owner" and m.created_at and m.created_at >= now - timedelta(days=1)
-            )
-            if sent >= self.c.agent_daily_message_cap:
-                raise AgentError(
-                    "daily_cap_reached", "The daily message limit is reached. Try tomorrow.", 429
-                )
             await uow.agent_messages.add(
                 AgentMessage(
                     user_id=user.id, role="owner", content=content, image_count=len(images)

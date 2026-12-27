@@ -531,20 +531,6 @@ function RulesTab() {
   );
 }
 
-function Budget({ used, cap }: { used: number; cap: number }) {
-  return (
-    <span className="flex items-center gap-2">
-      <span className="relative h-1 w-16 overflow-hidden rounded-full bg-line">
-        <span
-          className="absolute inset-y-0 left-0 rounded-full bg-ink2"
-          style={{ width: `${Math.min(100, (used / Math.max(1, cap)) * 100)}%` }}
-        />
-      </span>
-      {used} of {cap} model calls today
-    </span>
-  );
-}
-
 const HOURS = [...Array(24).keys()];
 const hourLabel = (h: number) => (h === 12 ? "noon" : `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`);
 
@@ -603,7 +589,7 @@ function AgentsTab() {
   const run = useRunAgent();
   const go = useGo();
   // A background agent that is on and uses the model reads what is saved, chat or no chat.
-  const reading = agents.data?.some((a) => a.enabled && a.budget.cap > 0) ?? true;
+  const reading = agents.data?.some((a) => a.enabled && a.uses_model) ?? true;
   return (
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-panel">
       <div className="mx-auto max-w-[760px] px-5 pb-16 pt-6 desk:px-8 desk:pt-7">
@@ -675,11 +661,7 @@ function AgentsTab() {
                     ? "Suggests changes in the conversation and waits. Nothing changes until you apply it."
                     : "Applies changes at once. Deletes still wait for you."}
           </p>
-          {s && (
-            <p className="mt-2 text-meta text-ink3">
-              When you send a message. Up to {s.daily_message_cap} messages a day.
-            </p>
-          )}
+          {s && <p className="mt-2 text-meta text-ink3">When you send a message.</p>}
         </section>
 
         {agents.data?.map((a) => (
@@ -709,7 +691,7 @@ function AgentsTab() {
               className={`mt-2.5 max-w-[62ch] font-serif text-body leading-[22px] text-ink2 ${a.enabled ? "min-h-[40px]" : ""}`}
             >
               {!a.enabled
-                ? a.budget.cap > 0
+                ? a.uses_model
                   ? "Off. It does not run, and sends nothing you save to your AI provider."
                   : "Off. It does not run."
                 : modeDoes(a.mode)}
@@ -720,11 +702,7 @@ function AgentsTab() {
             <div
               className={`mt-2 flex-wrap items-center gap-x-5 gap-y-1 text-meta text-ink3 ${a.enabled ? "flex" : "hidden"}`}
             >
-              {a.budget.cap > 0 ? (
-                <Budget used={a.budget.used} cap={a.budget.cap} />
-              ) : (
-                <span>No model calls</span>
-              )}
+              {!a.uses_model && <span>No model calls</span>}
               {a.last_run_at && <span>Last ran {formatRelative(a.last_run_at)}</span>}
               <button
                 type="button"

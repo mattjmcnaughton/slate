@@ -514,7 +514,7 @@ function demo(): Db {
     activity,
     ...assistantData(),
     itemTypes: ITEM_TYPES.map((t) => ({ ...t })),
-    agents: AGENTS.map((a) => ({ ...a, budget: { ...a.budget } })),
+    agents: AGENTS.map((a) => ({ ...a })),
     mcpAgents: MCP_AGENTS(),
     seq: 1000,
   };
@@ -824,7 +824,7 @@ const emptyDb = (): Db => ({
   apiKeys: [],
   mcpAgents: [],
   itemTypes: ITEM_TYPES.slice(0, 2).map((t) => ({ ...t })),
-  agents: AGENTS.map((a) => ({ ...a, budget: { used: 0, cap: a.budget.cap } })),
+  agents: AGENTS.map((a) => ({ ...a })),
   seq: 1,
 });
 
@@ -876,7 +876,6 @@ export function resetMockApi(s: Scenario) {
     mode: "suggest",
     instructions: s === "empty" ? "" : howIWork,
     provider: "OpenRouter (zero data retention)",
-    daily_message_cap: 200,
   };
   setModelKey(SAVED_KEY);
   if (s === "empty") {
@@ -1684,7 +1683,7 @@ export const AGENTS: BackgroundAgent[] = [
     mode: "propose",
     trigger: "save",
     hour: 8,
-    budget: { used: 6, cap: 40 },
+    uses_model: false,
     last_run_at: ago(0.4),
   },
   {
@@ -1696,7 +1695,7 @@ export const AGENTS: BackgroundAgent[] = [
     mode: "auto",
     trigger: "save",
     hour: 8,
-    budget: { used: 11, cap: 40 },
+    uses_model: true,
     last_run_at: ago(1),
   },
   {
@@ -1708,7 +1707,7 @@ export const AGENTS: BackgroundAgent[] = [
     mode: "propose",
     trigger: "save",
     hour: 8,
-    budget: { used: 2, cap: 40 },
+    uses_model: true,
     last_run_at: ago(0.2),
   },
   {
@@ -1720,7 +1719,7 @@ export const AGENTS: BackgroundAgent[] = [
     mode: "propose",
     trigger: "schedule",
     hour: 7,
-    budget: { used: 1, cap: 40 },
+    uses_model: true,
     last_run_at: ago(2),
   },
 ];

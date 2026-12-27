@@ -125,7 +125,7 @@ BULK_ITEMS = 25
 TRIAGE_BATCH = BULK_ITEMS
 # What a run records about itself. Everything else in an agent's state (mode, trigger,
 # hour) is the owner's, and a run must not write back the copy it read at its start.
-RUN_STATE = ("last_run_at", "day", "calls", "cursor")
+RUN_STATE = ("last_run_at", "cursor")
 
 
 # --- state --------------------------------------------------------------------------------
@@ -154,14 +154,9 @@ def next_run(after: datetime, hour: int, tz: str) -> datetime:
     return due.astimezone(UTC)
 
 
-def _calls_today(state: dict[str, Any], today: str) -> int:
-    return state.get("calls", 0) if state.get("day") == today else 0
-
-
 async def list_agents(container: Container, workspace_id: UUID) -> list[dict[str, Any]]:
     async with container.uow_factory(workspace_id) as uow:
         settings = await uow.settings.get()
-        today = (await TaskService(uow, container.clock).today()).isoformat()
     out = []
     for info in AGENTS.values():
         s = _state(settings, info.key)
@@ -177,10 +172,7 @@ async def list_agents(container: Container, workspace_id: UUID) -> list[dict[str
                 "mode": s["mode"],
                 "trigger": s["trigger"],
                 "hour": s["hour"],
-                "budget": {
-                    "used": _calls_today(s, today),
-                    "cap": container.background_daily_cap if info.uses_model else 0,
-                },
+                "uses_model": info.uses_model,
                 "last_run_at": s.get("last_run_at"),
             }
         )
@@ -353,15 +345,15 @@ def _context(settings: Any, types: list, projects: list, labels: list, items: li
 
 async def _triage(
     config: ModelConfig, svc: TaskService, since: datetime | None, seen: set[UUID]
-) -> list[Change] | None:
-    """Changes for new Inbox items, or None when there was nothing to ask the model."""
+) -> list[Change]:
+    """Changes for new Inbox items, without asking the model when there is nothing to ask."""
     items = [
         x
         for x in await svc.list(TaskFilter(inbox=True, top_level=True, sort="created"))
         if x.id not in seen and (since is None or (x.created_at or NEVER) > since)
     ][:TRIAGE_BATCH]
     if not items:
-        return None
+        return []
     uow = svc.uow
     settings = await uow.settings.get()
     types, projects, labels = (
@@ -483,8 +475,8 @@ async def _categorize(
     since: datetime | None,
     seen: set[UUID],
     state: dict[str, Any],
-) -> list[Change] | None:
-    """Moves for project-less items, or None when there was nothing to ask the model.
+) -> list[Change]:
+    """Moves for project-less items, without asking the model when there is nothing to ask.
 
     Old items are worked through in batches, oldest first, behind ``state["cursor"]``.
     A new or changed project starts the pass over, since old items may now fit it.
@@ -492,7 +484,7 @@ async def _categorize(
     uow = svc.uow
     projects = [p for p in await uow.projects.list() if p.status not in ("done", "canceled")]
     if not projects:
-        return None
+        return []
     cursor = datetime.fromisoformat(state["cursor"]) if state.get("cursor") else None
     if since is None or any(_touched(p) > since for p in projects):
         cursor = None
@@ -510,7 +502,7 @@ async def _categorize(
     items = candidates[:CATEGORIZE_BATCH]
     if not items:
         state["cursor"] = svc.clock.now().isoformat()
-        return None
+        return []
     settings = await uow.settings.get()
     lines = ["<how_i_work>", settings.agent_instructions.strip() or "(none written)"]
     lines += ["</how_i_work>", "<projects>"]
@@ -600,8 +592,8 @@ async def restructure(config: ModelConfig, context: str) -> list[Rewrite]:
 
 async def _cleanup(
     config: ModelConfig, svc: TaskService, mine: list[PendingChange], state: dict[str, Any]
-) -> list[Change] | None:
-    """Rewrites for free-text items, or None when there was nothing to ask the model.
+) -> list[Change]:
+    """Rewrites for free-text items, without asking the model when there is nothing to ask.
 
     Items are worked through in the order they were last saved, behind
     ``state["cursor"]``, so a backlog drains over runs and an edited item comes up again.
@@ -626,7 +618,7 @@ async def _cleanup(
     ]
     items = candidates[:CLEANUP_BATCH]
     if not items:
-        return None
+        return []
     uow = svc.uow
     settings = await uow.settings.get()
     types = await uow.item_types.list()
@@ -692,8 +684,8 @@ async def run_agent(container: Container, workspace_id: UUID, key: str) -> dict[
     """Run one agent once for one workspace.
 
     Returns how many changes it proposed or applied, and ``skipped`` with the reason
-    when it did not look at all: ``off``, ``no_key``, ``cap`` (the day's model calls
-    are spent), ``failed`` (the provider did not answer), or ``bulk``.
+    when it did not look at all: ``off``, ``no_key``, ``failed`` (the provider did not
+    answer), or ``bulk``.
     """
     counts: dict[str, Any] = {"proposed": 0, "applied": 0}
     async with container.uow_factory(workspace_id) as uow:
@@ -707,7 +699,6 @@ async def run_agent(container: Container, workspace_id: UUID, key: str) -> dict[
         if not state["enabled"]:
             # Off means nothing is read, whatever asked for the run.
             return counts | {"skipped": "off"}
-        today = (await svc.today()).isoformat()
         since = datetime.fromisoformat(state["last_run_at"]) if state.get("last_run_at") else None
         started = container.clock.now()
         state["last_run_at"] = started.isoformat()
@@ -733,12 +724,11 @@ async def run_agent(container: Container, workspace_id: UUID, key: str) -> dict[
             }
             found = await _find_duplicates(svc, since, seen)
         else:
-            calls = _calls_today(state, today)
             # Model agents run on the workspace owner's own key, and skip without one.
             config = decrypt(container, await uow.model_keys.get_for_user(workspace.owner_id))
-            if calls >= container.background_daily_cap or config is None:
+            if config is None:
                 # Nothing was looked at, so the next run starts from where this one did.
-                return counts | {"skipped": "no_key" if config is None else "cap"}
+                return counts | {"skipped": "no_key"}
             skip = mine
             if key == "categorize":  # nor items another agent's proposal still waits on
                 skip = mine + [
@@ -747,22 +737,19 @@ async def run_agent(container: Container, workspace_id: UUID, key: str) -> dict[
             seen_ids = {UUID(p.detail["task_id"]) for p in skip if p.detail}
             try:
                 if key == "triage":
-                    asked = await _triage(config, svc, since, seen_ids)
+                    found = await _triage(config, svc, since, seen_ids)
                 elif key == "cleanup":
-                    asked = await _cleanup(config, svc, mine, state)
+                    found = await _cleanup(config, svc, mine, state)
                 else:
-                    asked = await _categorize(config, svc, since, seen_ids, state)
+                    found = await _categorize(config, svc, since, seen_ids, state)
             except Exception as e:
                 log.warning("background_model_failed", agent=key, error=type(e).__name__)
-                asked = []
+                found = []
                 counts["skipped"] = "failed"
                 if key == "triage":
                     # Triage reads what arrived since its last run, so a failed call
                     # must not move that mark: the same items come up next time.
                     state["last_run_at"] = since.isoformat() if since else None
-            if asked is not None:
-                state |= {"day": today, "calls": calls + 1}
-            found = asked or []
         # The owner may have changed this agent while the model was thinking: act on
         # the mode as it is now, and on nothing at all if they turned it off.
         now = await _current(container, workspace_id, key) if found else state
