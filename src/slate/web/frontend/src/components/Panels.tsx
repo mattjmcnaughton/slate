@@ -259,7 +259,7 @@ export function InboxPanel() {
         (compact || phone) && data && data.length > 0 ? (
           <button
             type="button"
-            className="btn btn-sm"
+            className={phone ? "btn-ghost btn-sm mr-1.5 font-medium" : "btn btn-sm"}
             title="Slate files these by the rules in How I work"
             onClick={() => ask("Triage my Inbox by my rules")}
           >
