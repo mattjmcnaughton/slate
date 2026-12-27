@@ -12,8 +12,10 @@ from datetime import UTC, date, datetime
 import httpx
 import pytest
 from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
 from structlog.testing import capture_logs
 
+from slate.app import create_app
 from slate.fakes.calendar import FASTMAIL_PASSWORD, FASTMAIL_USER, FakeCalendar, demo_server
 from slate.services import ics
 from tests.integration.test_api import _client, _container, _sign_in
@@ -226,3 +228,32 @@ def test_one_account_that_fails_does_not_hide_the_others(client, fake):
     body = _events(client, "2026-11-23", "2026-11-23")
     assert [e["title"] for e in body["events"]] == ["Climbing gym"]
     assert len(body["errors"]) == 1 and "app password" in body["errors"][0]["message"]
+
+
+def test_an_event_slate_cannot_read_is_skipped_and_the_rest_still_show(client, fake):
+    _fastmail(client)
+    cal = next(iter(fake.user(FASTMAIL_USER).values()))
+    start, end = date(2026, 11, 23), date(2026, 11, 24)
+    cal.put("ok.ics", ics.new_event("ok", "Readable", start, end, datetime.now(UTC)))
+    # A zoned event whose UNTIL is a bare date: against the standard, and common.
+    cal.put(
+        "odd.ics",
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:odd\r\nSUMMARY:Odd repeat\r\n"
+        "DTSTART;TZID=America/New_York:20261123T100000\r\n"
+        "DTEND;TZID=America/New_York:20261123T110000\r\n"
+        "RRULE:FREQ=DAILY;UNTIL=20270301\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    )
+    body = _events(client, "2026-11-23", "2026-11-23")
+    assert "Readable" in [e["title"] for e in body["events"]] and body["errors"] == []
+
+
+def test_a_calendar_server_must_be_https_outside_local_work():
+    container = _container(model_key_secret=KEY)
+    container.secure_cookies = True  # a public deployment
+    with TestClient(create_app(container, serve_frontend=False), base_url="https://slate") as c:
+        _sign_in(c)
+        r = c.post(
+            "/api/calendar/accounts",
+            json={"base_url": "http://caldav.example/dav/", "username": "me", "password": "pw"},
+        )
+        assert r.status_code == 422 and "https://" in r.json()["detail"]

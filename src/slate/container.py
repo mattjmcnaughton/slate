@@ -60,6 +60,10 @@ class Container:
     # Other calendars (services/calendars.py): the HTTP transport calendar requests
     # use (tests pass the fake server's).
     calendar_transport: Any = None
+    # Called after a write that did not come through the REST API (an MCP client's
+    # tool call), so reminders, the calendar, and background agents hear of it. The app
+    # sets it; it does nothing in tests that build no app.
+    on_write: Callable[[], None] = field(default=lambda: None, repr=False)
     # Run in order at startup (migrations, seeding); each gets the container.
     startup: list[Callable[[Container], Awaitable[None]]] = field(default_factory=list)
     shutdown: list[Callable[[], Awaitable[None]]] = field(default_factory=list)

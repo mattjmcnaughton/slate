@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from uuid import UUID
 
 import pytest
 
@@ -142,7 +143,8 @@ def test_triage_waits_without_the_owners_key(fake_model):
     c = _app()
     _add(c, "Something new")
     calls = fake_model(list)
-    assert c.post("/api/agents/triage/run").json() == {"proposed": 0, "applied": 0}
+    ran = c.post("/api/agents/triage/run").json()
+    assert ran == {"proposed": 0, "applied": 0, "skipped": "no_key"}
     assert calls == []
 
 
@@ -372,7 +374,8 @@ def test_a_bulk_add_is_left_alone_and_later_items_are_still_triaged(
     places = fake_place(list)
     clock.advance(seconds=1)
     for key in ("triage", "categorize", "cleanup", "duplicates"):
-        assert c.post(f"/api/agents/{key}/run").json() == {"proposed": 0, "applied": 0}
+        ran = c.post(f"/api/agents/{key}/run").json()
+        assert ran == {"proposed": 0, "applied": 0, "skipped": "bulk"}
     assert calls == [] and places == [] and _changes(c) == []
     triage = next(a for a in c.get("/api/agents").json() if a["key"] == "triage")
     assert triage["budget"]["used"] == 0
@@ -384,3 +387,106 @@ def test_a_bulk_add_is_left_alone_and_later_items_are_still_triaged(
     c.post("/api/agents/categorize/run")
     assert len(calls) == 1 and new["key"] in calls[0] and "Order tiles" not in calls[0]
     assert len(places) == 1 and new["key"] in places[0] and "Order tiles" not in places[0]
+
+
+def test_triage_reads_every_new_inbox_item_in_one_run(fake_model):
+    c, clock = _app_with_clock()
+    clock.advance(seconds=1)
+    added = [_add(c, f"Errand number {n}") for n in range(17)]
+    calls = fake_model(list)
+    clock.advance(seconds=1)
+    c.post("/api/agents/triage/run")
+    # More than fit the old batch of 15: none may be left behind and then skipped.
+    assert len(calls) == 1 and all(f"{x['key']} " in calls[0] for x in added)
+
+
+def test_a_failed_triage_call_leaves_the_items_for_the_next_run(monkeypatch):
+    c, clock = _app_with_clock()
+    clock.advance(seconds=1)
+    item = _add(c, "Order tiles")
+    calls: list[str] = []
+
+    async def suggest(config, context):
+        calls.append(context)
+        if len(calls) == 1:
+            raise RuntimeError("provider down")
+        return [Suggestion(ref=item["key"], priority=2, reason="Kitchen work.")]
+
+    monkeypatch.setattr(background, "suggest", suggest)
+    clock.advance(seconds=1)
+    failed = c.post("/api/agents/triage/run").json()
+    assert failed == {"proposed": 0, "applied": 0, "skipped": "failed"}
+    clock.advance(seconds=1)
+    assert c.post("/api/agents/triage/run").json() == {"proposed": 1, "applied": 0}
+    assert item["key"] in calls[1]
+
+
+def test_a_run_keeps_a_mode_the_owner_changed_while_the_model_was_thinking(monkeypatch):
+    c, clock = _app_with_clock()
+    clock.advance(seconds=1)
+    item = _add(c, "Order tiles")
+    container = c.app.state.container
+    ws = UUID(c.get("/api/me").json()["workspace_id"])
+
+    async def suggest(config, context):
+        # The owner flips two agents in Settings during the model call.
+        await background.configure(container, ws, "triage", mode="propose")
+        await background.configure(container, ws, "cleanup", mode="autonomous", trigger="schedule")
+        return [Suggestion(ref=item["key"], priority=2, reason="Kitchen work.")]
+
+    monkeypatch.setattr(background, "suggest", suggest)
+    c.patch("/api/agents/triage", json={"mode": "autonomous"})
+    clock.advance(seconds=1)
+    # It acts on the mode as it is now, and writes neither agent's settings back.
+    assert c.post("/api/agents/triage/run").json() == {"proposed": 1, "applied": 0}
+    agents = {a["key"]: a for a in c.get("/api/agents").json()}
+    assert agents["triage"]["mode"] == "propose" and agents["triage"]["budget"]["used"] == 1
+    assert (agents["cleanup"]["mode"], agents["cleanup"]["trigger"]) == ("autonomous", "schedule")
+
+
+def test_cleanup_never_rewrites_a_note_it_could_not_read_in_full(fake_cleanup):
+    c, _ = _app_with_clock()
+    long = _add(c, "garden", description=BRAIN_DUMP + " more thoughts" * 400)
+    assert len(long["description"]) > background.CLEANUP_MAX_CHARS
+    calls = fake_cleanup(list)
+    assert c.post("/api/agents/cleanup/run").json() == {"proposed": 0, "applied": 0}
+    assert calls == []
+
+
+def test_a_rewrite_is_refused_once_the_owner_has_edited_the_item_and_an_applied_one_undoes(
+    fake_cleanup,
+):
+    c, clock = _app_with_clock()
+    dump = _add(c, "garden", description=BRAIN_DUMP)
+    other = _add(c, "patio", description=BRAIN_DUMP)
+    fake_cleanup(
+        lambda: [
+            background.Rewrite(ref=x["key"], title="Redo", body=NOTE, reason="A brain dump.")
+            for x in (dump, other)
+        ]
+    )
+    assert c.post("/api/agents/cleanup/run").json() == {"proposed": 2, "applied": 0}
+    stale, fresh = sorted(_changes(c, "pending"), key=lambda p: p["task_id"] != dump["id"])
+    clock.advance(minutes=5)
+    mine = BRAIN_DUMP + " and a pond"
+    c.patch(f"/api/tasks/{dump['id']}", json={"description": mine})
+    r = c.post(f"/api/pending-changes/{stale['id']}/apply", json={})
+    assert r.status_code == 409 and "edited" in r.json()["detail"]
+    assert c.get(f"/api/tasks/{dump['id']}").json()["description"] == mine
+
+    applied = c.post(f"/api/pending-changes/{fresh['id']}/apply", json={}).json()
+    assert applied["undoable"] is True and applied["auto_applied"] is False
+    c.post(f"/api/pending-changes/{fresh['id']}/undo")
+    back = c.get(f"/api/tasks/{other['id']}").json()
+    assert (back["title"], back["description"]) == ("patio", BRAIN_DUMP)
+
+
+def test_changing_the_time_zone_moves_a_daily_agents_hour():
+    c, _ = _app_with_clock()
+    c.patch("/api/agents/triage", json={"trigger": "schedule", "hour": 8})
+    runner = c.app.state.background
+    [(_, _, zone)] = runner.due.values()
+    assert zone == "America/New_York"
+    c.patch("/api/settings", json={"timezone": "Europe/Berlin"})
+    [(_, _, zone)] = runner.due.values()
+    assert zone == "Europe/Berlin"

@@ -872,6 +872,12 @@ async def apply_pending(
             raise NotFoundError("pending change")
         if p.status != PendingStatus.PENDING:
             return p
+        if edited is None and await _overtaken(uow, p):
+            raise ToolError(
+                "conflict",
+                "This item was edited after the suggestion was made, and applying it would "
+                "replace your edit. Dismiss it, and the agent reads the item again.",
+            )
         tool = TOOLS[p.tool]
         try:
             args = tool.input.model_validate(edited if edited is not None else p.input)
@@ -885,6 +891,19 @@ async def apply_pending(
             raise ToolError("conflict", "This change was already resolved.")
         await uow.commit()
         return await uow.pending_changes.get(pending_id) or p
+
+
+async def _overtaken(uow: Any, p: PendingChange) -> bool:
+    """Whether a suggested rewrite of an item's words was made from words the owner
+    has since changed. Applying it would silently replace the newer text."""
+    detail = p.detail or {}
+    rewrites = [c for c in detail.get("changes", []) if c.get("field") in ("title", "description")]
+    if not rewrites or not detail.get("task_id"):
+        return False
+    task = await uow.tasks.get(UUID(detail["task_id"]))
+    if task is None:
+        return False  # applying reports the missing item
+    return any((getattr(task, c["field"]) or None) != c.get("from") for c in rewrites)
 
 
 async def dismiss_pending(ctx: ToolContext, pending_id: UUID) -> PendingChange:
@@ -905,7 +924,7 @@ async def undo_applied(ctx: ToolContext, pending_id: UUID) -> PendingChange:
         p = await uow.pending_changes.get(pending_id)
         if p is None:
             raise NotFoundError("pending change")
-        undo = (p.detail or {}).get("undo")
+        undo = _undo_recipe(p.detail)
         if p.status != PendingStatus.APPLIED or not undo:
             return p
         tool = TOOLS[undo["tool"]]
@@ -918,6 +937,13 @@ async def undo_applied(ctx: ToolContext, pending_id: UUID) -> PendingChange:
             raise ToolError("conflict", "This change was already undone.")
         await uow.commit()
         return await uow.pending_changes.get(pending_id) or p
+
+
+def _undo_recipe(detail: dict[str, Any] | None) -> dict[str, Any] | None:
+    """How to revert a background agent's change: ``undo`` when the agent applied it
+    on its own, ``revert`` when it proposed it and the owner applied it."""
+    d = detail or {}
+    return d.get("undo") or d.get("revert")
 
 
 def tool_schema(tool: CatalogTool) -> dict[str, Any]:
@@ -941,7 +967,7 @@ def pending_json(p: PendingChange) -> dict[str, Any]:
         "task_id": d.get("task_id"),
         "duplicate_id": d.get("duplicate_id"),
         "changes": d.get("changes", []),
-        "undoable": p.status == PendingStatus.APPLIED and bool(d.get("undo")),
+        "undoable": p.status == PendingStatus.APPLIED and bool(_undo_recipe(d)),
         "auto_applied": bool(d.get("undo")),
         "input": p.input,
         "result": p.result,

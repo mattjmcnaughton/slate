@@ -69,10 +69,9 @@ class KeyVerifier(TokenVerifier):
         self.container = container
 
     async def verify_token(self, token: str) -> AccessToken | None:
-        try:
-            holder = await check_key(self.container.uow_factory, token, self.container.clock)
-        except Exception:
-            return None
+        # A database error is raised, not answered as an invalid token: a client told
+        # its token is bad signs the person in again, when all it needed was to retry.
+        holder = await check_key(self.container.uow_factory, token, self.container.clock)
         if holder is None or holder.key.kind != ApiKeyKind.MCP:
             return None
         return AccessToken(
@@ -133,6 +132,10 @@ class CatalogMCPTool(Tool):
             result = await call_tool(ctx, self.spec.name, dict(arguments))
         except ToolError as e:
             raise MCPToolError(f"{e.code}: {e.message}") from None
+        if self.spec.kind != "read":
+            # /mcp is mounted ahead of the app's own middleware, which wakes these for
+            # REST writes: without this a timed item added here would never remind.
+            self.container.on_write()
         return ToolResult(structured_content=result.model_dump(mode="json"))
 
 

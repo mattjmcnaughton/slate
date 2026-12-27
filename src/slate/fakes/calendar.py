@@ -168,7 +168,10 @@ class FakeCalendarServer:
         end = _parse_utc(rng.get("end")) if rng is not None else None
         rows = []
         for name, (etag, text) in cal.objects.items():
-            outside = start and end and not ics.occurrences(text, start, end, ZoneInfo("UTC"))
+            try:
+                outside = start and end and not ics.occurrences(text, start, end, ZoneInfo("UTC"))
+            except ValueError:
+                outside = False  # a real server returns events Slate's parser cannot read
             if outside and not ics.is_repeating(text):
                 continue
             data = text.replace("&", "&amp;").replace("<", "&lt;")

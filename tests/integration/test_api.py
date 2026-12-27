@@ -99,7 +99,10 @@ def test_admission_by_subject_or_verified_email():
         container = _container(identity=identity)
         with _client(container) as c:
             c.get("/auth/signin", follow_redirects=False)
-            assert c.get("/auth/callback?code=ok&state=forged").status_code == 400
+            forged = c.get("/auth/callback?code=ok&state=forged")
+            # A page with a way back in, not a JSON error: the browser came here itself.
+            assert forged.status_code == 400 and 'href="/auth/signin"' in forged.text
+            assert c.get("/auth/callback?error=access_denied").status_code == 400
             r = c.get("/auth/signin", follow_redirects=False)
             state = r.headers["location"].split("state=")[1]
             denied = c.get(f"/auth/callback?code=ok&state={state}")
@@ -445,3 +448,15 @@ def test_make_a_task_from_a_note(client):
         None,
         None,
     )
+
+
+def test_a_capture_longer_than_a_title_keeps_every_word(client):
+    _sign_in(client)
+    dump = "Thinking about the garden and what to do with the back fence " * 12
+    r = client.post("/api/tasks/quick-add", json={"text": dump})
+    assert r.status_code == 201, r.text
+    saved = r.json()
+    # Postgres refuses a title over 500 characters, which used to lose the capture.
+    assert len(saved["title"]) <= 125 and saved["title"].endswith("…")
+    assert saved["description"] == dump.strip()
+    assert dump.startswith(saved["title"].rstrip("…"))

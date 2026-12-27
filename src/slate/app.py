@@ -112,9 +112,16 @@ class MountMCP:
         await self.app(scope, receive, send)
 
 
+def _import_mcp() -> None:
+    import slate.mcp_server  # noqa: F401
+
+
 async def _warm_agent() -> None:
     try:
         await asyncio.to_thread(agent_service.warm)
+        # The first /mcp request builds the MCP app on the event loop; with the modules
+        # already imported here, off the loop, it no longer stalls every other request.
+        await asyncio.to_thread(_import_mcp)
     except Exception as e:  # warming is best effort; a reply imports it anyway
         log.warning("agent_warm_failed", error=type(e).__name__)
 
@@ -135,6 +142,13 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
         pusher.wake()
 
     runner.on_ran = after_background_run
+
+    def after_write() -> None:
+        reminders.wake()
+        pusher.wake()
+        runner.wake()
+
+    container.on_write = after_write
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -176,7 +190,9 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
             request.method in ("POST", "PUT", "PATCH", "DELETE")
             and response.status_code < 400
             and (path.startswith("/api/") or path == "/mcp")
-            and not path.startswith("/api/push")
+            # Reads that happen to be POSTs: the quick-add preview runs on every pause
+            # in typing and must not set off a calendar sync and an agent pass.
+            and not path.startswith(("/api/push", "/api/parse"))
         ):
             reminders.wake()
             pusher.wake()

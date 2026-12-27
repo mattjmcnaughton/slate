@@ -109,7 +109,6 @@ TRIGGERS = ("save", "schedule")
 DEFAULT_HOUR = 8
 MAX_PER_RUN = 20
 NEVER = datetime.min.replace(tzinfo=UTC)
-TRIAGE_BATCH = 15
 CATEGORIZE_BATCH = 30
 CLEANUP_BATCH = 8
 CLEANUP_MIN_WORDS = 15
@@ -117,6 +116,12 @@ CLEANUP_MAX_CHARS = 4000
 # More items created than this since an agent's last run is a bulk add, such as a
 # copy from another tool over MCP: the agents leave those items alone.
 BULK_ITEMS = 25
+# Triage takes everything new in one call. A run never sees more new items than a
+# bulk add, so no item is left behind a batch limit and then skipped as already seen.
+TRIAGE_BATCH = BULK_ITEMS
+# What a run records about itself. Everything else in an agent's state (mode, trigger,
+# hour) is the owner's, and a run must not write back the copy it read at its start.
+RUN_STATE = ("last_run_at", "day", "calls", "cursor")
 
 
 # --- state --------------------------------------------------------------------------------
@@ -606,6 +611,8 @@ async def _cleanup(
         and str(x.id) not in waiting
         and decided.get(str(x.id), NEVER) < _touched(x)
         and len(f"{x.title} {x.description}".split()) >= CLEANUP_MIN_WORDS
+        # A rewrite replaces the whole text, so the model must have read all of it.
+        and len(x.description) <= CLEANUP_MAX_CHARS
     ]
     items = candidates[:CLEANUP_BATCH]
     if not items:
@@ -624,7 +631,7 @@ async def _cleanup(
         lines += [
             f'<item ref="{task_key(x.number or 0)}" type="{x.kind}">',
             f"<title>{x.title}</title>",
-            f"<text>{x.description[:CLEANUP_MAX_CHARS]}</text>",
+            f"<text>{x.description}</text>",
             "</item>",
         ]
     rewrites = await restructure(config, "\n".join(lines))
@@ -671,19 +678,26 @@ async def _cleanup(
 # --- running ------------------------------------------------------------------------------
 
 
-async def run_agent(container: Container, workspace_id: UUID, key: str) -> dict[str, int]:
-    """Run one agent once for one workspace; returns how many changes it proposed or applied."""
+async def run_agent(container: Container, workspace_id: UUID, key: str) -> dict[str, Any]:
+    """Run one agent once for one workspace.
+
+    Returns how many changes it proposed or applied, and ``skipped`` with the reason
+    when it did not look at all: ``no_key``, ``cap`` (the day's model calls are
+    spent), ``failed`` (the provider did not answer), or ``bulk``.
+    """
+    counts: dict[str, Any] = {"proposed": 0, "applied": 0}
     async with container.uow_factory(workspace_id) as uow:
         workspace = await uow.workspaces.get(workspace_id)
         settings = await uow.settings.get()
         if workspace is None:
-            return {"proposed": 0, "applied": 0}
+            return counts
         svc = TaskService(uow, container.clock)
         svc.via = key
         state = _state(settings, key)
         today = (await svc.today()).isoformat()
         since = datetime.fromisoformat(state["last_run_at"]) if state.get("last_run_at") else None
         started = container.clock.now()
+        state["last_run_at"] = started.isoformat()
         every = await uow.pending_changes.list()
         mine = [p for p in every if p.origin == key]
         arrived = [
@@ -691,19 +705,14 @@ async def run_agent(container: Container, workspace_id: UUID, key: str) -> dict[
             for x in await svc.list(TaskFilter(include_closed=True))
             if since is None or (x.created_at or NEVER) > since
         ]
+        found: list[Change] = []
         if len(arrived) > BULK_ITEMS:
             # A bulk add: no AI calls and nothing in Review. The owner sorts these items
             # with the assistant or an MCP client, and the agents pick up from here.
-            settings.background_agents[key] = {
-                **state,
-                "last_run_at": started.isoformat(),
-                "cursor": started.isoformat(),
-            }
-            await uow.settings.save(settings)
-            await uow.commit()
+            state["cursor"] = started.isoformat()
+            counts["skipped"] = "bulk"
             log.info("background_bulk_skipped", agent=key, items=len(arrived))
-            return {"proposed": 0, "applied": 0}
-        if key == "duplicates":
+        elif key == "duplicates":
             seen = {
                 frozenset((UUID(p.detail["task_id"]), UUID(p.detail["duplicate_id"])))
                 for p in mine
@@ -715,7 +724,8 @@ async def run_agent(container: Container, workspace_id: UUID, key: str) -> dict[
             # Model agents run on the workspace owner's own key, and skip without one.
             config = decrypt(container, await uow.model_keys.get_for_user(workspace.owner_id))
             if calls >= container.background_daily_cap or config is None:
-                return {"proposed": 0, "applied": 0}
+                # Nothing was looked at, so the next run starts from where this one did.
+                return counts | {"skipped": "no_key" if config is None else "cap"}
             skip = mine
             if key == "categorize":  # nor items another agent's proposal still waits on
                 skip = mine + [
@@ -732,23 +742,58 @@ async def run_agent(container: Container, workspace_id: UUID, key: str) -> dict[
             except Exception as e:
                 log.warning("background_model_failed", agent=key, error=type(e).__name__)
                 asked = []
+                counts["skipped"] = "failed"
+                if key == "triage":
+                    # Triage reads what arrived since its last run, so a failed call
+                    # must not move that mark: the same items come up next time.
+                    state["last_run_at"] = since.isoformat() if since else None
             if asked is not None:
                 state |= {"day": today, "calls": calls + 1}
             found = asked or []
-        counts = {"proposed": 0, "applied": 0}
+        # The owner may have changed this agent while the model was thinking: act on
+        # the mode as it is now.
+        mode = (await _current(container, workspace_id, key))["mode"] if found else state["mode"]
         for change in found:
-            applies = state["mode"] == "autonomous" or (state["mode"] == "auto" and not change.asks)
+            applies = mode == "autonomous" or (mode == "auto" and not change.asks)
             counts[
                 "applied"
                 if await _record(uow, svc, workspace.owner_id, key, change, applies)
                 else "proposed"
             ] += 1
-        settings.background_agents[key] = {**state, "last_run_at": started.isoformat()}
+        await uow.commit()
+    await _save_run_state(container, workspace_id, key, state)
+    if found:
+        log.info(
+            "background_agent_ran",
+            agent=key,
+            proposed=counts["proposed"],
+            applied=counts["applied"],
+        )
+    return counts
+
+
+async def _current(container: Container, workspace_id: UUID, key: str) -> dict[str, Any]:
+    """The agent's state as stored now, read apart from any open unit of work."""
+    async with container.uow_factory(workspace_id) as uow:
+        return _state(await uow.settings.get(), key)
+
+
+async def _save_run_state(
+    container: Container, workspace_id: UUID, key: str, state: dict[str, Any]
+) -> None:
+    """Record what a run learned without writing back the settings it read at its start,
+    which would undo anything the owner changed during the model call."""
+    async with container.uow_factory(workspace_id) as uow:
+        settings = await uow.settings.get()
+        current = dict(settings.background_agents.get(key, {}))
+        for k in RUN_STATE:
+            if state.get(k) is None:
+                current.pop(k, None)
+            else:
+                current[k] = state[k]
+        settings.background_agents[key] = current
         await uow.settings.save(settings)
         await uow.commit()
-    if found:
-        log.info("background_agent_ran", agent=key, **counts)
-    return counts
 
 
 async def _record(
@@ -760,6 +805,8 @@ async def _record(
         "task_id": str(c.task_id),
         "duplicate_id": str(c.duplicate_id) if c.duplicate_id else None,
         "changes": c.changes,
+        # Kept with a proposal too, so a change the owner applies can still be undone.
+        "revert": c.undo,
     }
     status, result = PendingStatus.PENDING, None
     if applies:
@@ -830,14 +877,28 @@ class BackgroundRunner:
             if self.on_ran:
                 self.on_ran()
 
+    async def _load(self) -> None:
+        """Read every workspace's schedule, trying a few more times (ever more slowly)
+        if the database does not answer, so a cold start cannot leave Daily agents off."""
+        for attempt in range(7):
+            try:
+                async with self.c.uow_factory() as uow:
+                    workspaces = await uow.workspaces.list()
+                for ws in workspaces:
+                    await self.refresh(ws.id)
+                return
+            except Exception as e:
+                log.warning("background_schedule_load_failed", error=type(e).__name__)
+            await asyncio.sleep(30.0 * 2**attempt)
+
     async def _schedule(self) -> None:
+        loading = asyncio.create_task(self._load())
         try:
-            async with self.c.uow_factory() as uow:
-                workspaces = await uow.workspaces.list()
-            for ws in workspaces:
-                await self.refresh(ws.id)
-        except Exception as e:
-            log.warning("background_schedule_load_failed", error=type(e).__name__)
+            await self._run_schedule()
+        finally:
+            loading.cancel()
+
+    async def _run_schedule(self) -> None:
         while True:
             self._rescheduled.clear()
             now = self.c.clock.now()
