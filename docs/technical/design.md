@@ -180,7 +180,7 @@ Check it with `curl -s https://slate.mattjmcnaughton.com/readyz` and confirm
 `services/background.py`. Each agent runs per workspace on the trigger the owner
 picks for it in Settings → Agents:
 
-- `save` (the default): shortly after the owner's writes (debounced,
+- `save` (the default): shortly after the owner's writes stop (debounced,
   `background_debounce`).
 - `schedule`: once a day at an hour in the workspace time zone. The runner keeps
   the schedule in memory (loaded once at startup, refreshed when the owner changes
@@ -205,6 +205,13 @@ The agents:
   unstructured free text as a structured note (title, Markdown body, and a
   non-actionable type such as note), keeping every point and adding none. An item
   it proposed or rewrote comes up again only after the owner saves it.
+
+**Bulk adds are left alone.** When more than 25 items were created since an
+agent's last run, such as a copy from Todoist or Linear over MCP, the agent records
+a run without looking at them: no model calls, nothing in Review. The owner sorts
+them later with the assistant or an MCP client, and items added after that are
+handled as usual. On-save runs wait until writes stop for `background_debounce`,
+so a copy is one run.
 
 Model agents are capped at `AGENT_BACKGROUND_DAILY_CAP` calls per workspace per
 day each, run on the workspace owner's own AI key, and are off until they save one.

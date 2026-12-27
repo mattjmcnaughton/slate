@@ -19,9 +19,13 @@ Every change an agent applies on its own is stored as an applied Pending change
 with its reason and an ``undo`` recipe, so the owner can review and revert it.
 
 Each agent also has a trigger per workspace: ``save`` runs it shortly after writes
-(debounced), and ``schedule`` runs it once a day at an hour in the workspace's time
+stop (debounced), and ``schedule`` runs it once a day at an hour in the workspace's time
 zone. The schedule lives in memory and the runner sleeps until the next due run, so
 between runs nothing touches the database and an idle Slate lets it sleep.
+
+Items that arrive in a bulk add (more than ``BULK_ITEMS`` created since an agent's
+last run, such as a copy over MCP) are left alone: no model calls, nothing in Review.
+The owner sorts them later with the assistant or an MCP client.
 """
 
 from __future__ import annotations
@@ -110,6 +114,9 @@ CATEGORIZE_BATCH = 30
 CLEANUP_BATCH = 8
 CLEANUP_MIN_WORDS = 15
 CLEANUP_MAX_CHARS = 4000
+# More items created than this since an agent's last run is a bulk add, such as a
+# copy from another tool over MCP: the agents leave those items alone.
+BULK_ITEMS = 25
 
 
 # --- state --------------------------------------------------------------------------------
@@ -679,6 +686,23 @@ async def run_agent(container: Container, workspace_id: UUID, key: str) -> dict[
         started = container.clock.now()
         every = await uow.pending_changes.list()
         mine = [p for p in every if p.origin == key]
+        arrived = [
+            x
+            for x in await svc.list(TaskFilter(include_closed=True))
+            if since is None or (x.created_at or NEVER) > since
+        ]
+        if len(arrived) > BULK_ITEMS:
+            # A bulk add: no AI calls and nothing in Review. The owner sorts these items
+            # with the assistant or an MCP client, and the agents pick up from here.
+            settings.background_agents[key] = {
+                **state,
+                "last_run_at": started.isoformat(),
+                "cursor": started.isoformat(),
+            }
+            await uow.settings.save(settings)
+            await uow.commit()
+            log.info("background_bulk_skipped", agent=key, items=len(arrived))
+            return {"proposed": 0, "applied": 0}
         if key == "duplicates":
             seen = {
                 frozenset((UUID(p.detail["task_id"]), UUID(p.detail["duplicate_id"])))
@@ -795,8 +819,10 @@ class BackgroundRunner:
     async def _loop(self) -> None:
         while True:
             await self._wake.wait()
-            await asyncio.sleep(self.c.background_debounce)
-            self._wake.clear()
+            # Wait until writes stop for the debounce, so a bulk add is one run.
+            while self._wake.is_set():
+                self._wake.clear()
+                await asyncio.sleep(self.c.background_debounce)
             try:
                 await self.run_changed()
             except Exception as e:

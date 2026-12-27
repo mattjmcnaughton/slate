@@ -357,3 +357,30 @@ def test_a_scheduled_agent_runs_at_its_hour_and_not_after_saves():
     c.patch("/api/agents/duplicates", json={"trigger": "save"})
     assert runner.due == {}
     assert c.patch("/api/agents/duplicates", json={"hour": 24}).status_code == 422
+
+
+def test_a_bulk_add_is_left_alone_and_later_items_are_still_triaged(
+    fake_model, fake_place, monkeypatch
+):
+    c, clock = _app_with_clock()
+    monkeypatch.setattr(background, "BULK_ITEMS", 3)
+    c.post("/api/projects", json={"name": "Kitchen"})
+    clock.advance(seconds=1)
+    for title in ("Order tiles", "Grout the backsplash", "Pick handles", "Paint the hallway"):
+        _add(c, title)
+    calls = fake_model(list)
+    places = fake_place(list)
+    clock.advance(seconds=1)
+    for key in ("triage", "categorize", "cleanup", "duplicates"):
+        assert c.post(f"/api/agents/{key}/run").json() == {"proposed": 0, "applied": 0}
+    assert calls == [] and places == [] and _changes(c) == []
+    triage = next(a for a in c.get("/api/agents").json() if a["key"] == "triage")
+    assert triage["budget"]["used"] == 0
+
+    clock.advance(seconds=1)
+    new = _add(c, "Call the plumber")
+    clock.advance(seconds=1)
+    c.post("/api/agents/triage/run")
+    c.post("/api/agents/categorize/run")
+    assert len(calls) == 1 and new["key"] in calls[0] and "Order tiles" not in calls[0]
+    assert len(places) == 1 and new["key"] in places[0] and "Order tiles" not in places[0]
