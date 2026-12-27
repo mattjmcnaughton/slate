@@ -14,6 +14,7 @@ import {
   type AgentSettings,
   ApiError,
   type Area,
+  type AreaIn,
   type BackgroundAgent,
   type BackgroundAgentPatch,
   type ItemTypeOut,
@@ -24,6 +25,7 @@ import {
   type ModelKeyView,
   type PendingChange,
   type Project,
+  type ProjectPatch,
   type QuickAddIn,
   type Task,
   type TaskIn,
@@ -549,6 +551,54 @@ export function useDeleteProject() {
     },
     onError: errorToast,
     onSettled: () => invalidateTasks(qc),
+  });
+}
+
+/** Saves project fields such as the description, shown at once and reverted on failure. */
+export function usePatchProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: ProjectPatch }) => api.patchProject(id, patch),
+    onMutate: async ({ id, patch }) => {
+      await qc.cancelQueries({ queryKey: qk.projects });
+      const before = qc.getQueryData<Project[]>(qk.projects);
+      qc.setQueryData<Project[]>(qk.projects, (old) =>
+        old?.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+      );
+      return { before };
+    },
+    onError: (err, _v, ctx) => {
+      qc.setQueryData(qk.projects, ctx?.before);
+      errorToast(err);
+    },
+    onSuccess: (project) => {
+      qc.setQueryData<Project[]>(qk.projects, (old) =>
+        old?.map((p) => (p.id === project.id ? project : p)),
+      );
+    },
+  });
+}
+
+/** Saves area fields such as the description, shown at once and reverted on failure. */
+export function usePatchArea() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: Partial<AreaIn> }) => api.patchArea(id, patch),
+    onMutate: async ({ id, patch }) => {
+      await qc.cancelQueries({ queryKey: qk.areas });
+      const before = qc.getQueryData<Area[]>(qk.areas);
+      qc.setQueryData<Area[]>(qk.areas, (old) =>
+        old?.map((a) => (a.id === id ? { ...a, ...patch } : a)),
+      );
+      return { before };
+    },
+    onError: (err, _v, ctx) => {
+      qc.setQueryData(qk.areas, ctx?.before);
+      errorToast(err);
+    },
+    onSuccess: (area) => {
+      qc.setQueryData<Area[]>(qk.areas, (old) => old?.map((a) => (a.id === area.id ? area : a)));
+    },
   });
 }
 

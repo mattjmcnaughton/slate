@@ -279,6 +279,26 @@ def test_mcp_clients_get_how_i_work_and_file_notes(client):
     assert task["tasks"][0]["source_note_id"] == note_id
 
 
+def test_agents_read_and_write_area_and_project_descriptions(client):
+    key = _key(client, "mcp")
+    _set(client, mode="apply")
+    area = client.post("/api/areas", json={"name": "Home", "description": "House"}).json()
+    assert area["description"] == "House"
+    client.post(
+        "/api/projects", json={"name": "Kitchen", "area_id": area["id"], "description": "Remodel"}
+    )
+    call(client, key, "save_area", {"id": area["id"], "description": "House and *yard*"})
+    call(client, key, "save_area", {"name": "Work"})
+    overview = call(client, key, "get_overview", {})
+    areas = [(a["name"]["untrusted"], a["description"]["untrusted"]) for a in overview["areas"]]
+    assert sorted(areas) == [("Home", "House and *yard*"), ("Work", "")]
+    [project] = overview["projects"]
+    assert project["description"] == {"untrusted": "Remodel"}
+    # The owner can clear it again.
+    cleared = client.patch(f"/api/areas/{area['id']}", json={"description": ""}).json()
+    assert cleared["description"] == "" and cleared["name"] == "Home"
+
+
 def _mcp_key(c: TestClient, name: str = "Claude Code", **agent) -> tuple[dict, str]:
     """A manual MCP key and the id of the agent it acts as."""
     r = c.post("/api/api-keys", json={"name": name, "kind": "mcp", **agent})

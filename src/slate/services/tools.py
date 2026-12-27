@@ -192,10 +192,18 @@ async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
         timezone=settings.timezone,
         agent_mode=str(settings.agent_mode),
         how_i_work=settings.agent_instructions,
-        areas=[t.AreaRow(id=a.id, name=a.name) for a in await uow.areas.list()],
+        areas=[
+            t.AreaRow(id=a.id, name=a.name, description=a.description)
+            for a in await uow.areas.list()
+        ],
         projects=[
             t.ProjectRow(
-                id=p.id, name=p.name, area_id=p.area_id, status=p.status, target_date=p.target_date
+                id=p.id,
+                name=p.name,
+                area_id=p.area_id,
+                status=p.status,
+                target_date=p.target_date,
+                description=p.description,
             )
             for p in await uow.projects.list()
             if p.status not in ("done", "canceled")
@@ -577,9 +585,9 @@ def _save_named(repo_name: str, cls: type, label: str) -> Callable[..., Awaitabl
     async def run(svc: TaskService, a: Any) -> t.WriteResult:
         await _prepare_named(repo_name, svc, a)
         repo = getattr(svc.uow, repo_name)
-        fields = _fields(a, "name", "color")
+        fields = _fields(a, "name", "color", "description")
         if a.id is None:
-            e = await repo.add(cls(**fields))
+            e = await repo.add(cls(**{k: v for k, v in fields.items() if v is not None}))
         else:
             e = await repo.get(a.id)
             for k, v in fields.items():
@@ -617,8 +625,9 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "get_overview",
         "read",
-        "Start here. Today's date and time zone, the Agent mode, every area, open project and "
-        "label with ids, overdue tasks, tasks due today, Inbox tasks, and counts.",
+        "Start here. Today's date and time zone, the Agent mode, every area and open project with "
+        "ids and the owner's descriptions, every label, overdue tasks, tasks due today, Inbox "
+        "tasks, and counts.",
         t.Empty,
         get_overview,
     ),
@@ -727,7 +736,8 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "save_project",
         "write",
-        "Create a project (omit id) or update one.",
+        "Create a project (omit id) or update one. The description is the owner's; change it "
+        "only when asked.",
         t.SaveProject,
         save_project,
         _prepare_project,
@@ -736,7 +746,8 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "save_area",
         "write",
-        "Create an area (omit id) or update one.",
+        "Create an area (omit id) or update one. The description is the owner's; change it only "
+        "when asked.",
         t.SaveArea,
         _save_named("areas", Area, "area"),
         lambda svc, a: _prepare_named("areas", svc, a),

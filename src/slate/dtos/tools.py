@@ -57,6 +57,9 @@ class In(BaseModel):
 class AreaRow(Out):
     id: UUID
     name: Untrusted
+    description: Untrusted = Field(
+        description="The owner's notes on what belongs in this area, in Markdown."
+    )
 
 
 class ProjectRow(Out):
@@ -65,6 +68,9 @@ class ProjectRow(Out):
     area_id: UUID | None
     status: ProjectStatus
     target_date: date | None
+    description: Untrusted = Field(
+        description="The owner's notes on what this project is and what belongs in it, in Markdown."
+    )
 
 
 class LabelRow(Out):
@@ -283,13 +289,14 @@ class SaveProject(In):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     area_id: UUID | None = None
     status: ProjectStatus | None = None
-    description: str | None = None
+    description: str | None = Field(default=None, description="Markdown.")
     target_date: date | None = None
 
 
 class SaveArea(In):
     id: UUID | None = Field(default=None, description="Omit to create.")
     name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, description="Markdown.")
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
 
 

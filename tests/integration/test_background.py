@@ -109,7 +109,10 @@ def test_triage_files_inbox_items_by_how_i_work_and_undo_reverts(fake_model):
     c = _app()
     assert save_key(c).status_code == 200
     c.patch("/api/agent/settings", json={"instructions": "Ideas are notes."})
-    project = c.post("/api/projects", json={"name": "Kitchen"}).json()
+    home = c.post("/api/areas", json={"name": "Home", "description": "House and yard"}).json()
+    project = c.post(
+        "/api/projects", json={"name": "Kitchen", "area_id": home["id"], "description": "Remodel"}
+    ).json()
     idea = _add(c, "What if the kitchen had open shelves")
     chore = _add(c, "Order tiles", priority=4)
     calls = fake_model(
@@ -123,6 +126,8 @@ def test_triage_files_inbox_items_by_how_i_work_and_undo_reverts(fake_model):
     c.patch("/api/agents/triage", json={"mode": "autonomous"})
     assert c.post("/api/agents/triage/run").json() == {"proposed": 0, "applied": 2}
     assert "Ideas are notes." in calls[0] and "note (not actionable)" in calls[0]
+    assert "- Home: House and yard" in calls[0]
+    assert f"- {project['id']} — Kitchen (area Home): Remodel" in calls[0]
     assert c.get(f"/api/tasks/{idea['id']}").json()["kind"] == "note"
     moved = c.get(f"/api/tasks/{chore['id']}").json()
     assert (moved["project_id"], moved["priority"]) == (project["id"], 2)
@@ -173,8 +178,12 @@ def test_categorize_proposes_moves_for_project_less_items_and_rechecks_on_a_new_
     fake_model, fake_place
 ):
     c, clock = _app_with_clock()
-    kitchen = c.post("/api/projects", json={"name": "Kitchen", "description": "The remodel"})
-    kitchen = kitchen.json()
+    home = c.post("/api/areas", json={"name": "Home", "description": "The house\n\nand *yard*"})
+    home = home.json()
+    kitchen = c.post(
+        "/api/projects",
+        json={"name": "Kitchen", "area_id": home["id"], "description": "The remodel"},
+    ).json()
     c.post("/api/projects", json={"name": "Old", "status": "done"})
     filed = _add(c, "Grout the backsplash", project_id=kitchen["id"])
     tiles = _add(c, "Order tiles")
@@ -193,7 +202,9 @@ def test_categorize_proposes_moves_for_project_less_items_and_rechecks_on_a_new_
     )
     assert c.post("/api/agents/categorize/run").json() == {"proposed": 1, "applied": 0}
     sent = calls[0]
-    assert "Kitchen: The remodel" in sent and "Old" not in sent
+    assert "Kitchen (area Home): The remodel" in sent and "Old" not in sent
+    # A multi-line description is folded onto its line.
+    assert "- Home: The house and *yard*" in sent
     assert tiles["key"] in sent and seeds["key"] in sent
     assert filed["key"] not in sent and asked["key"] not in sent
     [p] = [p for p in _changes(c, "pending") if p["origin"] == "categorize"]
@@ -210,6 +221,13 @@ def test_categorize_proposes_moves_for_project_less_items_and_rechecks_on_a_new_
     c.post("/api/projects", json={"name": "Garden"})
     c.post("/api/agents/categorize/run")
     assert len(calls) == 2 and seeds["key"] in calls[1] and tiles["key"] not in calls[1]
+    # So does a changed area description.
+    c.post("/api/agents/categorize/run")
+    assert len(calls) == 2
+    clock.advance(minutes=1)
+    c.patch(f"/api/areas/{home['id']}", json={"description": "House, yard, and seeds"})
+    c.post("/api/agents/categorize/run")
+    assert len(calls) == 3 and "- Home: House, yard, and seeds" in calls[2]
 
 
 def test_categorize_works_through_a_backlog_in_batches_and_undo_restores(fake_place, monkeypatch):
