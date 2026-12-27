@@ -1255,6 +1255,14 @@ function calendarRoute(
     return undefined;
   }
   if (what === "accounts" && action === "refresh") return calendarAccounts.find((a) => a.id === id);
+  if ((what === "check" || what === "sync") && method === "POST") {
+    const synced = calendarAccounts.find((a) => a.write_calendar_url);
+    return {
+      syncing: Boolean(synced),
+      changed: what === "sync",
+      last_synced: synced ? new Date(Date.now() - 2 * 60_000).toISOString() : null,
+    };
+  }
   if (what === "events" && method === "GET") {
     const start = q.get("start") ?? today;
     const end = q.get("end") ?? today;

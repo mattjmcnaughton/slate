@@ -1,11 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTaskActions } from "../lib/actions";
 import { api } from "../lib/api";
 import { keyLabels } from "../lib/keys";
 import { useGo } from "../lib/nav";
 import { disablePush } from "../lib/push";
-import { useDebounced, useLookups, useToday } from "../lib/queries";
+import { syncCalendarNow, useDebounced, useLookups, useToday } from "../lib/queries";
 import { useDesk } from "../stores/desk";
 import { useTheme } from "../stores/theme";
 import { type MenuKind, targetIds, useUI } from "../stores/ui";
@@ -33,6 +33,7 @@ import {
   IconTrash,
   IconUpcoming,
   PriorityIcon,
+  IconSync,
   StatusIcon,
 } from "./icons";
 
@@ -87,6 +88,7 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
   const lookups = useLookups();
   const today = useToday();
   const theme = useTheme();
+  const queryClient = useQueryClient();
   const actions = useTaskActions();
   const page = useUI((s) => s.page);
   const [query, setQuery] = useState("");
@@ -315,6 +317,26 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
           useDesk.getState().setByHand(false);
           navigate("/");
         },
+      },
+      {
+        id: "sync-calendar",
+        group: "Commands",
+        label: "Sync calendar now",
+        icon: <IconSync size={14} />,
+        run: () =>
+          syncCalendarNow(queryClient).then(
+            (r) =>
+              useUI.getState().toast({
+                message: r.syncing
+                  ? "Synced with the Slate calendar"
+                  : "Turn on sync in Settings → Calendars first",
+              }),
+            (e: unknown) =>
+              useUI.getState().toast({
+                tone: "error",
+                message: e instanceof Error ? e.message : "The calendar did not answer",
+              }),
+          ),
       },
       {
         id: "keys",

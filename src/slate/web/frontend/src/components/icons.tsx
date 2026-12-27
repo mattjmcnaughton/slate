@@ -218,6 +218,10 @@ export const IconSettings = (p: IconProps) => (
   />
 );
 export const IconChevron = (p: IconProps) => <Icon {...p} d="M6 4l4 4-4 4" />;
+export const IconChevronLeft = (p: IconProps) => <Icon {...p} d="M10 4L6 8l4 4" />;
+export const IconSync = (p: IconProps) => (
+  <Icon {...p} d="M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.5h-2.5" />
+);
 export const IconBack = (p: IconProps) => <Icon {...p} d="M10 3.5L5.5 8l4.5 4.5" />;
 export const IconTag = (p: IconProps) => (
   <Icon {...p} d="M2.5 2.5h5.3l6 6-5.3 5.3-6-6zM5.3 5.3h.01" />

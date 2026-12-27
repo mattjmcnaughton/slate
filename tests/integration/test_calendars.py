@@ -16,9 +16,12 @@ from fastapi.testclient import TestClient
 from structlog.testing import capture_logs
 
 from slate.app import create_app
+from slate.clock import FixedClock
+from slate.db import make_engine, make_sessionmaker, run_migrations
 from slate.fakes.calendar import FASTMAIL_PASSWORD, FASTMAIL_USER, FakeCalendar, demo_server
+from slate.repositories.sql import SqlUnitOfWorkFactory
 from slate.services import ics
-from tests.integration.test_api import _client, _container, _sign_in
+from tests.integration.test_api import NOW, _client, _container, _sign_in
 
 TODAY = date(2026, 11, 21)  # the tests' clock: Sat 09:00 in New York
 FAKE = "http://fake"
@@ -281,7 +284,7 @@ class CountingFactory:
         return self.inner(*a, **kw)
 
 
-def test_the_change_check_reads_no_database_until_the_calendar_changes(client, fake):
+def test_the_minute_check_reads_no_database_until_the_calendar_changes(client, fake):
     _sync_on(client)
     _block(client)
     _sync(client)
@@ -289,15 +292,63 @@ def test_the_change_check_reads_no_database_until_the_calendar_changes(client, f
     container = client.app.state.container
     counting = CountingFactory(container.uow_factory)
     container.uow_factory = counting
+    sync._changed.clear()  # left set by this test's own writes
     try:
-        assert client.portal.call(sync.changed_remotely) is False
+        r = client.post("/api/calendar/check")
+        assert r.status_code == 200
+        body = r.json()
+        assert (body["syncing"], body["changed"]) == (True, False)
+        assert body["last_synced"] is not None
+        assert counting.opened == 0, "a quiet check asks Fastmail only"
+        assert not sync._changed.is_set(), "the check does not set off a sync of its own"
+
         cal = _slate_cal(fake)
         start = datetime(2026, 11, 25, 15, 0, tzinfo=UTC)
-        cal.put("new.ics", ics.new_event("new@phone", "New", start, start, datetime.now(UTC)))
-        assert client.portal.call(sync.changed_remotely) is True
-        assert counting.opened == 0, "a check asks Fastmail only"
+        end = start + timedelta(minutes=20)
+        cal.put("new.ics", ics.new_event("new@phone", "From phone", start, end, datetime.now(UTC)))
+        assert client.post("/api/calendar/check").json()["changed"] is True
+        assert counting.opened > 0
     finally:
         container.uow_factory = counting.inner
+    assert "From phone" in [t["title"] for t in client.get("/api/tasks").json()]
+
+
+def test_sync_now_runs_at_once_and_reports_when(client, fake):
+    assert client.post("/api/calendar/sync").json() == {
+        "syncing": False,
+        "changed": False,
+        "last_synced": None,
+    }
+    _sync_on(client)
+    block = _block(client)
+    r = client.post("/api/calendar/sync").json()
+    assert r["syncing"] and r["changed"] and r["last_synced"]
+    assert f"slate-{block['id']}.ics" in _slate_cal(fake).objects
+
+
+def test_a_synced_item_is_saved_in_a_sql_database(fake, tmp_path):
+    """The background sync commits: without it SQL rolls back the item an event made,
+    after the event was already deleted on the calendar."""
+    engine = make_engine(f"sqlite+aiosqlite:///{tmp_path / 'slate.db'}")
+    container = _container(
+        model_key_secret=KEY,
+        calendar_transport=httpx.ASGITransport(app=fake.app()),
+        uow_factory=SqlUnitOfWorkFactory(make_sessionmaker(engine), FixedClock(NOW)),
+        startup=[lambda c: run_migrations(engine)],
+    )
+    with _client(container) as c:
+        _sign_in(c)
+        c.patch("/api/settings", json={"timezone": "America/New_York"})
+        _sync_on(c)
+        cal = _slate_cal(fake)
+        start = datetime(2026, 11, 23, 20, 0, tzinfo=UTC)
+        end = start + timedelta(minutes=30)
+        cal.put("call.ics", ics.new_event("call@phone", "Call", start, end, datetime.now(UTC)))
+        _sync(c)
+        [item] = [t for t in c.get("/api/tasks").json() if t["title"] == "Call"]
+        assert list(cal.objects) == [f"slate-{item['id']}.ics"]
+        _sync(c)
+        assert list(cal.objects) == [f"slate-{item['id']}.ics"], "kept after the next sync"
 
 
 async def _stored(container):

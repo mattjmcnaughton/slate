@@ -8,30 +8,37 @@
  * from data already loaded: no AI call, no extra query.
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useState } from "react";
-import { type ExternalEvent, type Task, api } from "../lib/api";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { type CalendarSync, type ExternalEvent, type Task, api } from "../lib/api";
 import {
   addDays,
   addMinutes,
   dayOfMonth,
+  diffDays,
   formatDuration,
   formatLong,
+  formatRelative,
   formatTime,
   monthName,
   weekdayName,
 } from "../lib/dates";
+import { isEditable } from "../lib/keys";
 import { useGo, usePath } from "../lib/nav";
 import {
   type Lookups,
+  refreshAfterSync,
+  syncCalendarNow,
   useAgenda,
+  useAgendaRange,
   useCalendarAccounts,
   useCalendarEvents,
+  useCalendarSync,
   useLookups,
 } from "../lib/queries";
 import { useUI } from "../stores/ui";
 import { type EventDraft, EventSheet } from "./CalendarEvent";
 import { PanelFrame } from "./Panels";
-import { IconRepeat } from "./icons";
+import { IconChevron, IconChevronLeft, IconRepeat, IconSync } from "./icons";
 
 const HOUR = 52; // px per hour
 const START = 7; // first hour drawn
@@ -65,6 +72,22 @@ type Laid = Placed | EventPlaced;
 
 /** Opens the event editor; CalendarPanel owns it. */
 const OpenEvent = createContext<(draft: EventDraft) => void>(() => {});
+
+/**
+ * Which week is shown. Weeks start on today, so the first week is the seven days
+ * from today, as before; `focus` is the day the day view shows, and moving it past
+ * the week moves the week.
+ */
+interface Nav {
+  today?: string;
+  focus?: string;
+  start?: string;
+  setFocus: (date: string | null) => void;
+  /** Back (-1) or ahead (1) a day in the day view, a week in the week view. */
+  shift: (n: number) => void;
+  sync?: CalendarSync;
+}
+const NavContext = createContext<Nav>({ setFocus: () => {}, shift: () => {} });
 
 const isOpen = (t: Task) => t.status !== "done" && t.status !== "canceled";
 const mins = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
@@ -121,11 +144,13 @@ interface Days {
   errors: string[];
 }
 
-/** One day's timed items, ghosts, the dated items with no time, and other calendars. */
-function useDays(count: number): Days {
-  const { data } = useAgenda(Math.max(count, 7));
-  const range = data?.days.slice(0, count) ?? [];
-  const external = useCalendarEvents(range[0]?.date, range[range.length - 1]?.date).data;
+/** The week from `start`: timed items, ghosts, dated items with no time, and other calendars. */
+function useDays(start: string | undefined): Days {
+  const end = start ? addDays(start, 6) : undefined;
+  const { data } = useAgendaRange(start, end);
+  // A later week's ghosts belong to items due earlier, which this week's agenda lacks.
+  const current = useAgenda().data;
+  const external = useCalendarEvents(start, end).data;
   const accounts = useCalendarAccounts().data?.accounts ?? [];
   if (!data) return { days: [], overdue: [], errors: [] };
   const names = new Map(accounts.map((a) => [a.id, a.name]));
@@ -133,9 +158,11 @@ function useDays(count: number): Days {
     (e) => `${names.get(e.account_id) ?? "A calendar"}: ${e.message}`,
   );
   const byId = new Map<string, Task>();
-  for (const d of data.days) for (const t of d.tasks) byId.set(t.id, t);
-  for (const t of data.overdue) byId.set(t.id, t);
-  const days = data.days.slice(0, count).map((d): Day => {
+  for (const a of [current, data]) {
+    for (const d of a?.days ?? []) for (const t of d.tasks) byId.set(t.id, t);
+    for (const t of a?.overdue ?? []) byId.set(t.id, t);
+  }
+  const days = data.days.map((d): Day => {
     const timed: Placed[] = [];
     const anytime: Task[] = [];
     for (const t of d.tasks) {
@@ -179,6 +206,86 @@ function useDays(count: number): Days {
     return { date: d.date, timed, anytime, planned, events, allDay: mine.filter((e) => e.all_day) };
   });
   return { today: data.today, days, overdue: data.overdue.filter(isOpen), errors };
+}
+
+/** Back, the week shown, ahead, Today, and the Slate calendar's sync. */
+function RangeBar({ week }: { week: boolean }) {
+  const { today, focus, start, shift, setFocus, sync } = useContext(NavContext);
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  if (!today || !focus || !start) return null;
+  const end = addDays(start, 6);
+  const unit = week ? "week" : "day";
+  const away = week ? start !== today : focus !== today;
+  const label =
+    monthName(start, true) === monthName(end, true)
+      ? `${monthName(start, true)} ${dayOfMonth(start)} – ${dayOfMonth(end)}`
+      : `${monthName(start, true)} ${dayOfMonth(start)} – ${monthName(end, true)} ${dayOfMonth(end)}`;
+  const syncNow = () => {
+    setBusy(true);
+    syncCalendarNow(qc)
+      .catch((e: unknown) =>
+        useUI.getState().toast({
+          tone: "error",
+          message: e instanceof Error ? e.message : "The calendar did not answer",
+        }),
+      )
+      .finally(() => setBusy(false));
+  };
+  const arrow =
+    "flex h-8 w-8 items-center justify-center rounded-md text-ink2 hover:bg-hover desk:h-7 desk:w-7";
+  return (
+    <div className="flex items-center gap-1 border-b border-line px-2 py-1 desk:px-3">
+      <button
+        type="button"
+        onClick={() => shift(-1)}
+        aria-label={`Previous ${unit}`}
+        title={`Previous ${unit} ([)`}
+        className={arrow}
+      >
+        <IconChevronLeft size={14} />
+      </button>
+      <span className="min-w-0 truncate text-ui font-medium tabular-nums text-ink">{label}</span>
+      <button
+        type="button"
+        onClick={() => shift(1)}
+        aria-label={`Next ${unit}`}
+        title={`Next ${unit} (])`}
+        className={arrow}
+      >
+        <IconChevron size={14} />
+      </button>
+      {away && (
+        <button
+          type="button"
+          onClick={() => setFocus(null)}
+          title="Back to today (t)"
+          className="ml-1 h-7 rounded-md border border-line2 px-2.5 text-meta font-medium text-ink2 hover:bg-hover"
+        >
+          Today
+        </button>
+      )}
+      <span className="flex-1" />
+      {sync?.syncing && (
+        <button
+          type="button"
+          onClick={syncNow}
+          disabled={busy}
+          title="Sync with the Slate calendar now"
+          className="flex h-7 items-center gap-1.5 rounded-md px-2 text-meta text-ink3 hover:bg-hover hover:text-ink2"
+        >
+          <IconSync size={13} className={busy ? "animate-spin" : ""} />
+          <span>
+            {busy
+              ? "Syncing"
+              : sync.last_synced
+                ? `Synced ${formatRelative(sync.last_synced)}`
+                : "Sync now"}
+          </span>
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** Plan: each Anytime item, longest first, into the first free gap between 9 and 6. */
@@ -575,14 +682,15 @@ function useApplyPlan() {
 }
 
 function DayView({ planning }: { planning: boolean }) {
-  const { today, days, overdue, errors } = useDays(7);
+  const nav = useContext(NavContext);
+  const { today, days, overdue, errors } = useDays(nav.start);
   const lookups = useLookups();
   const go = useGo();
   const now = useNowMinutes();
   const openEvent = useContext(OpenEvent);
   const hasCalendars = Boolean(useCalendarAccounts().data?.accounts.length);
-  const [selected, setSelected] = useState<string | null>(null);
-  const date = selected ?? today;
+  const setSelected = nav.setFocus;
+  const date = nav.focus ?? today;
   // After 6 there is no free time left today, so Plan works on tomorrow.
   const rollover = planning && date === today && now > DAY_END - 60;
   const shownDate = rollover && date ? addDays(date, 1) : date;
@@ -636,6 +744,7 @@ function DayView({ planning }: { planning: boolean }) {
         </div>
       }
     >
+      <RangeBar week={false} />
       {today && (
         <WeekStrip days={days} today={today} selected={shownDate ?? today} onSelect={setSelected} />
       )}
@@ -686,7 +795,8 @@ function DayView({ planning }: { planning: boolean }) {
 }
 
 function WeekView() {
-  const { today, days, errors } = useDays(7);
+  const nav = useContext(NavContext);
+  const { today, days, errors } = useDays(nav.start);
   const lookups = useLookups();
   const go = useGo();
   const now = useNowMinutes();
@@ -703,6 +813,7 @@ function WeekView() {
       }
       actions={<ModeToggle week />}
     >
+      <RangeBar week />
       <CalendarErrors errors={errors} />
       {/* Phone: one row per day, with how full it is and its timed items. */}
       <div className="desk:hidden">
@@ -730,7 +841,10 @@ function WeekView() {
             <button
               key={d.date}
               type="button"
-              onClick={() => go("/calendar")}
+              onClick={() => {
+                nav.setFocus(d.date);
+                go("/calendar");
+              }}
               className="block w-full border-b border-line px-4 py-2.5 text-left"
             >
               <div className="flex items-baseline gap-2">
@@ -842,10 +956,63 @@ function WeekView() {
 export function CalendarPanel() {
   const [, , mode] = usePath().split("/");
   const [draft, setDraft] = useState<EventDraft | null>(null);
+  const qc = useQueryClient();
+  const today = useAgenda().data?.today;
+  const [picked, setFocus] = useState<string | null>(null);
+  const focus = picked ?? today;
+  const start =
+    today && focus ? addDays(today, 7 * Math.floor(diffDays(focus, today) / 7)) : undefined;
+  const step = mode === "week" ? 7 : 1;
+  const shift = (n: number) => {
+    if (focus) setFocus(addDays(focus, n * step));
+  };
+  const sync = useCalendarSync();
+  // A check that synced changes: show the items and events it changed. Each sync
+  // moves last_synced, so a new answer is a new object.
+  const checked = sync.data;
+  useEffect(() => {
+    if (checked?.changed) refreshAfterSync(qc);
+  }, [checked, qc]);
+
+  const shiftRef = useRef(shift);
+  shiftRef.current = shift;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isEditable(e.target)) return;
+      if (e.key === "[") shiftRef.current(-1);
+      else if (e.key === "]") shiftRef.current(1);
+      else if (e.key === "t") setFocus(null);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Swipe on the phone: left for ahead, right for back. Mostly-vertical drags scroll.
+  const touch = useRef<{ x: number; y: number } | null>(null);
+  const onTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    touch.current = t ? { x: t.clientX, y: t.clientY } : null;
+  };
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const from = touch.current;
+    const t = e.changedTouches[0];
+    touch.current = null;
+    if (!from || !t) return;
+    const dx = t.clientX - from.x;
+    const dy = t.clientY - from.y;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) shift(dx < 0 ? 1 : -1);
+  };
+
   return (
-    <OpenEvent.Provider value={setDraft}>
-      {mode === "week" ? <WeekView /> : <DayView planning={mode === "plan"} />}
-      {draft && <EventSheet draft={draft} onClose={() => setDraft(null)} />}
-    </OpenEvent.Provider>
+    <NavContext.Provider value={{ today, focus, start, setFocus, shift, sync: sync.data }}>
+      <OpenEvent.Provider value={setDraft}>
+        <div className="contents" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+          {mode === "week" ? <WeekView /> : <DayView planning={mode === "plan"} />}
+        </div>
+        {draft && <EventSheet draft={draft} onClose={() => setDraft(null)} />}
+      </OpenEvent.Provider>
+    </NavContext.Provider>
   );
 }

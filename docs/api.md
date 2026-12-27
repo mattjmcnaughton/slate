@@ -94,6 +94,8 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | PATCH | `/api/calendar/accounts/{account_id}` | Patch Account |
 | DELETE | `/api/calendar/accounts/{account_id}` | Remove Account |
 | POST | `/api/calendar/accounts/{account_id}/refresh` | Find the account's calendars again |
+| POST | `/api/calendar/check` | Sync the Slate calendar if it changed: Asks the calendar server for the Slate calendar's change tag and syncs only when it moved, so a quiet calendar reads no database. The calendar view calls this every minute while it is open and visible. |
+| POST | `/api/calendar/sync` | Sync the Slate calendar now |
 | GET | `/api/calendar/events` | Events of shown calendars |
 | POST | `/api/calendar/events` | Create an event, or change one (with href) |
 | POST | `/api/calendar/events/delete` | Delete an event |

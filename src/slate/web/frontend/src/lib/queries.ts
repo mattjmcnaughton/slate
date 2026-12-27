@@ -57,6 +57,8 @@ export const qk = {
   pending: ["pending-changes"] as const,
   conversation: ["conversation"] as const,
   calendarAccounts: ["calendar-accounts"] as const,
+  calendarSync: ["calendar-sync"] as const,
+  agendaRange: (start: string, end: string) => ["agenda", "range", start, end] as const,
   calendarEvents: (start: string, end: string) => ["calendar-events", start, end] as const,
 };
 
@@ -123,6 +125,43 @@ export const useTasks = (q: TaskQuery, enabled = true) =>
 export function useAgenda(days = 14) {
   const qc = useQueryClient();
   return useQuery({ ...agendaQuery(qc, days), placeholderData: keepPreviousData });
+}
+
+/** Agenda for [start, end], for a calendar looking at another week. */
+export const useAgendaRange = (start?: string, end?: string) =>
+  useQuery({
+    queryKey: qk.agendaRange(start ?? "", end ?? ""),
+    queryFn: () => api.agenda(start, end),
+    enabled: Boolean(start && end),
+    placeholderData: keepPreviousData,
+  });
+
+/**
+ * The Slate calendar's sync, checked every minute while a calendar view is mounted
+ * and the tab is visible (React Query pauses the interval in a hidden tab), and
+ * again when the tab comes back.
+ */
+export const useCalendarSync = () =>
+  useQuery({
+    queryKey: qk.calendarSync,
+    queryFn: api.checkCalendar,
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: "always",
+    staleTime: 0,
+    retry: false,
+  });
+
+/** Items and events after a sync changed them. */
+export function refreshAfterSync(qc: QueryClient) {
+  for (const key of ["agenda", "tasks", "calendar-events"])
+    qc.invalidateQueries({ queryKey: [key] });
+}
+
+export async function syncCalendarNow(qc: QueryClient) {
+  const s = await api.syncCalendar();
+  qc.setQueryData(qk.calendarSync, s);
+  refreshAfterSync(qc);
+  return s;
 }
 
 export const useCalendarAccounts = () =>
