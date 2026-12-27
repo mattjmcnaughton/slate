@@ -128,13 +128,13 @@ async def _warm_agent() -> None:
 
 def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
     from slate.services.background import BackgroundRunner
-    from slate.services.calendars import CalendarPusher
+    from slate.services.calendars import CalendarSync
     from slate.services.reminders import ReminderRunner
 
     mcp = LazyMCP(container)
     runner = BackgroundRunner(container)
     reminders = ReminderRunner(container)
-    pusher = CalendarPusher(container)
+    pusher = CalendarSync(container)
 
     def after_background_run() -> None:
         # Background agents' own writes can move a timed item too.

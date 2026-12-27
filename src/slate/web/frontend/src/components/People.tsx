@@ -19,6 +19,7 @@ const NAMES: Record<string, string> = {
   triage: "Triage",
   categorize: "Categorize",
   cleanup: "Clean up",
+  calendar: "Your calendar",
 };
 
 /** Who made a change: the chat agent, a named MCP agent, or a background agent by name. */

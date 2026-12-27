@@ -1150,6 +1150,7 @@ function create(fields: Partial<Task> & { title: string }): Task {
 const FM = uuid(12, 1);
 const FM_PERSONAL = "https://caldav.fastmail.com/dav/calendars/user/matt@fastmail.com/personal/";
 const FM_WORK = "https://caldav.fastmail.com/dav/calendars/user/matt@fastmail.com/work/";
+const FM_SLATE = "https://caldav.fastmail.com/dav/calendars/user/matt@fastmail.com/slate/";
 let calendarAccounts: CalendarAccount[] = [];
 let externalEvents: ExternalEvent[] = [];
 
@@ -1165,8 +1166,9 @@ function demoCalendars() {
       calendars: [
         { url: FM_PERSONAL, name: "Personal", color: "#3a7bd5", show: true },
         { url: FM_WORK, name: "Work", color: "#8e44ad", show: true },
+        { url: FM_SLATE, name: "Slate", color: "#c0392b", show: true },
       ],
-      write_calendar_url: FM_PERSONAL,
+      write_calendar_url: FM_SLATE,
     },
   ];
   const ev = (
@@ -1233,9 +1235,12 @@ function calendarRoute(
     const shownBody = body.shown as Record<string, boolean> | undefined;
     if (shownBody)
       a.calendars = a.calendars.map((c) => ({ ...c, show: shownBody[c.url] ?? c.show }));
-    if ("write_calendar_url" in body) {
+    if (body.sync === false) a.write_calendar_url = null;
+    if (body.sync === true) {
       for (const other of calendarAccounts) other.write_calendar_url = null;
-      a.write_calendar_url = (body.write_calendar_url as string | null) ?? null;
+      if (!a.calendars.some((c) => c.name === "Slate"))
+        a.calendars.push({ url: `${a.base_url}slate/`, name: "Slate", color: null, show: true });
+      a.write_calendar_url = a.calendars.find((c) => c.name === "Slate")?.url ?? null;
     }
     return a;
   }

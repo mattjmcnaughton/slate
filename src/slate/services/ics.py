@@ -1,11 +1,12 @@
 """Just enough iCalendar (RFC 5545) for calendar sync: read VEVENTs, write Slate's own.
 
 Reading unfolds lines, reads each VEVENT's UID, SUMMARY, DTSTART, DTEND or
-DURATION, RRULE, EXDATE, and RECURRENCE-ID, and expands repeats into the asked
-range with dateutil. Times with a TZID are read in that zone; floating times are
-read in the caller's zone. Writing a whole event is only for Slate's own events;
-changing someone else's event edits its lines in place (``edit_event``), so the
-properties Slate does not know about, such as attendees and alarms, survive.
+DURATION, RRULE, EXDATE, RECURRENCE-ID, and LAST-MODIFIED (else DTSTAMP), and
+expands repeats into the asked range with dateutil. Times with a TZID are read in
+that zone; floating times are read in the caller's zone. Writing a whole event is
+only for Slate's own events; changing someone else's event edits its lines in place
+(``edit_event``), so the properties Slate does not know about, such as attendees
+and alarms, survive.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ class Occurrence:
     end: datetime | date
     all_day: bool
     repeating: bool
+    modified: datetime | None = None  # LAST-MODIFIED, else DTSTAMP
 
 
 def unfold(text: str) -> list[str]:
@@ -141,6 +143,10 @@ def occurrences(text: str, start: datetime, end: datetime, tz: ZoneInfo) -> list
                 ev["summary"] = unescape(value)
             elif name in ("DTSTART", "DTEND", "RECURRENCE-ID"):
                 ev[name] = parse_value(value, params, tz)
+            elif name in ("LAST-MODIFIED", "DTSTAMP"):
+                stamp = parse_value(value, params, ZoneInfo("UTC"))
+                if isinstance(stamp, datetime):
+                    ev[name] = stamp
             elif name == "DURATION":
                 ev["DURATION"] = parse_duration(value)
             elif name == "RRULE":
@@ -179,6 +185,7 @@ def occurrences(text: str, start: datetime, end: datetime, tz: ZoneInfo) -> list
                 end=finish,
                 all_day=all_day,
                 repeating=repeating,
+                modified=ev.get("LAST-MODIFIED") or ev.get("DTSTAMP"),
             )
         )
 
@@ -251,6 +258,7 @@ def new_event(
         "BEGIN:VEVENT",
         f"UID:{uid}",
         f"DTSTAMP:{_stamp(now)}",
+        f"LAST-MODIFIED:{_stamp(now)}",
         _prop("DTSTART", start),
         _prop("DTEND", end),
         f"SUMMARY:{escape(summary)}",

@@ -1071,10 +1071,7 @@ function CalendarsTab() {
   const patchAccount = (id: string, body: CalendarAccountPatch) =>
     api.patchCalendarAccount(id, body).then(refresh, fail);
   const accounts = data?.accounts ?? [];
-  const target = accounts.find((a) => a.write_calendar_url);
-  const targets = accounts.flatMap((a) =>
-    a.calendars.map((c) => ({ value: `${a.id} ${c.url}`, label: `${c.name} · ${a.name}` })),
-  );
+  const synced = accounts.find((a) => a.write_calendar_url);
   return (
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-panel">
       <div className="mx-auto max-w-[760px] px-5 pb-16 pt-6 desk:px-8 desk:pt-7">
@@ -1091,26 +1088,22 @@ function CalendarsTab() {
         <div className="mt-3">
           {accounts.length > 0 && (
             <Row
-              label="Slate's items"
-              hint="Items with a day, a time, and a duration are kept as events in this calendar, so your phone's calendar shows them too."
+              label="Sync Slate's items"
+              hint={`Items with a day, a time, and a duration are kept as events in a calendar named "Slate", so your phone shows them. Moving, renaming, or deleting one there changes the item, and an event you add there becomes an item. Slate checks for changes every 10 minutes.`}
             >
               <select
-                aria-label="Calendar for Slate's items"
-                value={target ? `${target.id} ${target.write_calendar_url}` : ""}
+                aria-label="Sync Slate's items"
+                value={synced?.id ?? ""}
                 onChange={(e) => {
-                  const [id, ...url] = e.target.value.split(" ");
-                  if (!e.target.value) {
-                    if (target) patchAccount(target.id, { write_calendar_url: null });
-                    return;
-                  }
-                  patchAccount(id, { write_calendar_url: url.join(" ") });
+                  if (e.target.value) patchAccount(e.target.value, { sync: true });
+                  else if (synced) patchAccount(synced.id, { sync: false });
                 }}
                 className="field h-10 w-full max-w-[360px] desk:h-8"
               >
                 <option value="">Keep them in Slate only</option>
-                {targets.map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.label}
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    Slate calendar in {a.name}
                   </option>
                 ))}
               </select>

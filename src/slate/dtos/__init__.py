@@ -535,7 +535,7 @@ class CalendarAccountOut(Model):
     hint: str = Field(description="Last four characters of the app password.")
     calendars: list[CalendarOut]
     write_calendar_url: str | None = Field(
-        default=None, description="Where Slate keeps its timed items as events."
+        default=None, description="The Slate calendar synced with Slate's timed items."
     )
 
 
@@ -557,8 +557,10 @@ class CalendarAccountPatch(Model):
     shown: dict[str, bool] | None = Field(
         default=None, description="Calendar URL -> whether Slate shows its events."
     )
-    write_calendar_url: str | None = Field(
-        default=None, description="Keep Slate's timed items in this calendar; null stops."
+    sync: bool | None = Field(
+        default=None,
+        description="true: sync Slate's timed items with this account's Slate calendar, "
+        "made if missing (and stop syncing any other account); false: stop.",
     )
 
 

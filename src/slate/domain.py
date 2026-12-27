@@ -330,8 +330,10 @@ class CalendarAccount:
     ``caldav`` (Fastmail or any CalDAV server, with a username and an app password) is
     the only one. ``ciphertext`` is the app password under Fernet; ``hint``
     is its last four characters. ``calendars`` holds what discovery found, as
-    ``{"url", "name", "color", "show"}``. ``write_calendar_url`` is where Slate puts
-    its own timed items as events, or None to keep them in Slate.
+    ``{"url", "name", "color", "show"}``. ``write_calendar_url`` is the account's
+    "Slate" calendar, synced both ways with Slate's timed items, or None to keep them
+    in Slate. ``synced_uids`` are Slate's events found there after the last sync, at
+    ``synced_at``.
     """
 
     provider: str
@@ -342,6 +344,8 @@ class CalendarAccount:
     hint: str = ""
     calendars: list[dict[str, Any]] = field(default_factory=list)
     write_calendar_url: str | None = None
+    synced_uids: list[str] = field(default_factory=list)
+    synced_at: datetime | None = None
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None

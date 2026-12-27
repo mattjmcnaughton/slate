@@ -17,7 +17,9 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 from urllib.parse import urljoin
+from uuid import uuid4
 from xml.etree import ElementTree as ET
+from xml.sax.saxutils import escape
 
 import structlog
 
@@ -37,7 +39,12 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav", "a": "http://apple.com/ns/ical/"}
+NS = {
+    "d": "DAV:",
+    "c": "urn:ietf:params:xml:ns:caldav",
+    "a": "http://apple.com/ns/ical/",
+    "cs": "http://calendarserver.org/ns/",
+}
 
 
 @dataclass(frozen=True)
@@ -98,7 +105,8 @@ class CalDAVClient:
     async def _propfind(self, url: str, props: str, depth: str) -> ET.Element:
         body = _xml(
             '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" '
-            f'xmlns:a="http://apple.com/ns/ical/"><d:prop>{props}</d:prop></d:propfind>'
+            'xmlns:a="http://apple.com/ns/ical/" xmlns:cs="http://calendarserver.org/ns/">'
+            f"<d:prop>{props}</d:prop></d:propfind>"
         )
         r = await self._send(
             "PROPFIND",
@@ -112,15 +120,39 @@ class CalDAVClient:
         text = (el.text or "").strip() if el is not None else ""
         return urljoin(url, text) if text else None
 
-    async def calendars(self) -> list[RemoteCalendar]:
-        """The event calendars of the signed-in user, found from ``base_url``."""
+    async def home(self) -> str:
+        """The signed-in user's calendar home, found from ``base_url``."""
         root = await self._propfind(self.base_url, "<d:current-user-principal/>", "0")
         principal = (
             self._href(self.base_url, root.find(".//d:current-user-principal/d:href", NS))
             or self.base_url
         )
         root = await self._propfind(principal, "<c:calendar-home-set/>", "0")
-        home = self._href(principal, root.find(".//c:calendar-home-set/d:href", NS)) or principal
+        return self._href(principal, root.find(".//c:calendar-home-set/d:href", NS)) or principal
+
+    async def mkcalendar(self, url: str, name: str) -> None:
+        body = _xml(
+            '<c:mkcalendar xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:set>'
+            f"<d:prop><d:displayname>{escape(name)}</d:displayname>"
+            '<c:supported-calendar-component-set><c:comp name="VEVENT"/>'
+            "</c:supported-calendar-component-set></d:prop></d:set></c:mkcalendar>"
+        )
+        await self._send(
+            "MKCALENDAR", url, body, {"Content-Type": "application/xml; charset=utf-8"}
+        )
+
+    async def ctag(self, calendar_url: str) -> str | None:
+        """The calendar's getctag, else its sync-token: either changes with any edit."""
+        root = await self._propfind(calendar_url, "<cs:getctag/><d:sync-token/>", "0")
+        for path in (".//cs:getctag", ".//d:sync-token"):
+            value = (root.findtext(path, "", NS) or "").strip()
+            if value:
+                return value
+        return None
+
+    async def calendars(self) -> list[RemoteCalendar]:
+        """The event calendars of the signed-in user, found from ``base_url``."""
+        home = await self.home()
         root = await self._propfind(
             home,
             "<d:resourcetype/><d:displayname/><a:calendar-color/>"
@@ -197,6 +229,14 @@ class CalDAVProvider:
     async def calendars(self) -> list[RemoteCalendar]:
         return await self.client.calendars()
 
+    async def create_calendar(self, name: str) -> RemoteCalendar:
+        url = f"{await self.client.home()}{uuid4()}/"
+        await self.client.mkcalendar(url, name)
+        return RemoteCalendar(url=url, name=name, color=None)
+
+    async def change_tag(self, calendar_url: str) -> str | None:
+        return await self.client.ctag(calendar_url)
+
     async def events(
         self, calendar_url: str, start: datetime, end: datetime, tz: ZoneInfo
     ) -> list[RemoteEvent]:
@@ -219,6 +259,7 @@ class CalDAVProvider:
                     end=occ.end,
                     all_day=occ.all_day,
                     repeating=occ.repeating,
+                    modified=occ.modified,
                 )
                 for occ in found
             ]
