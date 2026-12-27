@@ -834,6 +834,8 @@ export function usePatchAgent() {
 /** What Run now did, or why it did not look. */
 function ranMessage(r: AgentRun): string {
   switch (r.skipped) {
+    case "off":
+      return "This agent is off. Turn it on in Settings to run it.";
     case "no_key":
       return "This agent needs your AI key. Add it at the top of this page.";
     case "cap":

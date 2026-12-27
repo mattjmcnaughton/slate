@@ -548,8 +548,10 @@ export type BackgroundMode = "propose" | "auto" | "autonomous";
 
 export type BackgroundTrigger = "save" | "schedule";
 
-/** What can change about a background agent: its mode, and when it runs. */
-export type BackgroundAgentPatch = Partial<Pick<BackgroundAgent, "mode" | "trigger" | "hour">>;
+/** What can change about a background agent: whether it is on, its mode, and when it runs. */
+export type BackgroundAgentPatch = Partial<
+  Pick<BackgroundAgent, "enabled" | "mode" | "trigger" | "hour">
+>;
 
 export interface BackgroundAgent {
   key: BackgroundAgentKey | string;
@@ -558,6 +560,8 @@ export interface BackgroundAgent {
   does: string;
   /** When it runs, in words. */
   runs: string;
+  /** Off: it never runs, so nothing it would read is sent. Its mode and schedule are kept. */
+  enabled: boolean;
   mode: BackgroundMode;
   /** save: shortly after you change items. schedule: once a day at `hour`. */
   trigger: BackgroundTrigger;
@@ -572,7 +576,7 @@ export interface BackgroundAgent {
 export interface AgentRun {
   proposed: number;
   applied: number;
-  skipped?: "no_key" | "cap" | "failed" | "bulk";
+  skipped?: "off" | "no_key" | "cap" | "failed" | "bulk";
 }
 
 export interface AgentMessage {

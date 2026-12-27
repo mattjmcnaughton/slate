@@ -490,3 +490,60 @@ def test_changing_the_time_zone_moves_a_daily_agents_hour():
     c.patch("/api/settings", json={"timezone": "Europe/Berlin"})
     [(_, _, zone)] = runner.due.values()
     assert zone == "Europe/Berlin"
+
+
+def test_an_agent_that_is_off_never_runs_and_keeps_its_mode_for_when_it_is_back_on(fake_model):
+    c, clock = _app_with_clock()
+    runner = c.app.state.background
+    assert save_key(c).status_code == 200
+    clock.advance(seconds=1)
+    item = _add(c, "Order tiles")
+    calls = fake_model(lambda: [Suggestion(ref=item["key"], priority=2, reason="Kitchen work.")])
+    c.patch("/api/agents/triage", json={"mode": "autonomous"})
+    off = c.patch("/api/agents/triage", json={"enabled": False}).json()
+    assert (off["enabled"], off["mode"]) == (False, "autonomous")
+
+    # Not after a save, and not on Run now: nothing is sent to the model.
+    for key in ("duplicates", "categorize", "cleanup"):
+        c.patch(f"/api/agents/{key}", json={"enabled": False})
+    c.portal.call(runner.run_changed)
+    ran = c.post("/api/agents/triage/run").json()
+    assert ran == {"proposed": 0, "applied": 0, "skipped": "off"}
+    assert calls == [] and _changes(c) == []
+
+    # Nor at its hour, on a schedule set while it is off.
+    c.patch("/api/agents/triage", json={"trigger": "schedule", "hour": 13})
+    assert runner.due == {}
+    clock.advance(days=2)
+    c.portal.call(runner.run_due)
+    assert calls == []
+
+    # Back on: the mode it had, and the next due hour from now, not the two days missed.
+    on = c.patch("/api/agents/triage", json={"enabled": True}).json()
+    assert (on["enabled"], on["mode"]) == (True, "autonomous")
+    [(due, _, _)] = runner.due.values()
+    assert due > clock.now()
+    c.portal.call(runner.run_due)
+    assert calls == []
+    assert c.post("/api/agents/triage/run").json() == {"proposed": 0, "applied": 1}
+    assert len(calls) == 1
+
+
+def test_turning_an_agent_off_during_a_model_call_drops_what_the_model_answered(monkeypatch):
+    c, clock = _app_with_clock()
+    clock.advance(seconds=1)
+    item = _add(c, "Order tiles")
+    container = c.app.state.container
+    ws = UUID(c.get("/api/me").json()["workspace_id"])
+
+    async def suggest(config, context):
+        await background.configure(container, ws, "triage", enabled=False)
+        return [Suggestion(ref=item["key"], priority=2, reason="Kitchen work.")]
+
+    monkeypatch.setattr(background, "suggest", suggest)
+    c.patch("/api/agents/triage", json={"mode": "autonomous"})
+    clock.advance(seconds=1)
+    assert c.post("/api/agents/triage/run").json() == {"proposed": 0, "applied": 0}
+    assert _changes(c) == [] and c.get(f"/api/tasks/{item['id']}").json()["priority"] != 2
+    triage = next(a for a in c.get("/api/agents").json() if a["key"] == "triage")
+    assert triage["enabled"] is False
