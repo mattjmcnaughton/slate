@@ -22,6 +22,7 @@ from slate.auth import (
 from slate.clock import Clock, FixedClock, SystemClock
 from slate.repositories.memory import MemoryUnitOfWorkFactory
 from slate.services.oauth import HttpMetadataFetcher, MetadataFetcher
+from slate.services.push import NullPushSender, PushSender, make_sender
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -54,6 +55,8 @@ class Container:
     public_url: str = ""
     # Fetches MCP clients' OAuth metadata documents (services/oauth.py); tests fake it.
     oauth_clients: MetadataFetcher = field(default_factory=HttpMetadataFetcher)
+    # Sends reminders (services/reminders.py); NullPushSender without a VAPID key.
+    push_sender: PushSender = field(default_factory=NullPushSender)
     # Run in order at startup (migrations, seeding); each gets the container.
     startup: list[Callable[[Container], Awaitable[None]]] = field(default_factory=list)
     shutdown: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
@@ -101,6 +104,7 @@ def build_container(settings: Settings) -> Container:
         "agent_model": settings.agent_model,
         "agent_daily_message_cap": settings.agent_daily_message_cap,
         "background_daily_cap": settings.agent_background_daily_cap,
+        "push_sender": make_sender(settings.vapid_private_key, settings.public_url),
     }
     if settings.slate_auth == "dev":
         from slate.seed import provision_dev_user, seed_if_empty

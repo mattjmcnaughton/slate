@@ -678,6 +678,13 @@ export const api = {
     return res.json();
   },
 
+  /** The VAPID key browsers subscribe with; 404 when the server has no key. */
+  pushConfig: () => get<{ public_key: string }>("/api/push/config"),
+  savePushDevice: (subscription: PushSubscriptionJSON) =>
+    put<void>("/api/push/devices", subscription),
+  removePushDevice: (endpoint: string) => post<void>("/api/push/devices/remove", { endpoint }),
+  testPush: () => post<{ devices: number }>("/api/push/test"),
+
   agenda: (start?: string, end?: string) =>
     get<Agenda>(`/api/agenda${queryString({ start, end })}`),
   parse: (text: string) => post<ParseResult>("/api/parse", { text }),

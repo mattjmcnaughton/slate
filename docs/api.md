@@ -131,6 +131,15 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | GET | `/api/oauth/consent` | Get Consent: The pending connection request this browser started, for the /connect page, with the agents it could act as and the one it joins by default. |
 | POST | `/api/oauth/consent` | Answer Consent: Approve (a one-time code) or deny; the browser then goes back to the client. |
 
+## Notifications
+
+| Method | Path | Summary |
+| --- | --- | --- |
+| GET | `/api/push/config` | Push settings: the key browsers subscribe with; 404 when notifications are off |
+| PUT | `/api/push/devices` | Save this browser's push subscription, where reminders go |
+| POST | `/api/push/devices/remove` | Stop sending reminders to this browser |
+| POST | `/api/push/test` | Send a test notification to each of your devices |
+
 ## Pending changes
 
 | Method | Path | Summary |

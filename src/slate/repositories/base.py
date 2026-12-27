@@ -8,8 +8,9 @@ A unit of work is opened for one workspace (``uow_factory(workspace_id)``).
 Every owned repository (areas, projects, labels, tasks, comments, activity,
 settings, agents) reads and writes only that workspace: an id from another workspace
 behaves exactly like an id that does not exist. ``users``, ``workspaces``,
-``api_keys``, and ``oauth_codes`` are not workspace-scoped; sign-in and key checks use them from a
-unit of work opened without a workspace.
+``api_keys``, ``oauth_codes``, ``push_devices``, and ``reminder_sends`` are not
+workspace-scoped; sign-in and key checks use them from a unit of work opened
+without a workspace.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
         PendingChange,
         PendingStatus,
         Project,
+        PushDevice,
         Settings,
         Task,
         TaskFilter,
@@ -243,6 +245,24 @@ class ModelKeyRepository(Protocol):
     async def delete_for_user(self, user_id: UUID) -> None: ...
 
 
+class PushDeviceRepository(Protocol):
+    """People's Web Push subscriptions; not workspace-scoped (a device belongs to a person)."""
+
+    async def list_for_user(self, user_id: UUID) -> builtins.list[PushDevice]: ...
+    async def save(self, device: PushDevice) -> PushDevice:
+        """Insert, or update the device with the same endpoint (moving it to this user)."""
+        ...
+
+    async def delete(self, id: UUID) -> None: ...
+    async def delete_endpoint(self, user_id: UUID, endpoint: str) -> None: ...
+
+
+class ReminderSendRepository(Protocol):
+    async def claim(self, task_id: UUID, remind_at: datetime) -> bool:
+        """Record that this reminder is being sent; False if it already was."""
+        ...
+
+
 class UnitOfWork(Protocol):
     """Repositories are read-only members so implementations may narrow their types."""
 
@@ -259,6 +279,10 @@ class UnitOfWork(Protocol):
     def api_keys(self) -> ApiKeyRepository: ...
     @property
     def model_keys(self) -> ModelKeyRepository: ...
+    @property
+    def push_devices(self) -> PushDeviceRepository: ...
+    @property
+    def reminder_sends(self) -> ReminderSendRepository: ...
     @property
     def oauth_codes(self) -> OAuthCodeRepository: ...
     @property

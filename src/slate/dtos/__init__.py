@@ -479,3 +479,30 @@ class AgendaOut(Model):
     today: date
     overdue: list[TaskOut]
     days: list[AgendaDayOut]
+
+
+# --- notifications ---------------------------------------------------------------
+
+
+class PushConfigOut(Model):
+    public_key: str = Field(description="The VAPID key browsers subscribe with.")
+
+
+class PushKeysIn(Model):
+    p256dh: str = Field(min_length=1, max_length=200)
+    auth: str = Field(min_length=1, max_length=64)
+
+
+class PushSubscriptionIn(Model):
+    """The browser's ``PushSubscription.toJSON()``; extra fields are ignored."""
+
+    endpoint: str = Field(min_length=1, max_length=2048)
+    keys: PushKeysIn
+
+
+class PushEndpointIn(Model):
+    endpoint: str = Field(min_length=1, max_length=2048)
+
+
+class PushTestOut(Model):
+    devices: int = Field(description="Devices the push services accepted the test for.")

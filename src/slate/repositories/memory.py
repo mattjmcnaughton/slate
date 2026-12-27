@@ -30,6 +30,7 @@ from slate.domain import (
     PendingChange,
     PendingStatus,
     Project,
+    PushDevice,
     Settings,
     Task,
     Workspace,
@@ -516,6 +517,48 @@ class MemoryModelKeyRepository:
         self.rows.pop(user_id, None)
 
 
+class MemoryPushDeviceRepository:
+    def __init__(self, db: MemoryDatabase, clock: Clock) -> None:
+        self.rows: dict[UUID, PushDevice] = db.table("push_devices")
+        self.clock = clock
+
+    async def list_for_user(self, user_id: UUID) -> builtins.list[PushDevice]:
+        mine = [d for d in self.rows.values() if d.user_id == user_id]
+        return [copy.deepcopy(d) for d in sorted(mine, key=lambda d: d.id)]
+
+    async def save(self, device: PushDevice) -> PushDevice:
+        d = copy.deepcopy(device)
+        now = self.clock.now()
+        old = next((x for x in self.rows.values() if x.endpoint == d.endpoint), None)
+        if old is not None:
+            del self.rows[old.id]
+            d.id, d.created_at = old.id, old.created_at
+        else:
+            d.created_at = now
+        d.last_seen_at = now
+        self.rows[d.id] = d
+        return copy.deepcopy(d)
+
+    async def delete(self, id: UUID) -> None:
+        self.rows.pop(id, None)
+
+    async def delete_endpoint(self, user_id: UUID, endpoint: str) -> None:
+        for d in list(self.rows.values()):
+            if d.user_id == user_id and d.endpoint == endpoint:
+                del self.rows[d.id]
+
+
+class MemoryReminderSendRepository:
+    def __init__(self, db: MemoryDatabase) -> None:
+        self.rows: dict[Any, bool] = db.table("reminder_sends")  # by (task id, instant)
+
+    async def claim(self, task_id: UUID, remind_at: datetime) -> bool:
+        if (task_id, remind_at) in self.rows:
+            return False
+        self.rows[(task_id, remind_at)] = True
+        return True
+
+
 class MemoryUnitOfWork:
     def __init__(self, db: MemoryDatabase, clock: Clock, workspace_id: UUID | None) -> None:
         self.workspace_id = workspace_id
@@ -523,6 +566,8 @@ class MemoryUnitOfWork:
         self.workspaces = MemoryWorkspaceRepository(db, clock)
         self.api_keys = MemoryApiKeyRepository(db, clock)
         self.model_keys = MemoryModelKeyRepository(db, clock)
+        self.push_devices = MemoryPushDeviceRepository(db, clock)
+        self.reminder_sends = MemoryReminderSendRepository(db)
         self.oauth_codes = MemoryOAuthCodeRepository(db, clock)
         self.areas = MemoryAreaRepository(db, clock, workspace_id)
         self.projects = MemoryProjectRepository(db, clock, workspace_id)

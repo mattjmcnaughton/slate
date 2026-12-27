@@ -43,6 +43,7 @@ import {
   typeIcon,
 } from "./ItemType";
 import { Markdown } from "./Markdown";
+import { Notifications } from "./Notifications";
 import { ModelKeySection } from "./ModelKey";
 import { signOut } from "./Palette";
 import { Avatar } from "./People";
@@ -944,6 +945,12 @@ function GeneralTab() {
                 </button>
               )}
             </div>
+          </Row>
+          <Row
+            label="Reminders"
+            hint="A task with a due time notifies you at that time, on each device you turn this on for."
+          >
+            <Notifications />
           </Row>
           <Row
             label="API keys"

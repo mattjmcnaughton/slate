@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from slate.config import Settings
 from slate.container import Container, build_container
 from slate.logging import configure_logging
-from slate.routers import agent, api, auth, health, oauth
+from slate.routers import agent, api, auth, health, oauth, push
 from slate.services import agent as agent_service
 from slate.web.serve import mount_frontend
 
@@ -121,9 +121,13 @@ async def _warm_agent() -> None:
 
 def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
     from slate.services.background import BackgroundRunner
+    from slate.services.reminders import ReminderRunner
 
     mcp = LazyMCP(container)
     runner = BackgroundRunner(container)
+    reminders = ReminderRunner(container)
+    # Background agents' own writes can move a timed item too.
+    runner.on_ran = reminders.wake
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -131,10 +135,12 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
             await step(container)
         warming = asyncio.create_task(_warm_agent())
         runner.start()
+        reminders.start()
         async with mcp.serving():
             yield
         warming.cancel()
         await runner.stop()
+        await reminders.stop()
         for step in container.shutdown:
             await step()
 
@@ -147,18 +153,26 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
     app.state.container = container
     app.state.agent_turns = agent_service.AgentTurns(container)
     app.state.background = runner
+    app.state.reminders = reminders
 
     @app.middleware("http")
     async def wake_background_agents(request: Request, call_next):  # noqa: ANN001, ANN202
         # Background agents run shortly after the owner's items change, never on a timer.
+        # Reminders read their schedule again after any write that may move a timed
+        # item, while the database is still awake from it.
         response = await call_next(request)
+        path = request.url.path
         if (
-            request.method in ("POST", "PATCH", "DELETE")
+            request.method in ("POST", "PUT", "PATCH", "DELETE")
             and response.status_code < 400
-            and (request.url.path.startswith("/api/") or request.url.path == "/mcp")
-            and not request.url.path.startswith(("/api/agents", "/api/pending-changes"))
+            and (path.startswith("/api/") or path == "/mcp")
+            and not path.startswith("/api/push")
         ):
-            runner.wake()
+            reminders.wake()
+            if request.method != "PUT" and not path.startswith(
+                ("/api/agents", "/api/pending-changes")
+            ):
+                runner.wake()
         return response
 
     @app.middleware("http")
@@ -183,6 +197,7 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
     app.include_router(oauth.router)
     app.include_router(api.router)
     app.include_router(agent.router)
+    app.include_router(push.router)
     app.add_middleware(MountMCP, mcp=mcp)
     if serve_frontend:
         mount_frontend(app)
