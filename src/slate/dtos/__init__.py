@@ -567,6 +567,14 @@ class CalendarAccountPatch(Model):
     )
 
 
+class CalendarSyncOut(Model):
+    syncing: bool = Field(description="True when an account syncs Slate's items.")
+    changed: bool = Field(description="True when this call synced changes.")
+    last_synced: datetime | None = Field(
+        default=None, description="When the last sync finished, since the server started."
+    )
+
+
 class ExternalEventOut(Model):
     account_id: UUID
     calendar_url: str

@@ -321,6 +321,16 @@ export interface CalendarAccountPatch {
   sync?: boolean;
 }
 
+/** Where the Slate calendar's sync stands. */
+export interface CalendarSync {
+  /** True when an account syncs Slate's items. */
+  syncing: boolean;
+  /** True when this call synced changes. */
+  changed: boolean;
+  /** When the last sync finished. */
+  last_synced: string | null;
+}
+
 /** One day's part of an event on another calendar, in the workspace's zone. */
 export interface ExternalEvent {
   account_id: string;
@@ -686,6 +696,9 @@ export const api = {
   refreshCalendarAccount: (id: string) =>
     post<CalendarAccount>(`/api/calendar/accounts/${id}/refresh`),
   deleteCalendarAccount: (id: string) => del(`/api/calendar/accounts/${id}`),
+  /** Syncs only when the Slate calendar changed; a quiet check reads no database. */
+  checkCalendar: () => post<CalendarSync>("/api/calendar/check", {}),
+  syncCalendar: () => post<CalendarSync>("/api/calendar/sync", {}),
   calendarEvents: (start: string, end: string) =>
     get<CalendarEvents>(`/api/calendar/events${queryString({ start, end })}`),
   saveCalendarEvent: (body: ExternalEventIn) => post<void>("/api/calendar/events", body),

@@ -511,6 +511,7 @@ async def sync(container: Container, uow: UnitOfWork) -> SyncResult:
         for ev in theirs:
             created = await tasks.create(Task(title=ev.title or "Untitled", **_times(ev, tz)))
             result.items_changed = True
+            await uow.commit()  # the item is saved before its event goes
             await provider.delete_event(ev.href, ev.etag)
             result.changed += 1
             await put(created, None)
@@ -518,6 +519,7 @@ async def sync(container: Container, uow: UnitOfWork) -> SyncResult:
     account.synced_uids = sorted(mine)
     account.synced_at = container.clock.now()
     await uow.calendar_accounts.update(account)
+    await uow.commit()
     if result.changed:
         _forget(account.id)
     return result
@@ -551,26 +553,25 @@ class CalendarSync:
     """Keeps each workspace's Slate calendar in sync with its items.
 
     A sync runs a few seconds after a write, while the database is awake from it,
-    and when a check finds the calendar changed. Every 10 minutes, and when the
-    calendar view loads, the check asks the calendar server for its change tag,
-    using the account it keeps in memory from the last sync. Only a changed tag
-    opens the database, so a quiet calendar lets Neon sleep.
+    when a check finds the calendar changed, and on "Sync now". The check asks the
+    calendar server for its change tag, using the account it keeps in memory from
+    the last sync, so it reads no database: every 10 minutes here, and every minute
+    from a visible calendar view (``check_workspace``). Only a changed tag opens the
+    database, so a quiet calendar lets Neon sleep. Syncs take turns, so two never
+    write the same calendar at once.
     """
 
     def __init__(self, container: Container) -> None:
         self.c = container
         self._changed = asyncio.Event()
-        self._check_now = asyncio.Event()
+        self._lock = asyncio.Lock()
         self._tasks: list[asyncio.Task] = []
         self._watched: dict[UUID, _Watched] = {}
+        self.last_synced: dict[UUID, datetime] = {}  # by workspace, in memory
 
     def wake(self) -> None:
         """Sync soon: something was written."""
         self._changed.set()
-
-    def check(self) -> None:
-        """Ask the calendars for changes now instead of at the next 10-minute check."""
-        self._check_now.set()
 
     def start(self) -> None:
         self._tasks = [asyncio.create_task(self._watch()), asyncio.create_task(self._poll())]
@@ -594,9 +595,7 @@ class CalendarSync:
 
     async def _poll(self) -> None:
         while True:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._check_now.wait(), POLL_SECONDS)
-            self._check_now.clear()
+            await asyncio.sleep(POLL_SECONDS)
             if await self.changed_remotely():
                 self.wake()
 
@@ -621,32 +620,54 @@ class CalendarSync:
                     log.warning("calendar_check_failed", error=e.message)
         return changed
 
+    def syncing(self, workspace_id: UUID) -> bool:
+        return workspace_id in self._watched
+
+    async def check_workspace(self, workspace_id: UUID) -> bool:
+        """Sync the workspace if its Slate calendar changed; True when it did. Reads
+        no database unless the calendar changed."""
+        w = self._watched.get(workspace_id)
+        if w is None:
+            return False
+        async with _http(self.c) as http:
+            if await self._tag(http, w) == w.tag:
+                return False
+        await self.sync_workspace(workspace_id)
+        return True
+
     async def sync_all(self) -> None:
         async with self.c.uow_factory() as uow:
             workspaces = await uow.workspaces.list()
         for ws in workspaces:
             try:
-                async with self.c.uow_factory(ws.id) as uow:
-                    result = await sync(self.c, uow)
-                    account = next(
-                        (a for a in await uow.calendar_accounts.list() if a.write_calendar_url),
-                        None,
-                    )
-                if result.changed or result.items_changed:
-                    log.info("calendar_synced", changed=result.changed)
-                if result.items_changed:
-                    self.c.on_write()  # reminders and agents see the items the calendar changed
-                await self._remember(ws.id, account)
+                await self.sync_workspace(ws.id)
             except CalendarError as e:
                 log.warning("calendar_sync_failed", error=e.message)
             except Exception as e:
                 log.warning("calendar_sync_failed", error=type(e).__name__)
 
+    async def sync_workspace(self, workspace_id: UUID) -> SyncResult:
+        async with self._lock:
+            async with self.c.uow_factory(workspace_id) as uow:
+                result = await sync(self.c, uow)
+                account = next(
+                    (a for a in await uow.calendar_accounts.list() if a.write_calendar_url),
+                    None,
+                )
+            if result.changed or result.items_changed:
+                log.info("calendar_synced", changed=result.changed)
+            if result.items_changed:
+                self.c.on_write()  # reminders and agents see the items the calendar changed
+            await self._remember(workspace_id, account)
+            return result
+
     async def _remember(self, workspace_id: UUID, account: CalendarAccount | None) -> None:
         if account is None or account.write_calendar_url is None:
             self._watched.pop(workspace_id, None)
+            self.last_synced.pop(workspace_id, None)
             return
         w = _Watched(account, account.write_calendar_url, None)
         async with _http(self.c) as http:
             w.tag = await self._tag(http, w)
         self._watched[workspace_id] = w
+        self.last_synced[workspace_id] = self.c.clock.now()

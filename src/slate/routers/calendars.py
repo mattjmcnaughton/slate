@@ -21,6 +21,7 @@ from slate.dtos import (
     CalendarAccountsOut,
     CalendarEventsOut,
     CalendarOut,
+    CalendarSyncOut,
     ExternalEventIn,
     ExternalEventOut,
     ExternalEventRef,
@@ -120,9 +121,43 @@ async def remove_account(account_id: UUID, _: BrowserUserDep, uow: UowDep) -> Re
     return Response(status_code=204)
 
 
+def _sync_out(request: Request, user: BrowserUserDep, changed: bool) -> CalendarSyncOut:
+    sync = request.app.state.calendar_pusher
+    return CalendarSyncOut(
+        syncing=sync.syncing(user.workspace_id),
+        changed=changed,
+        last_synced=sync.last_synced.get(user.workspace_id),
+    )
+
+
+@router.post(
+    "/check",
+    response_model=CalendarSyncOut,
+    summary="Sync the Slate calendar if it changed",
+    description="Asks the calendar server for the Slate calendar's change tag and syncs "
+    "only when it moved, so a quiet calendar reads no database. The calendar view calls "
+    "this every minute while it is open and visible.",
+)
+async def check_sync(request: Request, user: BrowserUserDep) -> CalendarSyncOut:
+    try:
+        changed = await request.app.state.calendar_pusher.check_workspace(user.workspace_id)
+    except CalendarError as e:
+        raise HTTPException(e.status if e.status != 401 else 422, e.message) from e
+    return _sync_out(request, user, changed)
+
+
+@router.post("/sync", response_model=CalendarSyncOut, summary="Sync the Slate calendar now")
+async def sync_now(request: Request, user: BrowserUserDep) -> CalendarSyncOut:
+    sync = request.app.state.calendar_pusher
+    try:
+        result = await sync.sync_workspace(user.workspace_id)
+    except CalendarError as e:
+        raise HTTPException(e.status if e.status != 401 else 422, e.message) from e
+    return _sync_out(request, user, bool(result.changed or result.items_changed))
+
+
 @router.get("/events", response_model=CalendarEventsOut, summary="Events of shown calendars")
 async def list_events(
-    request: Request,
     _: BrowserUserDep,
     container: ContainerDep,
     uow: UowDep,
@@ -132,8 +167,6 @@ async def list_events(
     if end < start or (end - start).days > 62:
         raise HTTPException(422, "Range must be 0 to 62 days")
     events, errors = await calendars.list_events(container, uow, start, end)
-    # The calendar is open, so look for edits on the Slate calendar now, not in 10 minutes.
-    request.app.state.calendar_pusher.check()
     return CalendarEventsOut(events=[ExternalEventOut(**e.__dict__) for e in events], errors=errors)
 
 

@@ -125,11 +125,15 @@ MKCALENDAR if missing) and syncs it both ways (`sync` in `services/calendars.py`
 - A new event added there becomes an item, and Slate's own event replaces it.
   Repeating events there are left alone.
 
-`CalendarSync` runs a sync a few seconds after a write, and when a check finds the
-Slate calendar changed. The check runs every 10 minutes and when the calendar view
-loads. It asks the server for the calendar's change tag (getctag, else sync-token)
-using the account kept in memory from the last sync, so it reads no database and Neon
-can sleep. A sync runs once at startup to fill that memory.
+`CalendarSync` runs a sync a few seconds after a write, when a check finds the Slate
+calendar changed, and on Sync now (`POST /api/calendar/sync`, the calendar's sync
+button and the "Sync calendar now" command). The check asks the server for the
+calendar's change tag (getctag, else sync-token) using the account kept in memory
+from the last sync, so it reads no database and Neon can sleep. It runs every 10
+minutes on the server, and every minute from a calendar view that is open in a
+visible tab (`POST /api/calendar/check`, which reads only the session cookie and is
+kept out of the write middleware that would otherwise start a sync). A sync runs once
+at startup to fill that memory, and syncs take turns under one lock.
 
 The calendar views and sync code talk only to the `CalendarProvider` interface in
 `services/calendar_provider.py`: list or create calendars, read events in a range,

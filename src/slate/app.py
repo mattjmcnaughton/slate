@@ -191,8 +191,12 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
             and response.status_code < 400
             and (path.startswith("/api/") or path == "/mcp")
             # Reads that happen to be POSTs: the quick-add preview runs on every pause
-            # in typing and must not set off a calendar sync and an agent pass.
-            and not path.startswith(("/api/push", "/api/parse"))
+            # in typing and must not set off a calendar sync and an agent pass. The
+            # calendar's own check and sync run the sync themselves; waking here would
+            # open the database every minute the calendar is open.
+            and not path.startswith(
+                ("/api/push", "/api/parse", "/api/calendar/check", "/api/calendar/sync")
+            )
         ):
             reminders.wake()
             pusher.wake()
