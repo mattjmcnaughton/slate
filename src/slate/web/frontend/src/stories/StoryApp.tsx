@@ -26,7 +26,7 @@ export interface DeskParams {
   board?: boolean;
   /** The owner's AI key: saved (default), none, or the server cannot store keys. */
   modelKey?: "saved" | "none" | "unavailable";
-  /** Other calendars: Fastmail and Google connected (default), or none. */
+  /** Other calendars: Fastmail connected (default), or none. */
   calendars?: boolean;
 }
 

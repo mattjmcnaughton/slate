@@ -1,50 +1,39 @@
-"""A small CalDAV (RFC 4791) client: find calendars, read events in a range, and
-create, change, or delete one event at a time.
+"""Calendars over CalDAV (RFC 4791), for Fastmail and other CalDAV servers.
 
-Fastmail and other CalDAV servers sign in with HTTP Basic: the username and an app
-password. Google's CalDAV endpoint takes an OAuth access token instead (Bearer);
-``services/calendars.py`` gets one from the stored refresh token. Every change sends
-the event's ETag (If-Match), or If-None-Match for a new one, so an edit made
+``CalDAVClient`` speaks the protocol: find calendars, read event resources in a
+range, and write or delete one at a time. ``CalDAVProvider`` implements Slate's
+``CalendarProvider`` on top of it, reading and writing iCalendar with
+``services/ics.py``.
+
+Servers sign in with HTTP Basic: the username and an app password. Every change
+sends the event's ETag (If-Match), or If-None-Match for a new one, so an edit made
 elsewhere in the meantime is refused (``CalendarConflictError``) instead of overwritten.
 """
 
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 from urllib.parse import urljoin
 from xml.etree import ElementTree as ET
 
+from slate.services import ics
+from slate.services.calendar_provider import (
+    CalendarAuthError,
+    CalendarConflictError,
+    CalendarError,
+    RemoteCalendar,
+    RemoteEvent,
+)
+
 if TYPE_CHECKING:
+    from zoneinfo import ZoneInfo
+
     import httpx
 
 NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav", "a": "http://apple.com/ns/ical/"}
-
-
-class CalendarError(Exception):
-    """The calendar server refused or failed; ``message`` is safe to show."""
-
-    def __init__(self, message: str, status: int = 502) -> None:
-        self.message, self.status = message, status
-        super().__init__(message)
-
-
-class CalendarAuthError(CalendarError):
-    def __init__(self) -> None:
-        super().__init__("The calendar server refused the sign-in. Check the app password.", 401)
-
-
-class CalendarConflictError(CalendarError):
-    def __init__(self) -> None:
-        super().__init__("The event changed somewhere else. Reload and try again.", 409)
-
-
-@dataclass(frozen=True)
-class CalendarInfo:
-    url: str
-    name: str
-    color: str | None
 
 
 @dataclass(frozen=True)
@@ -112,7 +101,7 @@ class CalDAVClient:
         text = (el.text or "").strip() if el is not None else ""
         return urljoin(url, text) if text else None
 
-    async def calendars(self) -> list[CalendarInfo]:
+    async def calendars(self) -> list[RemoteCalendar]:
         """The event calendars of the signed-in user, found from ``base_url``."""
         root = await self._propfind(self.base_url, "<d:current-user-principal/>", "0")
         principal = (
@@ -127,7 +116,7 @@ class CalDAVClient:
             "<c:supported-calendar-component-set/>",
             "1",
         )
-        out: list[CalendarInfo] = []
+        out: list[RemoteCalendar] = []
         for resp in root.findall("d:response", NS):
             href = self._href(home, resp.find("d:href", NS))
             if href is None or resp.find(".//d:resourcetype/c:calendar", NS) is None:
@@ -138,7 +127,7 @@ class CalDAVClient:
             name = (resp.findtext(".//d:displayname", "", NS) or "").strip()
             color = (resp.findtext(".//a:calendar-color", "", NS) or "").strip()[:7] or None
             out.append(
-                CalendarInfo(url=href, name=name or href.rstrip("/").split("/")[-1], color=color)
+                RemoteCalendar(url=href, name=name or href.rstrip("/").split("/")[-1], color=color)
             )
         return out
 
@@ -182,3 +171,66 @@ class CalDAVClient:
 
     async def delete(self, href: str, etag: str | None) -> None:
         await self._send("DELETE", href, None, {"If-Match": etag} if etag else {})
+
+
+class CalDAVProvider:
+    """``CalendarProvider`` for a CalDAV account signed in with an app password."""
+
+    def __init__(
+        self, http: httpx.AsyncClient, base_url: str, username: str, password: str, now: datetime
+    ) -> None:
+        basic = base64.b64encode(f"{username}:{password}".encode()).decode()
+        self.client = CalDAVClient(http, base_url, f"Basic {basic}")
+        self.now = now
+
+    async def calendars(self) -> list[RemoteCalendar]:
+        return await self.client.calendars()
+
+    async def events(
+        self, calendar_url: str, start: datetime, end: datetime, tz: ZoneInfo
+    ) -> list[RemoteEvent]:
+        return [
+            RemoteEvent(
+                href=obj.href,
+                etag=obj.etag,
+                uid=occ.uid,
+                title=occ.summary,
+                start=occ.start,
+                end=occ.end,
+                all_day=occ.all_day,
+                repeating=occ.repeating,
+            )
+            for obj in await self.client.events(calendar_url, start, end)
+            for occ in ics.occurrences(obj.ics, start, end, tz)
+        ]
+
+    async def create_event(
+        self,
+        calendar_url: str,
+        uid: str,
+        title: str,
+        start: datetime | date,
+        end: datetime | date,
+        note: str = "",
+    ) -> None:
+        text = ics.new_event(uid, title, start, end, self.now, description=note)
+        await self.client.put(f"{calendar_url}{uid}.ics", text, None)
+
+    async def update_event(
+        self,
+        href: str,
+        etag: str | None,
+        title: str,
+        start: datetime | date,
+        end: datetime | date,
+    ) -> None:
+        current = await self.client.get(href)
+        if etag and current.etag and current.etag != etag:
+            raise CalendarConflictError
+        if ics.is_repeating(current.ics):
+            raise CalendarError("Change repeating events in their own calendar app.", 422)
+        text = ics.edit_event(current.ics, title, start, end, self.now)
+        await self.client.put(href, text, current.etag or etag)
+
+    async def delete_event(self, href: str, etag: str | None) -> None:
+        await self.client.delete(href, etag)

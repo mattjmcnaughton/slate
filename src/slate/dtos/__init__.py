@@ -528,11 +528,11 @@ class CalendarOut(Model):
 
 class CalendarAccountOut(Model):
     id: UUID
-    provider: str = Field(description="caldav (Fastmail or another server) or google.")
+    provider: str = Field(description="caldav: Fastmail or another CalDAV server.")
     name: str
     base_url: str
     username: str
-    hint: str = Field(description="Last four characters of the app password or token.")
+    hint: str = Field(description="Last four characters of the app password.")
     calendars: list[CalendarOut]
     write_calendar_url: str | None = Field(
         default=None, description="Where Slate keeps its timed items as events."
@@ -541,7 +541,6 @@ class CalendarAccountOut(Model):
 
 class CalendarAccountsOut(Model):
     available: bool = Field(description="False when this server can't store sign-ins.")
-    google: bool = Field(description="True when Google sign-in is set up.")
     fastmail_url: str
     accounts: list[CalendarAccountOut]
 

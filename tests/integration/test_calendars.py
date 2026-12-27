@@ -1,30 +1,26 @@
-"""Other calendars, through the real app against the fake CalDAV and Google server.
+"""Other calendars, through the real app against the fake CalDAV server.
 
 The fake (``slate.fakes.calendar``) is a working server, not a mock: these tests
-run the same requests Slate sends to Fastmail and Google.
+run the same requests Slate sends to Fastmail.
 """
 
 from __future__ import annotations
 
-from datetime import date
+import logging
+from datetime import UTC, date, datetime
 
 import httpx
 import pytest
 from cryptography.fernet import Fernet
+from structlog.testing import capture_logs
 
-from slate.fakes.calendar import (
-    FASTMAIL_PASSWORD,
-    FASTMAIL_USER,
-    GOOGLE_CLIENT_ID,
-    GOOGLE_CLIENT_SECRET,
-    GOOGLE_USER,
-    demo_server,
-)
-from slate.services.calendars import GoogleConfig
+from slate.fakes.calendar import FASTMAIL_PASSWORD, FASTMAIL_USER, FakeCalendar, demo_server
+from slate.services import ics
 from tests.integration.test_api import _client, _container, _sign_in
 
 TODAY = date(2026, 11, 21)  # the tests' clock: Sat 09:00 in New York
 FAKE = "http://fake"
+KEY = Fernet.generate_key().decode()
 
 
 @pytest.fixture
@@ -34,17 +30,9 @@ def fake():
 
 @pytest.fixture
 def client(fake):
-    google = GoogleConfig(
-        client_id=GOOGLE_CLIENT_ID,
-        client_secret=GOOGLE_CLIENT_SECRET,
-        authorize_url=f"{FAKE}/o/oauth2/v2/auth",
-        token_url=f"{FAKE}/token",
-        caldav_url=f"{FAKE}/caldav/v2/",
-    )
     container = _container(
-        model_key_secret=Fernet.generate_key().decode(),
+        model_key_secret=KEY,
         calendar_transport=httpx.ASGITransport(app=fake.app()),
-        google=google,
     )
     with _client(container) as c:
         _sign_in(c)
@@ -180,39 +168,60 @@ def test_slate_blocks_are_kept_in_the_chosen_calendar(client, fake):
     assert name not in cal.objects
 
 
-def _connect_google(c, fake) -> str:
-    """Start Google sign-in, let the fake approve it, and finish; returns where it lands."""
-    r = c.get("/api/calendar/google/start", follow_redirects=False)
-    assert r.status_code == 302 and r.headers["location"].startswith(f"{FAKE}/o/oauth2/v2/auth")
-    back = c.portal.call(_follow, fake, r.headers["location"])
-    done = c.get(back.removeprefix("http://testserver"), follow_redirects=False)
-    return done.headers["location"]
+async def _stored(container):
+    """The calendar accounts as the repository holds them."""
+    async with container.uow_factory() as uow:
+        [ws] = await uow.workspaces.list()
+    async with container.uow_factory(ws.id) as uow:
+        return await uow.calendar_accounts.list()
 
 
-async def _follow(fake, url: str) -> str:
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fake.app())) as http:
-        return (await http.get(url)).headers["location"]
+def test_the_app_password_is_stored_encrypted_and_never_returned_or_logged(client, caplog):
+    caplog.set_level(logging.DEBUG)
+    with capture_logs() as logs:
+        assert _fastmail(client, "wrong-app-password").status_code == 422
+        account = _fastmail(client).json()
+        client.patch(
+            f"/api/calendar/accounts/{account['id']}",
+            json={"write_calendar_url": account["calendars"][0]["url"]},
+        )
+        client.post(
+            "/api/tasks",
+            json={
+                "title": "Block",
+                "due_date": "2026-11-23",
+                "due_time": "10:00",
+                "duration_minutes": 30,
+            },
+        )
+        _events(client)
+        _push(client)
+        listed = client.get("/api/calendar/accounts").text
 
-
-def test_google_connects_over_oauth_and_reads_its_calendar(client, fake):
-    assert _connect_google(client, fake) == "/settings/calendars?connected=google"
-    [account] = client.get("/api/calendar/accounts").json()["accounts"]
-    assert (account["provider"], account["username"]) == ("google", GOOGLE_USER)
-    assert [c["name"] for c in account["calendars"]] == [GOOGLE_USER]
-    events = _events(client, "2026-11-21", "2026-11-24")["events"]
-    assert [(e["title"], e["date"]) for e in events] == [("Climbing gym", "2026-11-23")]
-
-    # Signing in again updates the same account instead of adding another.
-    _connect_google(client, fake)
-    assert len(client.get("/api/calendar/accounts").json()["accounts"]) == 1
-    # A forged state is refused.
-    bad = client.get("/api/calendar/google/callback?code=x&state=forged", follow_redirects=False)
-    assert "error=" in bad.headers["location"]
+    [stored] = client.portal.call(_stored, client.app.state.container)
+    assert FASTMAIL_PASSWORD not in stored.ciphertext
+    assert Fernet(KEY.encode()).decrypt(stored.ciphertext.encode()).decode() == FASTMAIL_PASSWORD
+    assert stored.hint == FASTMAIL_PASSWORD[-4:]
+    for secret in (FASTMAIL_PASSWORD, "wrong-app-password", stored.ciphertext):
+        assert secret not in listed
+        assert secret not in repr(logs)
+        assert secret not in caplog.text
 
 
 def test_one_account_that_fails_does_not_hide_the_others(client, fake):
     _fastmail(client)
-    _connect_google(client, fake)
+    other = fake.user("sam@fastmail.test", "sams-app-password")
+    cal = other.setdefault("home", FakeCalendar("Home", "#0b8043"))
+    start, end = date(2026, 11, 23), date(2026, 11, 24)
+    cal.put("gym.ics", ics.new_event("gym", "Climbing gym", start, end, datetime.now(UTC)))
+    client.post(
+        "/api/calendar/accounts",
+        json={
+            "base_url": f"{FAKE}/dav/",
+            "username": "sam@fastmail.test",
+            "password": "sams-app-password",
+        },
+    )
     fake.passwords[FASTMAIL_USER] = "rotated"
     body = _events(client, "2026-11-23", "2026-11-23")
     assert [e["title"] for e in body["events"]] == ["Climbing gym"]

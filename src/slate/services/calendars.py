@@ -1,10 +1,9 @@
-"""Other calendars in Slate: Fastmail (or any CalDAV server) and Google, read and written.
+"""Other calendars in Slate: Fastmail (or any CalDAV server), read and written.
 
-**One protocol for both.** Fastmail and Google both speak CalDAV, so one client
-(``services/caldav.py``) covers them; only sign-in differs. Fastmail takes the
-username and an app password (HTTP Basic). Google's CalDAV endpoint takes an OAuth
-access token, refreshed here from the refresh token stored at sign-in. This avoids
-Google's Calendar REST API, though Google still needs an OAuth client of its own.
+**Providers.** Everything here goes through ``CalendarProvider``
+(``services/calendar_provider.py``); ``open_provider`` picks the implementation for
+an account. CalDAV (``services/caldav.py``) is the only one: Fastmail and other
+servers, signed in with the username and an app password.
 
 **What flows where.**
 
@@ -24,22 +23,20 @@ Google's Calendar REST API, though Google still needs an OAuth client of its own
 pushing happens only after a write, while Neon is already awake from it. Nothing
 polls the database or the calendar servers.
 
-Sign-ins are Fernet ciphertext under ``MODEL_KEY_ENCRYPTION_KEY`` (the key the AI
-keys use), decrypted only to make a request, and never returned or logged.
+App passwords are Fernet ciphertext under ``MODEL_KEY_ENCRYPTION_KEY`` (the key the
+AI keys use), decrypted only to make a request, and never returned or logged.
 """
 
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
-import json
 import re
 import secrets
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -47,13 +44,12 @@ import httpx
 import structlog
 
 from slate.domain import CalendarAccount, TaskFilter
-from slate.services import ics
-from slate.services.caldav import (
-    CalDAVClient,
+from slate.services.caldav import CalDAVProvider
+from slate.services.calendar_provider import (
     CalendarAuthError,
-    CalendarConflictError,
     CalendarError,
-    CalendarObject,
+    CalendarProvider,
+    RemoteEvent,
 )
 
 if TYPE_CHECKING:
@@ -63,28 +59,11 @@ if TYPE_CHECKING:
 log = structlog.get_logger(__name__)
 
 FASTMAIL_URL = "https://caldav.fastmail.com/dav/"
-GOOGLE_SCOPE = "openid email https://www.googleapis.com/auth/calendar"
 CACHE_SECONDS = 60
 PUSH_DELAY = 5.0
 # Slate's items are kept on the other calendar from yesterday to this many days out.
 PUSH_DAYS = 60
-SLATE_UID = re.compile(r"^UID:(slate-[0-9a-f-]{36})\s*$", re.MULTILINE)
-
-
-@dataclass(frozen=True)
-class GoogleConfig:
-    """Google's OAuth client and endpoints. The URLs point at Google; tests and local
-    development point them at ``slate.fakes.calendar``."""
-
-    client_id: str = ""
-    client_secret: str = ""
-    authorize_url: str = "https://accounts.google.com/o/oauth2/v2/auth"
-    token_url: str = "https://oauth2.googleapis.com/token"
-    caldav_url: str = "https://apidata.googleusercontent.com/caldav/v2/"
-
-    @property
-    def configured(self) -> bool:
-        return bool(self.client_id and self.client_secret)
+SLATE_UID = re.compile(r"slate-[0-9a-f-]{36}")
 
 
 @dataclass(frozen=True)
@@ -131,49 +110,19 @@ def _http(container: Container) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=container.calendar_transport, timeout=20)
 
 
-# Google access tokens by account, until they expire. In memory only.
-_tokens: dict[UUID, tuple[str, datetime]] = {}
-
-
-async def _google_token(
+def open_provider(
     container: Container, http: httpx.AsyncClient, account: CalendarAccount
-) -> str:
-    cached = _tokens.get(account.id)
-    now = container.clock.now()
-    if cached and cached[1] > now:
-        return cached[0]
-    g = container.google
-    try:
-        r = await http.post(
-            g.token_url,
-            data={
-                "grant_type": "refresh_token",
-                "refresh_token": _open(container, account),
-                "client_id": g.client_id,
-                "client_secret": g.client_secret,
-            },
+) -> CalendarProvider:
+    """The provider for ``account``, signed in. Add new providers here."""
+    if account.provider == "caldav":
+        return CalDAVProvider(
+            http,
+            account.base_url,
+            account.username,
+            _open(container, account),
+            container.clock.now(),
         )
-    except httpx.HTTPError as e:
-        raise CalendarError(f"Could not reach Google ({type(e).__name__}).") from e
-    if r.status_code in (400, 401):
-        raise CalendarError("Google signed this calendar out. Connect it again.", 401)
-    if r.status_code >= 400:
-        raise CalendarError(f"Google answered {r.status_code}.")
-    data = r.json()
-    token = str(data["access_token"])
-    _tokens[account.id] = (token, now + timedelta(seconds=int(data.get("expires_in", 3600)) - 60))
-    return token
-
-
-async def client_for(
-    container: Container, http: httpx.AsyncClient, account: CalendarAccount
-) -> CalDAVClient:
-    if account.provider == "google":
-        auth = f"Bearer {await _google_token(container, http, account)}"
-    else:
-        pair = f"{account.username}:{_open(container, account)}".encode()
-        auth = "Basic " + base64.b64encode(pair).decode()
-    return CalDAVClient(http, account.base_url, auth)
+    raise CalendarError(f"Slate can't read {account.provider} calendars.", 422)
 
 
 def _check_url(url: str) -> str:
@@ -186,8 +135,7 @@ def _check_url(url: str) -> str:
 async def _discover(
     container: Container, http: httpx.AsyncClient, account: CalendarAccount
 ) -> list[dict[str, Any]]:
-    client = await client_for(container, http, account)
-    found = await client.calendars()
+    found = await open_provider(container, http, account).calendars()
     if not found:
         raise CalendarError("Signed in, but this account has no calendars.", 422)
     old = {c["url"]: c for c in account.calendars}
@@ -226,79 +174,6 @@ async def connect_caldav(
             account.calendars = await _discover(container, http, account)
         except CalendarAuthError:
             raise CalendarError("The server refused that username and app password.", 422) from None
-    return await uow.calendar_accounts.add(account)
-
-
-def google_start_url(container: Container, redirect_uri: str, state: str) -> str:
-    g = container.google
-    if not g.configured:
-        raise CalendarError("Google isn't set up on this server (GOOGLE_CLIENT_ID).", 503)
-    query = {
-        "client_id": g.client_id,
-        "redirect_uri": redirect_uri,
-        "response_type": "code",
-        "scope": GOOGLE_SCOPE,
-        "access_type": "offline",
-        "prompt": "consent",
-        "state": state,
-    }
-    return f"{g.authorize_url}?{urlencode(query)}"
-
-
-def _email_from_id_token(token: str) -> str:
-    # Straight from Google's token endpoint over TLS, so the claims are read, not verified.
-    payload = token.split(".")[1]
-    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-    return str(claims["email"])
-
-
-async def google_finish(
-    container: Container, uow: UnitOfWork, *, code: str, redirect_uri: str
-) -> CalendarAccount:
-    """Trade Google's code for a refresh token, find the calendars, save the account."""
-    g = container.google
-    async with _http(container) as http:
-        try:
-            r = await http.post(
-                g.token_url,
-                data={
-                    "grant_type": "authorization_code",
-                    "code": code,
-                    "redirect_uri": redirect_uri,
-                    "client_id": g.client_id,
-                    "client_secret": g.client_secret,
-                },
-            )
-        except httpx.HTTPError as e:
-            raise CalendarError(f"Could not reach Google ({type(e).__name__}).") from e
-        if r.status_code >= 400:
-            raise CalendarError("Google did not accept the sign-in. Try again.", 422)
-        data = r.json()
-        if "refresh_token" not in data:
-            raise CalendarError(
-                "Google sent no refresh token. Remove Slate's access and retry.", 422
-            )
-        email = _email_from_id_token(str(data["id_token"]))
-        ciphertext, hint = _seal(container, str(data["refresh_token"]))
-        accounts = await uow.calendar_accounts.list()
-        existing = next(
-            (a for a in accounts if a.provider == "google" and a.username == email), None
-        )
-        account = existing or CalendarAccount(
-            provider="google",
-            name=f"Google ({email})",
-            base_url=f"{g.caldav_url}{email}/user",
-            username=email,
-        )
-        account = replace(account, ciphertext=ciphertext, hint=hint)
-        _tokens[account.id] = (
-            str(data["access_token"]),
-            container.clock.now() + timedelta(seconds=int(data.get("expires_in", 3600)) - 60),
-        )
-        account.calendars = await _discover(container, http, account)
-    _forget(account.id)
-    if existing:
-        return await uow.calendar_accounts.update(account)
     return await uow.calendar_accounts.add(account)
 
 
@@ -347,7 +222,6 @@ async def delete_account(uow: UnitOfWork, account_id: UUID) -> None:
     await _account(uow, account_id)
     await uow.calendar_accounts.delete(account_id)
     _forget(account_id)
-    _tokens.pop(account_id, None)
 
 
 async def _account(uow: UnitOfWork, account_id: UUID) -> CalendarAccount:
@@ -359,8 +233,8 @@ async def _account(uow: UnitOfWork, account_id: UUID) -> CalendarAccount:
 
 # --- reading ------------------------------------------------------------------------------
 
-# (account, calendar url, start, end) -> (fetched at, objects). In memory only.
-_cache: dict[tuple[UUID, str, date, date], tuple[datetime, list[CalendarObject]]] = {}
+# (account, calendar url, start, end) -> (fetched at, events). In memory only.
+_cache: dict[tuple[UUID, str, datetime, datetime], tuple[datetime, list[RemoteEvent]]] = {}
 
 
 def _forget(account_id: UUID) -> None:
@@ -373,7 +247,7 @@ def _bounds(start: date, end: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
     return lo, datetime.combine(end + timedelta(days=1), time(), tz)
 
 
-def _days(occ: ics.Occurrence, tz: ZoneInfo, start: date, end: date):  # noqa: ANN202
+def _days(occ: RemoteEvent, tz: ZoneInfo, start: date, end: date):  # noqa: ANN202
     """(day, start time or None, minutes) for each day of [start, end] the run touches."""
     if occ.all_day:
         assert isinstance(occ.start, date) and isinstance(occ.end, date)
@@ -416,40 +290,39 @@ async def list_events(
     async with _http(container) as http:
         for account in accounts:
             try:
-                client = None
+                provider = None
                 for cal in account.calendars:
                     if not cal.get("show", True):
                         continue
-                    key = (account.id, cal["url"], start, end)
+                    key = (account.id, cal["url"], lo, hi)
                     hit = _cache.get(key)
                     if hit and (now - hit[0]).total_seconds() < CACHE_SECONDS:
-                        objects = hit[1]
+                        found = hit[1]
                     else:
-                        client = client or await client_for(container, http, account)
-                        objects = await client.events(cal["url"], lo, hi)
-                        _cache[key] = (now, objects)
-                    for obj in objects:
-                        if SLATE_UID.search(obj.ics):
+                        provider = provider or open_provider(container, http, account)
+                        found = await provider.events(cal["url"], lo, hi, tz)
+                        _cache[key] = (now, found)
+                    for ev in found:
+                        if SLATE_UID.fullmatch(ev.uid):
                             continue  # Slate's own items, already on the calendar
-                        for occ in ics.occurrences(obj.ics, lo, hi, tz):
-                            for day, at, minutes in _days(occ, tz, start, end):
-                                events.append(
-                                    ExternalEvent(
-                                        account_id=account.id,
-                                        calendar_url=cal["url"],
-                                        calendar_name=cal.get("name", ""),
-                                        color=cal.get("color"),
-                                        href=obj.href,
-                                        etag=obj.etag,
-                                        uid=occ.uid,
-                                        title=occ.summary,
-                                        date=day,
-                                        start=at,
-                                        minutes=minutes,
-                                        all_day=occ.all_day,
-                                        repeating=occ.repeating,
-                                    )
+                        for day, at, minutes in _days(ev, tz, start, end):
+                            events.append(
+                                ExternalEvent(
+                                    account_id=account.id,
+                                    calendar_url=cal["url"],
+                                    calendar_name=cal.get("name", ""),
+                                    color=cal.get("color"),
+                                    href=ev.href,
+                                    etag=ev.etag,
+                                    uid=ev.uid,
+                                    title=ev.title,
+                                    date=day,
+                                    start=at,
+                                    minutes=minutes,
+                                    all_day=ev.all_day,
+                                    repeating=ev.repeating,
                                 )
+                            )
             except CalendarError as e:
                 errors.append({"account_id": str(account.id), "message": e.message})
     events.sort(key=lambda e: (e.date, e.start or time.min, e.title))
@@ -489,22 +362,13 @@ async def save_event(
         raise CalendarError("That event isn't in this calendar.", 422)
     tz = ZoneInfo((await uow.settings.get()).timezone)
     start, end = _span(day, at, minutes, tz)
-    now = container.clock.now()
     async with _http(container) as http:
-        client = await client_for(container, http, account)
+        provider = open_provider(container, http, account)
         if href is None:
             uid = f"{secrets.token_hex(16)}@slate"
-            await client.put(
-                f"{calendar_url}{uid}.ics", ics.new_event(uid, title, start, end, now), None
-            )
+            await provider.create_event(calendar_url, uid, title, start, end)
         else:
-            current = await client.get(href)
-            if etag and current.etag and current.etag != etag:
-                raise CalendarConflictError
-            if ics.is_repeating(current.ics):
-                raise CalendarError("Change repeating events in their own calendar app.", 422)
-            text = ics.edit_event(current.ics, title, start, end, now)
-            await client.put(href, text, current.etag or etag)
+            await provider.update_event(href, etag, title, start, end)
     _forget(account.id)
 
 
@@ -515,8 +379,7 @@ async def delete_event(
     if not any(href.startswith(c["url"]) for c in account.calendars):
         raise CalendarError("That event isn't in this account.", 422)
     async with _http(container) as http:
-        client = await client_for(container, http, account)
-        await client.delete(href, etag)
+        await open_provider(container, http, account).delete_event(href, etag)
     _forget(account.id)
 
 
@@ -539,29 +402,26 @@ async def push(container: Container, uow: UnitOfWork) -> int:
         if t.due_date and t.due_time and t.duration_minutes and not t.is_closed:
             start = datetime.combine(t.due_date, t.due_time, tz)
             want[f"slate-{t.id}"] = (t.title, start, start + timedelta(minutes=t.duration_minutes))
-    now = container.clock.now()
     changed = 0
     async with _http(container) as http:
-        client = await client_for(container, http, account)
-        have: dict[str, CalendarObject] = {}
-        for obj in await client.events(url, lo, hi):
-            m = SLATE_UID.search(obj.ics)
-            if m:
-                have[m.group(1)] = obj
+        provider = open_provider(container, http, account)
+        have = {
+            ev.uid: ev
+            for ev in await provider.events(url, lo, hi, tz)
+            if SLATE_UID.fullmatch(ev.uid)
+        }
         for uid, (title, start, end) in want.items():
-            obj = have.get(uid)
-            if obj is not None:
-                occ = ics.occurrences(obj.ics, lo, hi, tz)
-                if occ and (occ[0].summary, occ[0].start, occ[0].end) == (title, start, end):
-                    continue
-            text = ics.new_event(uid, title, start, end, now, description="From Slate")
-            await client.put(
-                obj.href if obj else f"{url}{uid}.ics", text, obj.etag if obj else None
-            )
+            ev = have.get(uid)
+            if ev is None:
+                await provider.create_event(url, uid, title, start, end, note="From Slate")
+            elif (ev.title, ev.start, ev.end) != (title, start, end):
+                await provider.update_event(ev.href, ev.etag, title, start, end)
+            else:
+                continue
             changed += 1
-        for uid, obj in have.items():
+        for uid, ev in have.items():
             if uid not in want:
-                await client.delete(obj.href, obj.etag)
+                await provider.delete_event(ev.href, ev.etag)
                 changed += 1
     if changed:
         _forget(account.id)

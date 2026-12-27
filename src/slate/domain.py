@@ -326,9 +326,9 @@ class Account:
 class CalendarAccount:
     """Another calendar the workspace reads and writes over CalDAV.
 
-    ``provider`` is ``caldav`` (Fastmail or any CalDAV server: a username and an app
-    password) or ``google`` (Google's CalDAV endpoint, signed in with OAuth).
-    ``ciphertext`` is the app password or Google refresh token under Fernet; ``hint``
+    ``provider`` picks the implementation (``services/calendars.py``, ``open_provider``);
+    ``caldav`` (Fastmail or any CalDAV server, with a username and an app password) is
+    the only one. ``ciphertext`` is the app password under Fernet; ``hint``
     is its last four characters. ``calendars`` holds what discovery found, as
     ``{"url", "name", "color", "show"}``. ``write_calendar_url`` is where Slate puts
     its own timed items as events, or None to keep them in Slate.

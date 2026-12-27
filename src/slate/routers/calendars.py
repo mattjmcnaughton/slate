@@ -1,4 +1,4 @@
-"""Other calendars: connect Fastmail (CalDAV) or Google, and read and change their events.
+"""Other calendars: connect Fastmail (or another CalDAV server), and read and change their events.
 
 Browser sessions only. Sign-ins are stored encrypted and never returned; event
 references (hrefs) travel in bodies, so they stay out of access logs.
@@ -8,12 +8,9 @@ from __future__ import annotations
 
 from datetime import date
 from typing import Annotated
-from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
-from fastapi.responses import RedirectResponse
-from itsdangerous import BadSignature
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from slate.deps import BrowserUserDep, ContainerDep, UowDep
 from slate.domain import CalendarAccount
@@ -29,10 +26,9 @@ from slate.dtos import (
     ExternalEventRef,
 )
 from slate.services import calendars
-from slate.services.caldav import CalendarError
+from slate.services.calendar_provider import CalendarError
 
 router = APIRouter(prefix="/api/calendar", tags=["calendar"])
-STATE_MAX_AGE = 600
 
 
 def _out(a: CalendarAccount) -> CalendarAccountOut:
@@ -61,7 +57,6 @@ async def list_accounts(
 ) -> CalendarAccountsOut:
     return CalendarAccountsOut(
         available=bool(container.model_key_secret),
-        google=container.google.configured,
         fastmail_url=calendars.FASTMAIL_URL,
         accounts=[_out(a) for a in await uow.calendar_accounts.list()],
     )
@@ -120,56 +115,6 @@ async def refresh_account(
 async def remove_account(account_id: UUID, _: BrowserUserDep, uow: UowDep) -> Response:
     await _call(calendars.delete_account, uow, account_id)
     return Response(status_code=204)
-
-
-def _google_redirect(request: Request, container: ContainerDep) -> str:
-    base = (container.public_url or str(request.base_url)).rstrip("/")
-    return f"{base}/api/calendar/google/callback"
-
-
-@router.get("/google/start", summary="Sign in to Google to connect its calendars")
-async def google_start(
-    request: Request, user: BrowserUserDep, container: ContainerDep
-) -> RedirectResponse:
-    assert container.signer is not None
-    state = container.signer.dumps({"u": str(user.id), "w": str(user.workspace_id)}, salt="gcal")
-    try:
-        url = calendars.google_start_url(container, _google_redirect(request, container), state)
-    except CalendarError as e:
-        raise HTTPException(e.status, e.message) from e
-    return RedirectResponse(url, 302)
-
-
-@router.get("/google/callback", include_in_schema=False)
-async def google_callback(
-    request: Request,
-    user: BrowserUserDep,
-    container: ContainerDep,
-    uow: UowDep,
-    code: str = "",
-    state: str = "",
-    error: str = "",
-) -> RedirectResponse:
-    def back(message: str = "") -> RedirectResponse:
-        query = f"?error={quote(message)}" if message else "?connected=google"
-        return RedirectResponse(f"/settings/calendars{query}", 302)
-
-    assert container.signer is not None
-    try:
-        claims = container.signer.loads(state, salt="gcal", max_age=STATE_MAX_AGE)
-    except BadSignature:
-        return back("The Google sign-in expired. Try again.")
-    if claims != {"u": str(user.id), "w": str(user.workspace_id)}:
-        return back("That Google sign-in was started by someone else.")
-    if error or not code:
-        return back("Google sign-in was canceled.")
-    try:
-        await calendars.google_finish(
-            container, uow, code=code, redirect_uri=_google_redirect(request, container)
-        )
-    except CalendarError as e:
-        return back(e.message)
-    return back()
 
 
 @router.get("/events", response_model=CalendarEventsOut, summary="Events of shown calendars")
