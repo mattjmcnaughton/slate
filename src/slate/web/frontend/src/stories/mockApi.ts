@@ -475,10 +475,16 @@ function demo(): Db {
   );
   return {
     areas: [
-      { id: aid(1), name: "Home", color: "#d97706", position: 0 },
-      { id: aid(2), name: "Health", color: "#16a34a", position: 1 },
-      { id: aid(3), name: "Work", color: "#2563eb", position: 2 },
-      { id: aid(4), name: "Side projects", color: "#9333ea", position: 3 },
+      {
+        id: aid(1),
+        name: "Home",
+        description: "The apartment, repairs, bills, and errands around the neighborhood.",
+        color: "#d97706",
+        position: 0,
+      },
+      { id: aid(2), name: "Health", description: "", color: "#16a34a", position: 1 },
+      { id: aid(3), name: "Work", description: "", color: "#2563eb", position: 2 },
+      { id: aid(4), name: "Side projects", description: "", color: "#9333ea", position: 3 },
     ],
     labels: [
       { id: lid(1), name: "errand", color: "#f59e0b" },
@@ -1327,11 +1333,22 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
       const area = {
         id: aid(++db.seq + 100),
         name: String(body.name),
+        description: String(body.description ?? ""),
         color: String(body.color ?? "#6b7280"),
         position: db.areas.length,
       };
       db.areas.push(area);
       return area;
+    }
+    case "PATCH areas/:ref": {
+      const area = db.areas.find((a) => a.id === ref);
+      if (area) Object.assign(area, body);
+      return area;
+    }
+    case "PATCH projects/:ref": {
+      const p = db.projects.find((x) => x.id === ref);
+      if (p) Object.assign(p, body);
+      return projectsWithProgress().find((x) => x.id === ref);
     }
     case "POST projects": {
       const made: Project = {
@@ -1701,8 +1718,8 @@ export const AGENTS: BackgroundAgent[] = [
   {
     key: "categorize",
     name: "Categorize",
-    does: "Moves items without a project into the project they clearly belong in, judged by your projects' names and descriptions.",
-    runs: "After you add items or change projects",
+    does: "Moves items without a project into the project they clearly belong in, judged by the names and descriptions of your projects and areas.",
+    runs: "After you add items or change projects or areas",
     enabled: true,
     mode: "propose",
     trigger: "save",

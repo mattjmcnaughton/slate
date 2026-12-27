@@ -79,7 +79,7 @@ if TYPE_CHECKING:
 # --- row <-> entity mapping -------------------------------------------------
 
 _SIMPLE = {
-    "areas": (AreaRow, Area, ("name", "color", "position")),
+    "areas": (AreaRow, Area, ("name", "description", "color", "position")),
     "projects": (
         ProjectRow,
         Project,

@@ -73,6 +73,7 @@ def task_key(number: int) -> str:
 @dataclass
 class Area:
     name: str
+    description: str = ""
     color: str = "#6b7280"
     position: int = 0
     workspace_id: UUID | None = None

@@ -44,8 +44,9 @@ and labels in the workspace of the person who connected you.
 
 - Call get_overview first: it has today's date, the ids you need, and the Agent mode.
 - get_overview's how_i_work is the person's own description of how they triage, \
-label, and move items, and item_types says what belongs in each type. Follow both \
-when you add, file, or triage items.
+label, and move items; item_types says what belongs in each type; and areas and \
+projects carry the person's descriptions of what belongs in them. Follow all of \
+these when you add, file, or triage items.
 - Use due_string and repeat_string for dates in words ("fri 5pm", "every weekday"); \
 never compute dates yourself. Leave a missing date empty. duration_minutes is how \
 long an item takes; a due date, due time, and duration make it a calendar block.

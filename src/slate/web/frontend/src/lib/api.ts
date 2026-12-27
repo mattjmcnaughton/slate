@@ -30,12 +30,15 @@ export interface Recurrence {
 export interface Area {
   id: string;
   name: string;
+  /** What belongs in this area, in Markdown; the agents read it. */
+  description: string;
   color: string;
   position: number;
 }
 
 export interface AreaIn {
   name: string;
+  description?: string;
   color?: string;
   position?: number;
 }

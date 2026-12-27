@@ -240,6 +240,7 @@ class AreaRow(OwnedMixin, Base):
     __tablename__ = "areas"
     __table_args__ = _owned("areas")
     name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
     color: Mapped[str] = mapped_column(String(16))
     position: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(TS)

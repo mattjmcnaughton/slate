@@ -157,12 +157,14 @@ class RecurrenceOut(Model):
 
 class AreaIn(Model):
     name: str = Field(min_length=1, max_length=200)
+    description: str = ""
     color: str = "#6b7280"
     position: int = 0
 
 
 class AreaPatch(Model):
     name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = None
     color: str | None = None
     position: int | None = None
 
@@ -170,6 +172,7 @@ class AreaPatch(Model):
 class AreaOut(Model):
     id: UUID
     name: str
+    description: str
     color: str
     position: int
 

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useIsPhone } from "../hooks/useMedia";
 import { type Ghost, type Task, api } from "../lib/api";
 import {
@@ -10,6 +10,7 @@ import {
   monthName,
   weekdayName,
 } from "../lib/dates";
+import { keyLabels } from "../lib/keys";
 import { useGo } from "../lib/nav";
 import {
   LISTS,
@@ -21,6 +22,8 @@ import {
   useLookups,
   useMcpAgents,
   useMe,
+  usePatchArea,
+  usePatchProject,
   usePatchTask,
   useProjects,
   useTask,
@@ -478,12 +481,15 @@ export function ProjectsPanel() {
   const gotProjects = useProjects().isSuccess;
   const gotAreas = useAreas().isSuccess;
   const loaded = gotProjects && gotAreas;
+  const patchArea = usePatchArea();
   const areas = [...lookups.areas.values()];
   const projects = [...lookups.projects.values()];
   const loose = projects.filter((p) => !p.area_id);
   const sections = [
-    ...areas.map((a) => ({ key: a.id, name: a.name, color: a.color })),
-    ...(loose.length ? [{ key: "", name: "No area", color: "rgb(var(--ink3))" }] : []),
+    ...areas.map((a) => ({ key: a.id, name: a.name, color: a.color, description: a.description })),
+    ...(loose.length
+      ? [{ key: "", name: "No area", color: "rgb(var(--ink3))", description: undefined }]
+      : []),
   ];
   return (
     <PanelFrame title="Projects" sub={projects.length ? `${projects.length} in all` : undefined}>
@@ -503,10 +509,23 @@ export function ProjectsPanel() {
         if (!own.length) return null;
         return (
           <section key={area.key} className="mt-5 first:mt-2">
-            <h2 className="flex items-center gap-2 border-b border-line px-4 pb-1.5 text-ui font-semibold desk:px-5">
-              <Dot color={area.color} />
-              {area.name}
-            </h2>
+            <div className="flex flex-wrap items-center gap-x-2 border-b border-line px-4 pb-1.5 desk:px-5">
+              <h2 className="flex min-w-0 items-center gap-2 text-ui font-semibold">
+                <Dot color={area.color} />
+                {area.name}
+              </h2>
+              {area.description !== undefined && (
+                <DescriptionField
+                  compact
+                  value={area.description}
+                  label={`${area.name} description`}
+                  placeholder="What belongs in this area, such as the house, repairs, and bills"
+                  onSave={(description) =>
+                    patchArea.mutate({ id: area.key, patch: { description } })
+                  }
+                />
+              )}
+            </div>
             {own.map((p) => (
               <button
                 key={p.id}
@@ -539,6 +558,7 @@ export function ProjectPanel({ id }: { id: string }) {
   const board = useDesk((s) => s.board);
   const setBoard = useDesk((s) => s.setBoard);
   const project = lookups.projects.get(id);
+  const patchProject = usePatchProject();
   const area = project?.area_id ? lookups.areas.get(project.area_id) : undefined;
   const { data: tasks } = useTasks(LISTS.project(id));
   usePageContext({ projectId: id, areaId: null, toggleView: () => setBoard(!board) }, [id, board]);
@@ -584,9 +604,15 @@ export function ProjectPanel({ id }: { id: string }) {
                 {days !== null && days >= 0 && `, in ${days}d`}
               </span>
             )}
-            {project.description && (
-              <p className="w-full max-w-[68ch] pb-1 text-ink3">{project.description}</p>
-            )}
+            <DescriptionField
+              value={project.description}
+              label="Project description"
+              placeholder="Describe this project: what it is for and what belongs in it"
+              onSave={(description) =>
+                patchProject.mutate({ id: project.id, patch: { description } })
+              }
+              className="-mx-2 w-[calc(100%+16px)] pb-1"
+            />
           </>
         )}
       </div>
@@ -610,6 +636,107 @@ export function ProjectPanel({ id }: { id: string }) {
         <RowsSkeleton />
       )}
     </PanelFrame>
+  );
+}
+
+/**
+ * The owner's free text about an area or project, in Markdown: tap to write, and it saves
+ * when the box loses focus. The agents read it when they file items. `compact` sits in a
+ * heading row: empty, it is a small "Add a description" link at the row's end.
+ */
+function DescriptionField({
+  value,
+  label,
+  placeholder,
+  onSave,
+  compact,
+  className = "",
+}: {
+  value: string;
+  label: string;
+  placeholder: string;
+  onSave: (value: string) => void;
+  compact?: boolean;
+  className?: string;
+}) {
+  const phone = useIsPhone();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (el) {
+      el.style.height = "auto";
+      el.style.height = `${Math.max(88, el.scrollHeight)}px`;
+    }
+  });
+  const save = () => {
+    setEditing(false);
+    const next = draft.trim();
+    if (next !== value.trim()) onSave(next);
+  };
+  const edit = () => {
+    setDraft(value);
+    setEditing(true);
+  };
+  if (compact && !editing && !value.trim()) {
+    return (
+      <button
+        type="button"
+        aria-label={`Add ${label.toLowerCase()}`}
+        onClick={edit}
+        className="-mr-2 ml-auto h-8 rounded px-2 text-meta text-ink3 hover:bg-hover hover:text-ink2"
+      >
+        Add a description
+      </button>
+    );
+  }
+  return (
+    <div className={compact ? "-mx-2 basis-full" : className}>
+      {editing ? (
+        <div className="px-2 py-1">
+          <textarea
+            ref={ref}
+            // biome-ignore lint/a11y/noAutofocus: opened by a tap to write
+            autoFocus
+            value={draft}
+            aria-label={label}
+            placeholder={placeholder}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={save}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.currentTarget.blur();
+              }
+            }}
+            className="block w-full max-w-[68ch] resize-none rounded-md bg-hover/60 p-2.5 font-serif text-body leading-[22px] text-ink outline-none"
+          />
+          <p className="mt-1 text-meta text-ink3">
+            Markdown. The agents read it to file items.{" "}
+            {phone
+              ? "Saved when you leave the box."
+              : `Esc or ${keyLabels("mod+enter").join(" ")} to save.`}
+          </p>
+        </div>
+      ) : (
+        <button
+          type="button"
+          aria-label={value.trim() ? `Edit ${label.toLowerCase()}` : undefined}
+          onClick={edit}
+          className="block w-full rounded-md px-2 py-1 text-left hover:bg-hover/60"
+        >
+          {value.trim() ? (
+            <div className="md max-w-[68ch] !text-body !leading-[22px] !text-ink2">
+              <Markdown>{value}</Markdown>
+            </div>
+          ) : (
+            <span className="font-serif text-body text-ink3">{placeholder}</span>
+          )}
+        </button>
+      )}
+    </div>
   );
 }
 
