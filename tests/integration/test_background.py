@@ -132,11 +132,9 @@ def test_triage_files_inbox_items_by_how_i_work_and_undo_reverts(fake_model):
     back = c.get(f"/api/tasks/{chore['id']}").json()
     assert (back["project_id"], back["priority"]) == (None, 4)
 
-    # Nothing new in the Inbox: no model call, and the day's budget is untouched.
+    # Nothing new in the Inbox: no model call.
     assert c.post("/api/agents/triage/run").json() == {"proposed": 0, "applied": 0}
     assert len(calls) == 1
-    triage = next(a for a in c.get("/api/agents").json() if a["key"] == "triage")
-    assert triage["budget"]["used"] == 1
 
 
 def test_triage_waits_without_the_owners_key(fake_model):
@@ -377,8 +375,6 @@ def test_a_bulk_add_is_left_alone_and_later_items_are_still_triaged(
         ran = c.post(f"/api/agents/{key}/run").json()
         assert ran == {"proposed": 0, "applied": 0, "skipped": "bulk"}
     assert calls == [] and places == [] and _changes(c) == []
-    triage = next(a for a in c.get("/api/agents").json() if a["key"] == "triage")
-    assert triage["budget"]["used"] == 0
 
     clock.advance(seconds=1)
     new = _add(c, "Call the plumber")
@@ -440,7 +436,9 @@ def test_a_run_keeps_a_mode_the_owner_changed_while_the_model_was_thinking(monke
     # It acts on the mode as it is now, and writes neither agent's settings back.
     assert c.post("/api/agents/triage/run").json() == {"proposed": 1, "applied": 0}
     agents = {a["key"]: a for a in c.get("/api/agents").json()}
-    assert agents["triage"]["mode"] == "propose" and agents["triage"]["budget"]["used"] == 1
+    assert agents["triage"]["mode"] == "propose"
+    # Settings tells the owner which agents send what they read to the AI provider.
+    assert {k for k, a in agents.items() if a["uses_model"]} == {"triage", "categorize", "cleanup"}
     assert (agents["cleanup"]["mode"], agents["cleanup"]["trigger"]) == ("autonomous", "schedule")
 
 

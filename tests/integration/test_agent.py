@@ -252,16 +252,6 @@ def test_sidebar_images_are_validated_and_reach_the_model(client):
     assert bad.status_code == 422
 
 
-def test_daily_cap_counts_failed_turns():
-    with _client(agent_daily_message_cap=2) as c:
-        _sign_in(c)
-        _set(c, enabled=True)
-        assert [e for e, _ in _events(_send(c, "[stub-fail]").text)][-1] == "error"
-        assert _send(c, "hello").status_code == 200
-        r = _send(c, "again")
-        assert r.status_code == 429 and r.json()["detail"]["code"] == "daily_cap_reached"
-
-
 def test_stub_model_is_refused_on_a_public_origin():
     with _client(public_url="https://slate.example.com") as c:
         _sign_in(c)

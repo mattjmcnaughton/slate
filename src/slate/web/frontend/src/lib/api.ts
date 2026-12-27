@@ -475,7 +475,6 @@ export interface AgentSettings {
   instructions: string;
   /** Describes the owner's own AI key, or "No key". */
   provider: string;
-  daily_message_cap: number;
   /** The owner has saved an AI key (BYOK). Without one the agent cannot answer. */
   has_model_key?: boolean;
 }
@@ -568,8 +567,8 @@ export interface BackgroundAgent {
   trigger: BackgroundTrigger;
   /** Hour of the day (0-23) in your time zone, for the schedule. */
   hour: number;
-  /** Model calls today, within the daily cap. */
-  budget: { used: number; cap: number };
+  /** It sends what it reads to your AI provider. */
+  uses_model: boolean;
   last_run_at: string | null;
 }
 
@@ -577,7 +576,7 @@ export interface BackgroundAgent {
 export interface AgentRun {
   proposed: number;
   applied: number;
-  skipped?: "off" | "no_key" | "cap" | "failed" | "bulk";
+  skipped?: "off" | "no_key" | "failed" | "bulk";
 }
 
 export interface AgentMessage {

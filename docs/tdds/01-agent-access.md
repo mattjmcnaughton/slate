@@ -33,7 +33,7 @@ Linear/Todoist API sync was set aside: imports go through agents (`import_tasks`
 | `services/tools.py` | The 13-tool catalog and `call_tool`, which enforces the mode on the server; `apply_pending`, `dismiss_pending`. |
 | `mcp_server.py` | FastMCP 4.1.0, stateless Streamable HTTP, `MountMCP` ahead of routing, `KeyVerifier` (mcp keys only, re-checked per request). |
 | `agents/sidebar.py`, `agents/model.py` | pydantic-ai agent with no bound model; OpenRouter with `zdr: true, data_collection: deny`, or `stub` (refused on a public HTTPS origin). |
-| `services/agent.py`, `routers/agent.py` | Turns: admit (stores the owner message, so failed turns count toward the daily cap), stream (SSE `delta`, `tool`, `pending_change`, `applied`, `done`, `error`, `: ping`), settle. |
+| `services/agent.py`, `routers/agent.py` | Turns: admit (stores the owner message), stream (SSE `delta`, `tool`, `pending_change`, `applied`, `done`, `error`, `: ping`), settle. |
 | `services/images.py` | Magic bytes, 5 MB, 40 MP cap, re-encode to JPEG ≤1568 px. Runs after auth, in a worker thread. Never stored. |
 | `web/frontend/src/components/Assistant.tsx`, `routes/pending.tsx` | Panel, editable cards, Pending changes page; Settings → Assistant. |
 
@@ -48,8 +48,8 @@ Data (migration `0005_agent_access`, additive): `workspaces.agent_enabled`,
 `UPDATE … WHERE status='pending'`, so it happens once.
 
 Limits: 12 model requests and 120 s per turn, 2 concurrent replies (`429 agent_busy`),
-one reply per user (`409`), 200 messages a day per user (`AGENT_DAILY_MESSAGE_CAP`),
-history of 10 turns as plain text, conversations expire 30 days after the last turn.
+one reply per user (`409`), no daily message cap (spend limits live on each user's own
+key), history of 10 turns as plain text, conversations expire 30 days after the last turn.
 Logs carry tool names, timings, and token counts only.
 
 Config: superseded by bring-your-own-key: each user's own key from Settings → Agents,
@@ -59,7 +59,7 @@ encrypted under `MODEL_KEY_ENCRYPTION_KEY` (see `services/model_keys.py`).
 
 - In `apply` mode sidebar writes really apply (accanto always pends sidebar writes).
 - Agent settings live on the workspace row; conversations are one message list per user.
-- The daily cap counts attempts; images are validated after auth off the event loop.
+- Images are validated after auth off the event loop.
 - `mcp` keys are a separate kind from the start (accanto's open gap).
 
 ## Verification
@@ -67,6 +67,6 @@ encrypted under `MODEL_KEY_ENCRYPTION_KEY` (see `services/model_keys.py`).
 - `tests/unit/test_tools_untrusted.py`: every projection's free text is `Untrusted`.
 - `tests/integration/test_agent.py`: key kinds on `/mcp` and `/api`, exact tool list,
   revocation, suggest vs apply, deletes pend, apply once with edits, workspace
-  isolation, sidebar SSE with the stub model, images, daily cap, stub refusal.
+  isolation, sidebar SSE with the stub model, images, stub refusal.
 - `tests/integration/test_repository_contract.py`: memory, SQLite, and Postgres agree.
 - Manual run against `openai/gpt-6-luna` with a real email screenshot (demo video).
