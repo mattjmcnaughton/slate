@@ -65,6 +65,10 @@ class Settings(BaseSettings):
     agent_model: str = ""
     agent_daily_message_cap: int = 200
     agent_background_daily_cap: int = 40
+    # Reminders over Web Push (services/push.py): the VAPID private key, made with
+    # `python -m slate.services.push`. Without it nothing is sent and Settings hides
+    # notifications.
+    vapid_private_key: str = ""
 
     @property
     def allowed_user_ids(self) -> frozenset[str]:

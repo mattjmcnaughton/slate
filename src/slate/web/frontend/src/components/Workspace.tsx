@@ -5,6 +5,7 @@ import { api } from "../lib/api";
 import { formatLong } from "../lib/dates";
 import type { Binding } from "../lib/keys";
 import { useGo, usePath, usePrefetch } from "../lib/nav";
+import { usePushResync } from "../lib/push";
 import {
   useAgenda,
   useAgentSettings,
@@ -677,6 +678,7 @@ export function Workspace() {
   const path = usePath();
   const go = useGo();
   const me = useMe();
+  usePushResync(me.isSuccess);
   const qc = useQueryClient();
   const byHand = useDesk((s) => s.byHand);
   const detailId = useUI((s) => s.detailId);

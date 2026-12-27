@@ -376,6 +376,24 @@ class Agent:
     updated_at: datetime | None = None
 
 
+@dataclass
+class PushDevice:
+    """One browser's Web Push subscription, where a person's reminders go.
+
+    ``endpoint`` is a capability URL on a browser vendor's push service, and
+    ``p256dh`` and ``auth`` are the browser's keys that each payload is encrypted
+    to. None of the three is ever logged.
+    """
+
+    user_id: UUID
+    endpoint: str
+    p256dh: str
+    auth: str
+    id: UUID = field(default_factory=new_id)
+    created_at: datetime | None = None
+    last_seen_at: datetime | None = None
+
+
 class ApiKeyKind(StrEnum):
     REST = "rest"  # the /api routes
     MCP = "mcp"  # only the /mcp endpoint; refused by /api

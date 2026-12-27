@@ -33,11 +33,13 @@ from slate.domain import (
     PendingStatus,
     Project,
     ProjectStatus,
+    PushDevice,
     Settings,
     Task,
     TaskStatus,
     Workspace,
     default_item_types,
+    new_id,
 )
 from slate.models import (
     ActivityRow,
@@ -52,6 +54,8 @@ from slate.models import (
     OAuthCodeRow,
     PendingChangeRow,
     ProjectRow,
+    PushDeviceRow,
+    ReminderSendRow,
     TaskLabelRow,
     TaskRow,
     UserRow,
@@ -851,6 +855,64 @@ class SqlModelKeyRepository:
         await self.s.flush()
 
 
+_PUSH_DEVICE_FIELDS = tuple(f.name for f in dataclass_fields(PushDevice))
+
+
+class SqlPushDeviceRepository:
+    def __init__(self, session: AsyncSession, clock: Clock) -> None:
+        self.s = session
+        self.clock = clock
+
+    @staticmethod
+    def _entity(row: PushDeviceRow) -> PushDevice:
+        return PushDevice(**{f: getattr(row, f) for f in _PUSH_DEVICE_FIELDS})
+
+    async def list_for_user(self, user_id: UUID) -> builtins.list[PushDevice]:
+        q = select(PushDeviceRow).where(PushDeviceRow.user_id == user_id).order_by(PushDeviceRow.id)
+        return [self._entity(r) for r in (await self.s.execute(q)).scalars()]
+
+    async def save(self, device: PushDevice) -> PushDevice:
+        now = self.clock.now()
+        q = select(PushDeviceRow).where(PushDeviceRow.endpoint == device.endpoint)
+        row = (await self.s.execute(q)).scalar_one_or_none()
+        if row is None:
+            row = PushDeviceRow(id=device.id, endpoint=device.endpoint, created_at=now)
+            self.s.add(row)
+        row.user_id, row.p256dh, row.auth = device.user_id, device.p256dh, device.auth
+        row.last_seen_at = now
+        await self.s.flush()
+        return self._entity(row)
+
+    async def delete(self, id: UUID) -> None:
+        await self.s.execute(delete(PushDeviceRow).where(PushDeviceRow.id == id))
+        await self.s.flush()
+
+    async def delete_endpoint(self, user_id: UUID, endpoint: str) -> None:
+        await self.s.execute(
+            delete(PushDeviceRow).where(
+                PushDeviceRow.user_id == user_id, PushDeviceRow.endpoint == endpoint
+            )
+        )
+        await self.s.flush()
+
+
+class SqlReminderSendRepository:
+    def __init__(self, session: AsyncSession, clock: Clock) -> None:
+        self.s = session
+        self.clock = clock
+
+    async def claim(self, task_id: UUID, remind_at: datetime) -> bool:
+        row = ReminderSendRow(
+            id=new_id(), task_id=task_id, remind_at=remind_at, sent_at=self.clock.now()
+        )
+        try:
+            async with self.s.begin_nested():
+                self.s.add(row)
+        except IntegrityError:
+            return False
+        return True
+
+
 _API_KEY_FIELDS = (
     "id",
     "user_id",
@@ -1025,6 +1087,8 @@ class SqlUnitOfWork:
         self.workspaces = SqlWorkspaceRepository(s, c)
         self.api_keys = SqlApiKeyRepository(s, c)
         self.model_keys = SqlModelKeyRepository(s, c)
+        self.push_devices = SqlPushDeviceRepository(s, c)
+        self.reminder_sends = SqlReminderSendRepository(s, c)
         self.oauth_codes = SqlOAuthCodeRepository(s, c)
         self.areas = SqlAreaRepository(s, c, ws)
         self.projects = SqlProjectRepository(s, c, ws)

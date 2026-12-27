@@ -169,7 +169,7 @@ because Boxes do not guarantee a Python runtime. `.box/run.sh` sets
 | Database | Neon project `slate` (`dark-meadow-34017316`), database `slate`, role `slate_owner`. The app runs migrations at startup. |
 | Sign-in | Auth0 application `slate`, callbacks `https://slate.mattjmcnaughton.com/auth/callback` and `https://slate--mattjmcnaughton.onamp.dev/auth/callback`. |
 | Plain env (`.amp/box.yaml`) | `SLATE_AUTH=oidc`, `OIDC_ISSUER` (exactly as discovery reports it, with the trailing `/`), `SLATE_PUBLIC_URL`. |
-| Secrets | `MODEL_KEY_ENCRYPTION_KEY` (Fernet key for users' own AI keys; the server holds no AI key), `DATABASE_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `APP_SESSION_SECRET` (32+ chars), `SLATE_ALLOWED_USER_IDS` and `SLATE_ALLOWED_EMAILS` (comma-separated). Stored as `KEY='value'` lines in `secrets.env` in the deployment's data directory (copied with `amp boxes cp`, mode 600), which `.box/run.sh` loads; Amp deployment secrets work too. |
+| Secrets | `MODEL_KEY_ENCRYPTION_KEY` (Fernet key for users' own AI keys; the server holds no AI key), `VAPID_PRIVATE_KEY` (Web Push; see Reminders), `DATABASE_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `APP_SESSION_SECRET` (32+ chars), `SLATE_ALLOWED_USER_IDS` and `SLATE_ALLOWED_EMAILS` (comma-separated). Stored as `KEY='value'` lines in `secrets.env` in the deployment's data directory (copied with `amp boxes cp`, mode 600), which `.box/run.sh` loads; Amp deployment secrets work too. |
 
 Deploy pushed code with `amp boxes deploy --domain slate.mattjmcnaughton.com`.
 Check it with `curl -s https://slate.mattjmcnaughton.com/readyz` and confirm
@@ -219,3 +219,37 @@ reason, before/after `changes`, and an `undo` recipe; `POST
 Voice memos: `POST /api/agent/transcribe` sends the audio to
 the user's speech-to-text model on their own key and returns text;
 the audio is never stored.
+
+## Reminders
+
+`services/reminders.py`, `services/push.py`. An open item with a due date and a due
+time notifies the workspace owner at that time over Web Push, on every device they
+turned reminders on for (Settings → General). Repeating items remind at each run;
+habits (lapse types) remind daily even when Slate is not opened, since the next run
+is worked out without waiting for a read to roll the habit forward. Tapping a
+reminder opens Today.
+
+- **The database sleeps between reminders.** `ReminderRunner` keeps each
+  workspace's next reminder time in memory and sleeps until it, as the scheduled
+  background agents do and as koach does (koach ADR 0018). It reads the database
+  only when a reminder is due, and a few seconds after a write (while Neon is still
+  awake from it), because the write may have moved a timed item. Neon suspends after
+  5 idle minutes at 0.25 CU, so each wake costs about $0.002 on the Launch plan:
+  five reminders a day outside Slate use is about $0.30 a month. Polling every 5
+  minutes would never let it suspend (about $19 a month) and still send late.
+- **Once each.** A send is claimed in `reminder_sends` (unique per item and
+  instant) before it goes out, so a restart or a second process during a deploy
+  never repeats it. A reminder more than 2 hours late (after downtime) is dropped.
+- **Devices** (`push_devices`) belong to a person and are keyed by endpoint, at most
+  10 per person. Endpoints must be HTTPS on Apple's, Google's, Mozilla's, or
+  Microsoft's push service. Endpoints and keys never reach a log. iOS can drop a
+  subscription silently, so the app registers its device again on every launch and
+  return to the foreground. On iPhone, push works only from the Home Screen app.
+- **Sender.** Hand-written over `httpx` and `cryptography`, ported from koach and
+  aleph: VAPID ES256 and RFC 8291 `aes128gcm`, tested against the RFC's Appendix A.
+  One try, no redirects; 404 or 410 forgets the device. `VAPID_PRIVATE_KEY` (make
+  one with `python -m slate.services.push`) turns it on; without it, Settings shows
+  that reminders are not set up and nothing is sent. Changing the key orphans every
+  subscription, so keep it.
+- **Service worker.** `public/sw.js`, served with `Cache-Control: no-cache`. It
+  shows notifications and opens Slate on a tap; it caches nothing.

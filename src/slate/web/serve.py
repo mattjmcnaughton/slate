@@ -33,5 +33,7 @@ def mount_frontend(app: FastAPI, dist: Path = FRONTEND_DIST) -> None:
         candidate = (root / path).resolve()
         if path and candidate.is_file() and candidate.is_relative_to(root):
             cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else None
+            if path == "sw.js":  # a deploy's new service worker must not wait on a cache
+                cache = "no-cache"
             return FileResponse(candidate, headers={"Cache-Control": cache} if cache else None)
         return FileResponse(root / "index.html", headers={"Cache-Control": "no-cache"})

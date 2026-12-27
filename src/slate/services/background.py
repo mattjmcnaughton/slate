@@ -47,6 +47,8 @@ from slate.services.tasks import TaskService
 from slate.services.tools import TOOLS, merge_undo
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from slate.container import Container
 
 log = structlog.get_logger(__name__)
@@ -773,6 +775,8 @@ class BackgroundRunner:
         self._wake = asyncio.Event()
         self._rescheduled = asyncio.Event()
         self._tasks: list[asyncio.Task] = []
+        # Called after each pass, since agents' writes can move items (reminders).
+        self.on_ran: Callable[[], None] | None = None
         # (workspace, agent) -> (next run in UTC, hour, time zone)
         self.due: dict[tuple[UUID, str], tuple[datetime, int, str]] = {}
 
@@ -797,6 +801,8 @@ class BackgroundRunner:
                 await self.run_changed()
             except Exception as e:
                 log.warning("background_run_failed", error=type(e).__name__)
+            if self.on_ran:
+                self.on_ran()
 
     async def _schedule(self) -> None:
         try:
@@ -819,6 +825,8 @@ class BackgroundRunner:
                 await self.run_due()
             except Exception as e:
                 log.warning("background_run_failed", error=type(e).__name__)
+            if self.on_ran:
+                self.on_ran()
 
     async def refresh(self, workspace_id: UUID) -> None:
         """Reload one workspace's schedule after its owner changes an agent."""

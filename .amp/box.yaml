@@ -6,6 +6,7 @@ artifacts: [.box]
 # DATABASE_URL (Neon, postgresql+asyncpg://...?ssl=verify-full), OIDC_CLIENT_ID,
 # OIDC_CLIENT_SECRET, APP_SESSION_SECRET, SLATE_ALLOWED_USER_IDS, SLATE_ALLOWED_EMAILS,
 # MODEL_KEY_ENCRYPTION_KEY (Fernet key for users' own AI keys; there is no server AI key),
+# VAPID_PRIVATE_KEY (Web Push reminders; `python -m slate.services.push` makes one),
 # in $AMP_DEPLOYMENT_DATA_DIRECTORY/secrets.env (loaded by .box/run.sh).
 services:
   web:

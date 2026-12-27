@@ -105,6 +105,30 @@ class ModelKeyRow(Base):
     updated_at: Mapped[datetime] = mapped_column(TS)
 
 
+class PushDeviceRow(Base):
+    """A browser's Web Push subscription; a person's, not a workspace's."""
+
+    __tablename__ = "push_devices"
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    endpoint: Mapped[str] = mapped_column(String(2048), unique=True)
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(TS)
+    last_seen_at: Mapped[datetime] = mapped_column(TS)
+
+
+class ReminderSendRow(Base):
+    """One reminder claimed for sending: a task at one instant, at most once."""
+
+    __tablename__ = "reminder_sends"
+    __table_args__ = (UniqueConstraint("task_id", "remind_at", name="uq_reminder_sends"),)
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    task_id: Mapped[UUID] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"))
+    remind_at: Mapped[datetime] = mapped_column(TS)
+    sent_at: Mapped[datetime] = mapped_column(TS)
+
+
 class WorkspaceRow(Base):
     __tablename__ = "workspaces"
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)

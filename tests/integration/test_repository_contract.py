@@ -25,6 +25,7 @@ from slate.domain import (
     Label,
     OAuthCode,
     Project,
+    PushDevice,
     Task,
     TaskFilter,
     TaskStatus,
@@ -805,3 +806,43 @@ async def test_agents_migration_backfills_existing_mcp_keys(backend, tmp_path):
             assert len(await uow.activity.list_for_task(task)) == 1
     finally:
         await engine.dispose()
+
+
+async def test_push_devices_and_reminder_claims(raw_factory):
+    """A device is keyed by endpoint and moves to whoever saves it; a reminder claims once."""
+    ws_a = await new_workspace(raw_factory, "a")
+    async with raw_factory() as uow:
+        me = await uow.users.record_sign_in(Account("https://iss/", "me", "me"))
+        you = await uow.users.record_sign_in(Account("https://iss/", "you", "you"))
+        first = await uow.push_devices.save(
+            PushDevice(me.id, "https://web.push.apple.com/1", "k", "a")
+        )
+        await uow.push_devices.save(PushDevice(me.id, "https://web.push.apple.com/2", "k", "a"))
+        # The same endpoint saved again updates it in place, and can change hands.
+        again = await uow.push_devices.save(
+            PushDevice(you.id, "https://web.push.apple.com/1", "k2", "a2")
+        )
+        await uow.commit()
+    assert again.id == first.id and again.created_at == NOW
+    async with raw_factory() as uow:
+        assert [d.endpoint for d in await uow.push_devices.list_for_user(me.id)] == [
+            "https://web.push.apple.com/2"
+        ]
+        [moved] = await uow.push_devices.list_for_user(you.id)
+        assert (moved.p256dh, moved.auth) == ("k2", "a2")
+        await uow.push_devices.delete_endpoint(me.id, "https://web.push.apple.com/1")  # not mine
+        await uow.push_devices.delete(moved.id)
+        await uow.commit()
+        assert await uow.push_devices.list_for_user(you.id) == []
+
+    async with raw_factory(ws_a) as uow:
+        task = await uow.tasks.add(Task(title="Call the plumber"))
+        await uow.commit()
+    at = NOW + timedelta(hours=1)
+    async with raw_factory() as uow:
+        assert await uow.reminder_sends.claim(task.id, at)
+        assert not await uow.reminder_sends.claim(task.id, at)
+        assert await uow.reminder_sends.claim(task.id, at + timedelta(days=1))
+        await uow.commit()
+    async with raw_factory() as uow:
+        assert not await uow.reminder_sends.claim(task.id, at)
