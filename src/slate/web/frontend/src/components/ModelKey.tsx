@@ -112,7 +112,14 @@ function KeyForm({
         </Field>
       )}
 
-      <Field label="Key" hint="Stored encrypted. Slate never shows it again.">
+      <Field
+        label="Key"
+        hint={
+          provider === "openrouter"
+            ? "Make one at openrouter.ai/keys. Stored encrypted; Slate never shows it again."
+            : "Stored encrypted. Slate never shows it again."
+        }
+      >
         <input
           className={field}
           type="password"
@@ -192,7 +199,7 @@ function KeyForm({
  * triage all use this key, and this is the only place it is ever asked for.
  */
 export function ModelKeySection() {
-  const { data: view, isLoading } = useModelKey();
+  const { data: view, isLoading, isError, refetch } = useModelKey();
   const { remove } = useModelKeyMutations();
   const [replacing, setReplacing] = useState(false);
   const unavailable = view?.available === false;
@@ -204,8 +211,9 @@ export function ModelKeySection() {
         AI key
       </h3>
       <p className="mt-0.5 max-w-[62ch] text-meta text-ink3">
-        Slate uses your own key for the agent, voice memos, and triage. Messages, item text, images,
-        and voice memos go to this provider. Audio is transcribed and not kept.
+        Slate runs on your own key: the agent you talk to, voice memos, and the background agents
+        below, which read new and changed items after you save. Messages, item text, images, and
+        voice memos go to this provider. Audio is transcribed and not kept.
       </p>
 
       {isLoading ? (
@@ -213,6 +221,14 @@ export function ModelKeySection() {
           <span className="skel block h-4 w-60" />
           <span className="skel block h-9 w-full max-w-[420px]" />
         </div>
+      ) : isError && !view ? (
+        // Not the same as having no key: do not offer to save over one that may be there.
+        <p className="mt-3 flex flex-wrap items-center gap-2 text-ui text-ink2">
+          Slate could not check for a saved key.
+          <button type="button" className="btn btn-sm" onClick={() => refetch()}>
+            Try again
+          </button>
+        </p>
       ) : unavailable ? (
         <>
           <p className="mt-3 rounded-md bg-hover px-3 py-2 text-ui text-ink2">

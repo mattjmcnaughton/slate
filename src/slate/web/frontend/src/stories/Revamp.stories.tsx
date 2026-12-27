@@ -28,6 +28,13 @@ const phone = (story: Story): Story => ({
 /** A fresh day: the date, where things stand, and the slate ready to type on. */
 export const Home = view("/", { conversation: "none" });
 export const HomeDark = dark(Home);
+/** A new account: nothing connected yet, so home lists what to set up first. */
+export const HomeSetup = view(
+  "/",
+  { conversation: "none", setup: true, modelKey: "none", calendars: false },
+  { scenario: "empty" },
+);
+export const HomeSetupDark = dark(HomeSetup);
 /** Replies carry what the agent changed and proposals you answer in place. */
 export const HomeConversation = view("/");
 export const HomeConversationDark = dark(HomeConversation);

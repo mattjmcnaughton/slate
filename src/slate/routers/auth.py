@@ -51,8 +51,9 @@ def _try_again(title: str, why: str, status: int = 400) -> HTMLResponse:
     return resp
 
 
-def _unavailable(why: str) -> HTMLResponse:
-    return _page("Sign-in isn't available", f"<p>{escape(why)}</p>", 503)
+def _unavailable(why: str, *, retry: bool = False) -> HTMLResponse:
+    again = '<p><a href="/auth/signin">Try again</a></p>' if retry else ""
+    return _page("Sign-in isn't available", f"<p>{escape(why)}</p>{again}", 503)
 
 
 @router.get("/signin", response_model=None)
@@ -63,7 +64,7 @@ async def signin(container: ContainerDep, return_to: str = "/") -> RedirectRespo
     try:
         url = await container.oauth.authorization_url(tx)
     except OAuthError:
-        return _unavailable("The sign-in provider did not answer. Try again in a minute.")
+        return _unavailable("The sign-in provider did not answer.", retry=True)
     resp = RedirectResponse(url, status_code=303)
     resp.set_cookie(
         OAUTH_COOKIE,

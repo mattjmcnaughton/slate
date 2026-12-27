@@ -28,6 +28,8 @@ export interface DeskParams {
   modelKey?: "saved" | "none" | "unavailable";
   /** Other calendars: Fastmail connected (default), or none. */
   calendars?: boolean;
+  /** Home lists the setup steps, as on a new account. Hidden by default in stories. */
+  setup?: boolean;
 }
 
 const STREAMING: Exchange = {
@@ -103,6 +105,7 @@ export function StoryApp({ params, children }: { params: SlateParams; children: 
     });
     useDesk.setState({
       byHand: Boolean(desk.byHand),
+      setupHidden: !desk.setup,
       board: Boolean(desk.board),
       reviewCursor: 0,
       live: desk.conversation === "streaming" ? [STREAMING] : null,

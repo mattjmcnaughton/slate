@@ -78,7 +78,7 @@ jobs:
         run: pnpm exec biome lint .
 
       - name: Typecheck
-        run: pnpm exec tsc --noEmit
+        run: pnpm exec tsc -b
 
       - name: Vitest
         run: pnpm exec vitest run

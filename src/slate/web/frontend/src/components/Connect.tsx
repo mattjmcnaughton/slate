@@ -65,7 +65,7 @@ function initial(name: string): string {
 export function Connect() {
   const param = new URLSearchParams(window.location.search).get("error");
   const pageProblem: Problem | null = param
-    ? param in PROBLEMS
+    ? Object.keys(PROBLEMS).includes(param)
       ? (param as Problem)
       : "invalid_client"
     : null;

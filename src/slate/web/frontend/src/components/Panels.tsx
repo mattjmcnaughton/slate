@@ -1,5 +1,7 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useState } from "react";
-import type { Ghost, Task } from "../lib/api";
+import { useIsPhone } from "../hooks/useMedia";
+import { type Ghost, type Task, api } from "../lib/api";
 import {
   diffDays,
   formatLong,
@@ -11,21 +13,24 @@ import {
 import { useGo } from "../lib/nav";
 import {
   LISTS,
+  qk,
   useAgenda,
+  useAreas,
   useCreateTask,
   useItemTypes,
   useLookups,
   useMcpAgents,
   useMe,
   usePatchTask,
+  useProjects,
   useTask,
   useTasks,
   useToday,
 } from "../lib/queries";
 import { useDesk } from "../stores/desk";
 import { useUI } from "../stores/ui";
-import { composer } from "./Composer";
-import { TypeTile, plural } from "./ItemType";
+import { useAskAgent } from "./Composer";
+import { TYPE_COLORS, TypeTile, plural } from "./ItemType";
 import { Markdown } from "./Markdown";
 import { QuickAdd } from "./QuickAdd";
 import { MakeTaskButton, TasksFromNote } from "./TaskDetail";
@@ -38,6 +43,7 @@ import {
   IconBoard,
   IconClose,
   IconList,
+  IconPlus,
   IconRepeat,
   STATUSES,
 } from "./icons";
@@ -85,7 +91,7 @@ export function PanelFrame({
           {title}
         </h1>
         {sub && (
-          <span className="hidden min-w-0 truncate text-ui text-ink3 min-[420px]:inline">
+          <span className="hidden min-w-0 shrink-[99] truncate text-ui text-ink3 min-[420px]:inline">
             {sub}
           </span>
         )}
@@ -128,6 +134,7 @@ const isOpen = (t: Task) => t.status !== "done" && t.status !== "canceled";
 export function TodayPanel() {
   const { data } = useAgenda();
   const compact = useCompact();
+  const phone = useIsPhone();
   usePageContext({ dueToday: true }, []);
   const todayTasks = data?.days.find((d) => d.date === data.today)?.tasks ?? [];
   const open = todayTasks.filter(isOpen);
@@ -143,7 +150,12 @@ export function TodayPanel() {
             { key: "today", title: "To do", tasks: open, hideDue: true },
             { key: "done", title: "Done today", tasks: done, hideDue: true },
           ]}
-          empty={<Empty title="All clear for today" body="Press C to add something." />}
+          empty={
+            <Empty
+              title="All clear for today"
+              body={phone ? "Add something above." : "Press C to add something."}
+            />
+          }
         />
       ) : (
         <RowsSkeleton />
@@ -236,18 +248,20 @@ export function InboxPanel() {
   const data = useInbox();
   const compact = useCompact();
   const go = useGo();
+  const ask = useAskAgent();
+  const phone = useIsPhone();
   usePageContext({ projectId: null, areaId: null }, []);
   return (
     <PanelFrame
       title="Inbox"
       sub={data ? `${data.length} to file` : undefined}
       actions={
-        compact && data && data.length > 0 ? (
+        (compact || phone) && data && data.length > 0 ? (
           <button
             type="button"
             className="btn btn-sm"
             title="Slate files these by the rules in How I work"
-            onClick={() => composer.fill("Triage my Inbox by my rules")}
+            onClick={() => ask("Triage my Inbox by my rules")}
           >
             <span className="caret" />
             Triage
@@ -354,9 +368,116 @@ export function AllPanel() {
   );
 }
 
+/**
+ * Make a project by hand: a name, and the area it belongs to (an existing one, a new
+ * one, or none). The agent and MCP clients make projects too; this is the way without them.
+ */
+function NewProject() {
+  const qc = useQueryClient();
+  const go = useGo();
+  const areas = useAreas().data ?? [];
+  const [name, setName] = useState("");
+  const [area, setArea] = useState("");
+  const [areaName, setAreaName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ready = name.trim() !== "" && (area !== "new" || areaName.trim() !== "");
+  const submit = async () => {
+    if (!ready || busy) return;
+    setBusy(true);
+    try {
+      let areaId = area && area !== "new" ? area : null;
+      if (area === "new") {
+        const made = await api.createArea({
+          name: areaName.trim(),
+          color: TYPE_COLORS[areas.length % TYPE_COLORS.length],
+          position: areas.length,
+        });
+        areaId = made.id;
+      }
+      const project = await api.createProject({ name: name.trim(), area_id: areaId });
+      setName("");
+      setAreaName("");
+      setArea(areaId ?? "");
+      useUI.getState().toast({
+        message: `Created ${project.name}`,
+        action: { label: "Open", run: () => go(`/projects/${project.id}`) },
+      });
+    } catch (err) {
+      useUI.getState().toast({
+        tone: "error",
+        message: err instanceof Error ? err.message : "Could not create the project",
+      });
+    } finally {
+      setBusy(false);
+      qc.invalidateQueries({ queryKey: qk.areas });
+      qc.invalidateQueries({ queryKey: qk.projects });
+    }
+  };
+  return (
+    <form
+      className="px-2 pt-2 desk:px-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <div className="group relative flex items-center">
+        <span className="pointer-events-none absolute left-3 text-ink3 group-focus-within:text-ink">
+          <IconPlus size={16} />
+        </span>
+        <input
+          value={name}
+          maxLength={200}
+          onChange={(e) => setName(e.target.value)}
+          aria-label="New project name"
+          placeholder="New project: Kitchen remodel"
+          className="h-11 w-full rounded-md border border-transparent pl-9 pr-3 text-body outline-none hover:border-line focus:border-line2 focus:bg-panel desk:h-[42px]"
+        />
+      </div>
+      {name.trim() !== "" && (
+        <div className="flex flex-wrap items-center gap-2 pb-1 pl-9 pr-1 pt-1.5">
+          <select
+            aria-label="Area"
+            value={area}
+            onChange={(e) => setArea(e.target.value)}
+            className="field h-10 w-auto max-w-[11rem] desk:h-8"
+          >
+            <option value="">No area</option>
+            {areas.map((a) => (
+              <option key={a.id} value={a.id}>
+                In {a.name}
+              </option>
+            ))}
+            <option value="new">In a new area…</option>
+          </select>
+          {area === "new" && (
+            <input
+              value={areaName}
+              maxLength={200}
+              // biome-ignore lint/a11y/noAutofocus: opened by choosing a new area, to name it
+              autoFocus
+              onChange={(e) => setAreaName(e.target.value)}
+              aria-label="New area name"
+              placeholder="Area name, such as Home"
+              className="field h-10 min-w-0 flex-1 basis-[140px] desk:h-8"
+            />
+          )}
+          <span className="flex-1" />
+          <button type="submit" className="btn-primary btn-sm" disabled={!ready || busy}>
+            Create project
+          </button>
+        </div>
+      )}
+    </form>
+  );
+}
+
 export function ProjectsPanel() {
   const lookups = useLookups();
   const go = useGo();
+  const gotProjects = useProjects().isSuccess;
+  const gotAreas = useAreas().isSuccess;
+  const loaded = gotProjects && gotAreas;
   const areas = [...lookups.areas.values()];
   const projects = [...lookups.projects.values()];
   const loose = projects.filter((p) => !p.area_id);
@@ -366,7 +487,17 @@ export function ProjectsPanel() {
   ];
   return (
     <PanelFrame title="Projects" sub={projects.length ? `${projects.length} in all` : undefined}>
-      {lookups.projects.size === 0 && <RowsSkeleton rows={4} />}
+      <NewProject />
+      {!loaded ? (
+        <RowsSkeleton rows={4} />
+      ) : (
+        projects.length === 0 && (
+          <Empty
+            title="No projects yet"
+            body="A project gathers the items for one outcome. Name the first one above; areas such as Home or Work group them."
+          />
+        )
+      )}
       {sections.map((area) => {
         const own = projects.filter((p) => (p.area_id ?? "") === area.key);
         if (!own.length) return null;
@@ -567,7 +698,10 @@ export function NotesPanel() {
           if (!title) return;
           create.mutate(
             { title, kind: "note" },
-            { onSuccess: (t) => useUI.getState().toast({ message: `Kept ${t.key}` }) },
+            {
+              onSuccess: (t) => useUI.getState().toast({ message: `Kept ${t.key}` }),
+              onError: () => setDraft((now) => now || title),
+            },
           );
           setDraft("");
         }}

@@ -1,8 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isPhone } from "../hooks/useMedia";
 import { ApiError, api } from "../lib/api";
-import { formatDue, formatTime } from "../lib/dates";
 import { sendOnEnter } from "../lib/composerKeys";
+import { formatDue, formatTime } from "../lib/dates";
 import { keyLabels } from "../lib/keys";
 import { useGo, usePath } from "../lib/nav";
 import {
@@ -21,10 +22,42 @@ import { IconClose, IconImage, IconMic, IconSend } from "./icons";
 
 /** What the shell's keys reach in the capture box: C focuses it, R starts a voice memo. */
 export const composer = {
+  /** A capture box is on screen. On a phone a list covers it; by hand it is hidden. */
+  mounted: false,
   focus: () => {},
   record: () => {},
   fill: (_text: string) => {},
 };
+
+/**
+ * Hand the agent a request from elsewhere in the app, such as Inbox's Triage. Goes to
+ * the capture box wherever it is, and to Settings when the agent cannot answer yet:
+ * with the agent off, Enter would file the request itself as a task.
+ */
+export function useAskAgent() {
+  const go = useGo();
+  const settings = useAgentSettings().data;
+  const needsKey = useNeedsKey();
+  return (text: string) => {
+    if (settings?.enabled === false || needsKey) {
+      useUI.getState().toast({
+        message: needsKey
+          ? "Add your AI key and the agent can do this."
+          : "Turn the agent on and it can do this.",
+        action: { label: "Settings", run: () => go("/settings/agents") },
+      });
+      return;
+    }
+    if (composer.mounted) {
+      composer.fill(text);
+      return;
+    }
+    // No box on screen: open the agent with the words already in it.
+    useDesk.setState({ composerSeed: { text } });
+    useDesk.getState().setByHand(false);
+    if (isPhone()) go("/");
+  };
+}
 
 const WAVE = [5, 9, 14, 8, 17, 11, 6, 13, 18, 10, 7, 15, 12, 6, 16, 9, 13, 7, 11, 17, 8, 14, 6, 10];
 /** The server accepts memos up to two minutes. */
@@ -146,6 +179,11 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
   const go = useGo();
   const path = usePath();
   const [text, setText] = useState(seed?.text ?? "");
+  // A seed is for the box that mounts with it; the next box starts empty.
+  useEffect(() => {
+    const seeded = useDesk.getState().composerSeed;
+    if (seeded?.text) useDesk.setState({ composerSeed: { ...seeded, text: undefined } });
+  }, []);
   const [images, setImages] = useState<Image[]>([]);
   const [voice, setVoice] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
@@ -204,6 +242,13 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
       input.current?.focus();
     };
   });
+  useEffect(() => {
+    composer.mounted = true;
+    // A box that is gone must not answer for the next one.
+    return () => {
+      composer.mounted = false;
+    };
+  }, []);
 
   /** Skip the model: file the line exactly as the parser read it. */
   const addAsTyped = () => {
@@ -212,12 +257,17 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
       useUI.getState().toast({ tone: "error", message: "Add a title as well." });
       return;
     }
+    const typed = text;
     quickAdd.mutate(
       {
         text,
         create_missing: Boolean(data?.unknown_project || data?.unknown_labels.length),
       },
-      { onSuccess: (task) => useUI.getState().toast({ message: `Added ${task.key}` }) },
+      {
+        onSuccess: (task) => useUI.getState().toast({ message: `Added ${task.key}` }),
+        // Not saved: put the words back, unless something newer is being typed.
+        onError: () => setText((now) => (now.trim() ? now : typed)),
+      },
     );
     setText("");
     setVoice(false);
@@ -243,6 +293,16 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
   };
 
   const addFiles = (files: FileList | File[]) => {
+    if (!agentOn) {
+      // Only the agent reads images; without it an attached image would go nowhere.
+      useUI.getState().toast({
+        message: needsKey
+          ? "Add your AI key to send images to the agent."
+          : "Turn the agent on to send it images.",
+        action: { label: "Settings", run: () => go("/settings/agents") },
+      });
+      return;
+    }
     const next = [...files]
       .filter((f) => /^image\/(png|jpeg|webp|gif)$/.test(f.type))
       .map((file) => ({ file, url: URL.createObjectURL(file) }));

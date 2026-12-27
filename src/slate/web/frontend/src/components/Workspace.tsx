@@ -41,6 +41,7 @@ import {
 import { useProposalActions } from "./Proposals";
 import { QuickAddModal } from "./QuickAdd";
 import { ReviewPanel, queueOrder, reviewOrder } from "./Review";
+import { SetupSteps } from "./Setup";
 import { ModeLine, useGlobalKeys } from "./Shell";
 import { TaskDetail } from "./TaskDetail";
 import {
@@ -310,6 +311,7 @@ function Welcome({ agentOn, needsKey }: { agentOn: boolean; needsKey: boolean })
   const agenda = useAgenda().data;
   const waiting = useWaiting();
   const go = useGo();
+  const settingUp = !useDesk((s) => s.setupHidden);
   const todo =
     agenda?.days
       .find((d) => d.date === agenda.today)
@@ -324,8 +326,8 @@ function Welcome({ agentOn, needsKey }: { agentOn: boolean; needsKey: boolean })
     </button>
   );
   return (
-    <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
-      <div className="mx-auto w-full max-w-[680px] px-5 pb-6 desk:px-6 desk:pb-9">
+    <div className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div className="mx-auto mt-auto w-full max-w-[680px] px-5 pb-6 pt-4 desk:px-6 desk:pb-9">
         <h1 className="headline min-h-[40px]">{agenda ? formatLong(agenda.today) : ""}</h1>
         <p className="mt-3 min-h-[52px] max-w-[54ch] font-serif text-prose text-ink2">
           {agenda ? (
@@ -342,7 +344,9 @@ function Welcome({ agentOn, needsKey }: { agentOn: boolean; needsKey: boolean })
             <span className="skel block h-4 w-full max-w-80" />
           )}
         </p>
-        {needsKey ? (
+        {settingUp ? (
+          <SetupSteps />
+        ) : needsKey ? (
           <KeyPrompt />
         ) : agentOn ? (
           <ul className="mt-4">
@@ -684,7 +688,7 @@ export function Workspace() {
   const path = usePath();
   const go = useGo();
   const me = useMe();
-  usePushResync(me.isSuccess);
+  usePushResync(me.data?.id);
   const qc = useQueryClient();
   const byHand = useDesk((s) => s.byHand);
   const detailId = useUI((s) => s.detailId);
