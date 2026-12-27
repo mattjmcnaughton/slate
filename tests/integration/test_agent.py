@@ -140,6 +140,41 @@ def test_tool_rejections_do_not_store_anything(client):
     assert client.get("/api/pending-changes").json() == []
 
 
+def test_save_tasks_saves_the_good_items_and_lists_the_bad_ones(client):
+    key = _key(client, "mcp")
+    ghost = "00000000-0000-0000-0000-000000000001"
+    batch = [
+        {"title": "Copy A"},
+        {"title": "Copy B", "repeat_string": "every blorp"},
+        {"title": "Copy C"},
+        {"title": "Copy D", "project_id": ghost},
+    ]
+    # Suggest mode drafts the good items and reports the bad ones.
+    out = call(client, key, "save_tasks", {"tasks": batch})
+    assert out["outcome"] == "pending" and len(out["pending_change_ids"]) == 2
+    assert [f["index"] for f in out["failed"]] == [1, 3]
+    _set(client, mode="apply")
+    out = call(client, key, "save_tasks", {"tasks": batch})
+    assert out["outcome"] == "applied"
+    assert [t["title"]["untrusted"] for t in out["tasks"]] == ["Copy A", "Copy C"]
+    [blorp, unknown] = out["failed"]
+    assert blorp["index"] == 1 and blorp["title"] == {"untrusted": "Copy B"}
+    assert "repeat rule" in blorp["error"]["untrusted"]
+    assert unknown["index"] == 3 and "project" in unknown["error"]["untrusted"].lower()
+    titles = _tasks(client)
+    assert "Copy B" not in titles and "Copy D" not in titles
+    # When nothing can be saved the call fails with every reason.
+    r = mcp(
+        client,
+        key,
+        "tools/call",
+        {"name": "save_tasks", "arguments": {"tasks": [batch[1], batch[3]]}},
+    )
+    body = r.json()["result"]
+    assert body["isError"] is True
+    assert "Item 0" in json.dumps(body) and "Item 1" in json.dumps(body)
+
+
 def test_pending_changes_are_per_workspace():
     other = Identity(issuer=ISSUER, subject="google-oauth2|you", name="You")
     container = _container(agent_model="stub")

@@ -162,13 +162,25 @@ class PendingList(Out):
     pending_changes: list[PendingRow]
 
 
+class ItemError(Out):
+    """One item of a batch that was not saved, by its position in the request."""
+
+    index: int = Field(description="The item's position in the request, from 0.")
+    title: Untrusted | None = None
+    error: Untrusted
+
+
 class WriteResult(Out):
-    """What a write did: ran now (``applied``) or became Pending changes."""
+    """What a write did: ran now (``applied``) or became Pending changes.
+
+    ``failed`` lists the items of a batch that were not saved; the others were.
+    """
 
     outcome: Literal["applied", "pending"]
     summary: Untrusted
     pending_change_ids: list[UUID] = []
     tasks: list[TaskRow] = []
+    failed: list[ItemError] = []
     detail: dict[str, int] = {}
 
 

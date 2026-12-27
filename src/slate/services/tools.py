@@ -87,6 +87,9 @@ class CatalogTool:
     # Writes: check and normalize the input, then split it into Pending changes.
     prepare: Callable[[TaskService, Any], Awaitable[Any]] | None = None
     drafts: Callable[[TaskService, Any], Awaitable[list[Draft]]] | None = None
+    # A list field whose items are checked and saved one by one: a bad item is
+    # reported in ``WriteResult.failed`` and the others are saved.
+    items: str | None = None
 
 
 # --- projections -------------------------------------------------------------------
@@ -656,11 +659,14 @@ CATALOG: tuple[CatalogTool, ...] = (
         "and repeat_string for dates in words; never compute dates yourself. A missing date "
         "stays empty: never default it to today. duration_minutes is how long it takes; with "
         "a due time the item is a block on the calendar. assignee gives the item to 'me' (you), "
-        "'owner' (the person), or an agent by id or name; 'none' unassigns.",
+        "'owner' (the person), or an agent by id or name; 'none' unassigns. Each task is "
+        "saved on its own: one that cannot be saved is listed in failed with its position "
+        "and the reason, and the rest are saved.",
         t.SaveTasks,
         save_tasks,
         _prepare_save_tasks,
         _drafts_save_tasks,
+        items="tasks",
     ),
     CatalogTool(
         "complete_task",
@@ -820,6 +826,8 @@ async def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any]) -> B
     if tool is None:
         raise ToolError("unknown_tool", "No such tool.")
     try:
+        if tool.items and isinstance(arguments.get(tool.items), list):
+            return await _call_each(ctx, tool, arguments[tool.items])
         args = tool.input.model_validate(arguments)
         async with ctx.uow_factory(ctx.user.workspace_id) as uow:
             svc = _service(uow, ctx, ctx.origin, ctx.agent_id)
@@ -856,6 +864,89 @@ async def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any]) -> B
             return result
     except Exception as e:
         raise _reject(e) from None
+
+
+def _item_error(field: str, index: int, item: Any, e: Exception) -> t.ItemError:
+    title = item.get("title") if isinstance(item, dict) else None
+    message = _reject(e).message.replace(f"{field}.0.", "")
+    return t.ItemError(index=index, title=title if isinstance(title, str) else None, error=message)
+
+
+async def _call_each(ctx: ToolContext, tool: CatalogTool, raw: list[Any]) -> t.WriteResult:
+    """A batch write whose items are checked, and in apply mode saved, one by one.
+
+    Items that pass go on as one Pending change each, as before, or are saved; the
+    rest are listed in ``failed`` by their position in the request. When none pass,
+    the call fails with every reason.
+    """
+    field = tool.items
+    assert field and tool.prepare and tool.drafts
+    if not raw or len(raw) > 50:  # the batch size is still checked as a whole
+        tool.input.model_validate({field: raw})
+    ready: list[tuple[int, BaseModel]] = []
+    failed: list[t.ItemError] = []
+    async with ctx.uow_factory(ctx.user.workspace_id) as uow:
+        svc = _service(uow, ctx, ctx.origin, ctx.agent_id)
+        for i, item in enumerate(raw):
+            try:
+                one = tool.input.model_validate({field: [item]})
+                ready.append((i, await tool.prepare(svc, one)))
+            except Exception as e:
+                failed.append(_item_error(field, i, item, e))
+        if not ready:
+            raise ToolError(
+                "invalid",
+                "Nothing was saved. "
+                + "; ".join(f"Item {f.index}: {f.error}" for f in failed)[:2000],
+            )
+        batch = tool.input.model_validate(
+            {field: [x for _, one in ready for x in getattr(one, field)]}
+        )
+        mode = (await uow.settings.get()).agent_mode
+        if mode != AgentMode.APPLY and not await runs_without_review(svc, tool.name, batch):
+            ids = []
+            for summary, draft in await tool.drafts(svc, batch):
+                p = await uow.pending_changes.add(
+                    PendingChange(
+                        tool=tool.name,
+                        input=_input_json(draft),
+                        summary=summary,
+                        origin=ctx.origin,
+                        created_by=ctx.user.id,
+                        agent_id=ctx.agent_id,
+                    )
+                )
+                ids.append(p.id)
+            await uow.commit()
+            summary = f"{len(ids)} change(s) wait for the owner to apply them in Slate"
+            return t.WriteResult(
+                outcome="pending",
+                summary=summary + (f"; {len(failed)} not saved" if failed else ""),
+                pending_change_ids=ids,
+                failed=failed,
+            )
+        tasks: list[t.TaskRow] = []
+        made = 0
+        for i, one in ready:
+            try:
+                result = await tool.run(svc, one)
+            except Exception as e:
+                failed.append(_item_error(field, i, raw[i], e))
+                continue
+            assert isinstance(result, t.WriteResult)
+            tasks += result.tasks
+            made += sum(1 for f in getattr(one, field) if getattr(f, "ref", None) is None)
+        await uow.commit()
+    failed.sort(key=lambda f: f.index)
+    if not tasks:
+        raise ToolError(
+            "invalid",
+            "Nothing was saved. " + "; ".join(f"Item {f.index}: {f.error}" for f in failed)[:2000],
+        )
+    summary = f"Saved {len(tasks)} task(s): {made} new, {len(tasks) - made} updated"
+    if failed:
+        summary += f"; {len(failed)} not saved"
+    return t.WriteResult(outcome="applied", summary=summary, tasks=tasks, failed=failed)
 
 
 async def apply_pending(

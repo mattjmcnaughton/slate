@@ -95,7 +95,7 @@ settings (`amp.mcpServers`):
 | `get_overview` | read: today, ids of areas/projects/labels, agents and your own, overdue, due today, Inbox, Agent mode |
 | `find_tasks`, `get_task`, `list_pending_changes` | read |
 | `my_queue` | read: open items assigned to your agent, most urgent first |
-| `save_tasks` | write: create or update many tasks; dates in words via `due_string`; `assignee` |
+| `save_tasks` | write: create or update many tasks; dates in words via `due_string`; `assignee`; items that cannot be saved come back in `failed` and the rest are saved |
 | `claim` | write: assign an item to your agent and move it to In progress |
 | `complete_task`, `reopen_task`, `add_comment` | write |
 | `save_project`, `save_area`, `save_label` | write |
