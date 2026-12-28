@@ -336,7 +336,8 @@ describe("first run", () => {
     expect((slateBox() as HTMLTextAreaElement).value).toBe("");
     const waiting = await screen.findByRole("list", { name: "Not saved yet" });
     expect(within(waiting).getByText("Call Sam fri")).toBeTruthy();
-    expect(useUI.getState().toasts.some((t) => t.tone === "error")).toBe(false);
+    const errors = useUI.getState().toasts.filter((t) => t.tone === "error");
+    expect(errors.map((t) => t.message)).toEqual([]);
 
     down = false;
     window.dispatchEvent(new Event("online"));
