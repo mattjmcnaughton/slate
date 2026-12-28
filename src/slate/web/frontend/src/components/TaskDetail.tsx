@@ -320,7 +320,8 @@ function Properties({ task }: { task: Task }) {
           )}
         </PropButton>
       </PropRow>
-      <PropRow label="Project">
+      {/* An item filed straight to an area has no project, so say which it is. */}
+      <PropRow label={area && !project ? "Area" : "Project"}>
         <PropButton kind="project" task={task}>
           {project || area ? (
             <>

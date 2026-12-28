@@ -14,7 +14,7 @@ import type { Task } from "../lib/api";
 import { qk, useDeleteTasks, usePatchTask } from "../lib/queries";
 import { useUI } from "../stores/ui";
 import { StoryApp } from "../stories/StoryApp";
-import { cid, installMockApi, pid } from "../stories/mockApi";
+import { cid, installMockApi, pid, tid } from "../stories/mockApi";
 
 let phone = false;
 
@@ -183,6 +183,30 @@ describe("the agent beside the lists", () => {
     await waitFor(() => expect(within(people).getByText("Jo")).toBeTruthy());
     expect(within(people).getByText("Sam")).toBeTruthy();
     expect(within(today).getByTitle("Appointment at Main St library")).toBeTruthy();
+  });
+
+  it("an item filed straight to an area shows it as its Area, not its Project", async () => {
+    render(
+      <StoryApp
+        params={{ route: "/today", ui: { detailId: tid(41) }, desk: { conversation: "none" } }}
+      >
+        {null}
+      </StoryApp>,
+    );
+    await screen.findByDisplayValue("Pick up dry cleaning");
+    expect(screen.getByText("Area")).toBeTruthy();
+    expect(screen.queryByText("Project")).toBeNull();
+    cleanup();
+    render(
+      <StoryApp
+        params={{ route: "/today", ui: { detailId: tid(44) }, desk: { conversation: "none" } }}
+      >
+        {null}
+      </StoryApp>,
+    );
+    await screen.findByDisplayValue("Call the plumber about the faucet");
+    expect(screen.getByText("Project")).toBeTruthy();
+    expect(screen.queryByText("Area")).toBeNull();
   });
 
   it("Escape closes an open item and never leaves the list", async () => {
