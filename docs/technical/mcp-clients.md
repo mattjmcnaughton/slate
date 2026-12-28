@@ -20,7 +20,8 @@ assigned to an agent, which then works them from `my_queue`.
 Both work only at `/mcp`: REST keys are refused there, and `/api` refuses them.
 Writes follow your workspace's Agent mode (Settings → Assistant): in `suggest`
 they become Pending changes you apply in Slate; in `apply` they run at once.
-Deletes always wait for you. One exception to `suggest`: on items already
+`delete_task` follows it too: the item goes to the Trash, and Review's Undo or the
+Trash brings it back. Other deletes always wait for you. One exception to `suggest`: on items already
 assigned to it, an agent's `claim`, status changes, `complete_task`,
 `reopen_task`, and `add_comment` run at once. No key or connection can apply
 Pending changes or change settings.
@@ -108,8 +109,9 @@ settings (`amp.mcpServers`):
 | `run_background_agent` | write: Run now, on the owner's AI key |
 | `save_event` | write: add an event to a connected calendar (`calendar_id`) or change one's title and time (`event_id`); follows the Agent mode. A Slate item is scheduled with `save_tasks` (a due time and `duration_minutes`), not with this |
 | `save_settings`, `save_background_agent` | write, always a Pending change: How I work, time zone, assistant switch; a background agent's Off switch, mode, and schedule |
-| `delete_task`, `delete_record`, `delete_event` | delete, always a Pending change: a task goes to the Trash; projects, areas, labels, comments; an event on a connected calendar |
-| `review_pending_change` | apply, dismiss, or undo a Review item; needs Agent mode apply, except dismissing your own drafts; deletes and settings stay the owner's |
+| `delete_task` | delete: moves a task to the Trash; follows the Agent mode, and Undo restores it |
+| `delete_record`, `delete_event` | delete, always a Pending change: projects, areas, labels, comments; an event on a connected calendar |
+| `review_pending_change` | apply, dismiss, or undo a Review item; needs Agent mode apply, except dismissing your own drafts; permanent deletes and settings stay the owner's |
 
 Not exposed, so an agent cannot widen its own access: API keys, the AI key, the
 Fastmail app password, signing in and out, OAuth consent, naming MCP agents, the

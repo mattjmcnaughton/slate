@@ -123,7 +123,7 @@ def test_suggest_mode_pends_and_only_a_browser_applies_once(client):
     assert client.get("/api/pending-changes").json() == []
 
 
-def test_apply_mode_runs_writes_but_deletes_still_pend(client):
+def test_apply_mode_runs_writes_and_trashes_items_with_an_undo(client):
     key = _key(client, "mcp")
     _set(client, mode="apply")
     made = call(
@@ -137,13 +137,15 @@ def test_apply_mode_runs_writes_but_deletes_still_pend(client):
     gone = call(client, key, "save_tasks", {"tasks": [{"ref": ref, "duration_minutes": 0}]})
     assert gone["tasks"][0]["duration_minutes"] is None
     assert call(client, key, "complete_task", {"ref": ref})["tasks"][0]["status"] == "done"
-    assert call(client, key, "delete_task", {"ref": ref})["outcome"] == "pending"
-    assert "Call Sam" in _tasks(client)
-    # Approved, the delete puts the item in the Trash, where the owner can still get it back.
-    pending = client.get("/api/pending-changes").json()[-1]
-    assert client.post(f"/api/pending-changes/{pending['id']}/apply", json={}).status_code == 200
+    # A delete goes straight to the Trash, kept in Review with an Undo that restores it.
+    trashed = call(client, key, "delete_task", {"ref": ref})
+    assert trashed["outcome"] == "applied"
     assert "Call Sam" not in _tasks(client)
     assert [x["title"] for x in client.get("/api/trash").json()] == ["Call Sam"]
+    kept = _review(client, trashed["pending_change_ids"][0])
+    assert (kept["status"], kept["auto_applied"], kept["undoable"]) == ("applied", True, True)
+    _undo(client, kept["id"])
+    assert "Call Sam" in _tasks(client) and client.get("/api/trash").json() == []
     # An agent cannot change the mode: there is no tool, and keys get 403.
     assert (
         client.patch(
@@ -682,10 +684,11 @@ def test_review_queue_from_mcp_needs_apply_mode_and_leaves_owner_changes_to_the_
     assert out["summary"]["untrusted"] == "Applied: New task: Theirs"
     assert "Theirs" in _tasks(client) and "Mine" not in _tasks(client)
 
-    # Deletes and settings wait for the owner in every mode, and only the owner applies them.
-    ref = client.post("/api/tasks", json={"title": "Old"}).json()["key"]
+    # Permanent deletes and settings wait for the owner in every mode, and only the owner
+    # applies them.
+    label = client.post("/api/labels", json={"name": "old"}).json()
     owner_only = [
-        call(client, key, "delete_task", {"ref": ref}),
+        call(client, key, "delete_record", {"type": "label", "id": label["id"]}),
         call(
             client,
             key,
@@ -783,9 +786,8 @@ def test_agents_edit_comments_delete_records_and_restore_from_the_trash(client):
     task = client.get(f"/api/tasks/{ref}").json()
     assert (task["project_id"], task["label_ids"]) == (None, [])
 
-    # The Trash: the owner applies the delete; the agent finds the item there and restores it.
-    gone = call(client, key, "delete_task", {"ref": ref})["pending_change_ids"][0]
-    client.post(f"/api/pending-changes/{gone}/apply", json={})
+    # The Trash: in apply mode the delete runs; the agent finds the item there and restores it.
+    assert call(client, key, "delete_task", {"ref": ref})["outcome"] == "applied"
     assert call(client, key, "find_tasks", {"q": "Sweep"})["tasks"] == []
     [trashed] = call(client, key, "find_tasks", {"trashed": True})["tasks"]
     assert trashed["key"] == ref

@@ -7,7 +7,9 @@ enforced (not in any prompt):
 - reads run;
 - writes run now in ``apply`` mode and become Pending changes in ``suggest`` mode,
   except an MCP agent's work on its own queue (``runs_without_review``);
-- deletes, and settings that change how every agent behaves (``always_review``:
+- moving a task to the Trash is a write like any other: its Undo restores it;
+- deletes that cannot be undone (projects, areas, labels, comments, calendar
+  events), and settings that change how every agent behaves (``always_review``:
   How I work, the time zone, the assistant switch, background agents), always
   become Pending changes;
 - ``review_pending_change`` applies, dismisses, or undoes Review items, by the
@@ -113,7 +115,8 @@ class CatalogTool:
     # A list field whose items are checked and saved one by one: a bad item is
     # reported in ``WriteResult.failed`` and the others are saved.
     items: str | None = None
-    # A write that waits for the owner in every Agent mode, as deletes do.
+    # A write that waits for the owner in every Agent mode: settings, and deletes that
+    # cannot be undone.
     always_review: bool = False
     # Runs instead of the Agent-mode dispatch, with its own rules and transactions.
     direct: Callable[[ToolContext, Any], Awaitable[BaseModel]] | None = None
@@ -1730,9 +1733,9 @@ async def review_pending_change(ctx: ToolContext, a: t.ReviewPendingChange) -> t
 
     An agent can always dismiss its own drafts. Everything else needs Agent mode
     ``apply``: in ``suggest`` mode the owner decides, and an agent that could apply
-    would approve its own suggestions. Deletes and ``always_review`` changes are
-    the owner's in every mode, and so is an undo that runs one: taking back a new
-    project deletes it.
+    would approve its own suggestions. ``always_review`` changes (settings and
+    deletes that cannot be undone) are the owner's in every mode, and so is an undo
+    that runs one: taking back a new project deletes it.
     """
     async with ctx.uow_factory(ctx.user.workspace_id) as uow:
         p = await uow.pending_changes.get(a.id)
@@ -1746,14 +1749,13 @@ async def review_pending_change(ctx: ToolContext, a: t.ReviewPendingChange) -> t
             "In suggest mode the owner reviews changes in Slate; you can only dismiss your own.",
         )
     tool = TOOLS.get(p.tool)
-    if a.action == "apply" and (tool is None or tool.kind == "delete" or tool.always_review):
-        raise ToolError("owner_only", "Deletes and settings changes are applied by the owner.")
+    if a.action == "apply" and (tool is None or tool.always_review):
+        raise ToolError(
+            "owner_only", "Settings changes and permanent deletes are applied by the owner."
+        )
     if a.action != "apply" and a.input is not None:
         raise ValidationError("input is only for apply")
-    if a.action == "undo" and any(
-        TOOLS[s["tool"]].kind == "delete" or TOOLS[s["tool"]].always_review
-        for s in _undo_recipe(p.detail)
-    ):
+    if a.action == "undo" and any(TOOLS[s["tool"]].always_review for s in _undo_recipe(p.detail)):
         raise ToolError(
             "owner_only", "Undoing this deletes or changes settings; the owner does that in Slate."
         )
@@ -1922,7 +1924,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         "delete_task",
         "delete",
         "Move a task with its subtasks and comments to the Trash, where the owner can restore "
-        "it for 30 days. Always waits for the owner's approval.",
+        "it for 30 days. Follows the Agent mode, like other writes.",
         t.TaskRef,
         delete_task,
         _prepare_ref,
@@ -2025,6 +2027,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         delete_record,
         _prepare_delete_record,
         _drafts_delete_record,
+        always_review=True,
     ),
     CatalogTool(
         "save_settings",
@@ -2081,14 +2084,15 @@ CATALOG: tuple[CatalogTool, ...] = (
         delete_event,
         _prepare_event_ref,
         _drafts_delete_event,
+        always_review=True,
     ),
     CatalogTool(
         "review_pending_change",
         "write",
         "Act on a Review item from list_pending_changes: apply it (optionally with edited "
         "input), dismiss it, or undo an applied one. Needs Agent mode apply, except "
-        "dismissing your own drafts. Deletes and settings changes are the owner's to apply, "
-        "and so is an undo that deletes what a write made.",
+        "dismissing your own drafts. Settings changes and deletes that cannot be undone are "
+        "the owner's to apply, and so is an undo that deletes what a write made.",
         t.ReviewPendingChange,
         _not_queued,
         direct=review_pending_change,
@@ -2183,10 +2187,8 @@ async def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any]) -> B
             assert tool.prepare and tool.drafts
             mode = (await uow.settings.get()).agent_mode
             args = await tool.prepare(svc, args)
-            if (
-                tool.kind == "delete"
-                or tool.always_review
-                or (mode != AgentMode.APPLY and not await runs_without_review(svc, name, args))
+            if tool.always_review or (
+                mode != AgentMode.APPLY and not await runs_without_review(svc, name, args)
             ):
                 ids = []
                 drafts = await tool.drafts(svc, args)

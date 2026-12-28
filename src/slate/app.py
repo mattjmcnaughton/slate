@@ -40,7 +40,8 @@ The MCP tools are the same 13 the sidebar assistant uses.
 
 **Agent mode.** Writes from the assistant and MCP clients follow your workspace's
 Agent mode: `suggest` stores them as Pending changes for you to apply, `apply`
-runs them at once. Deletes always wait for you.
+runs them at once. Moving an item to the Trash follows it too, with an Undo; deleting
+a project, area, label, comment, or calendar event always waits for you.
 """
 
 

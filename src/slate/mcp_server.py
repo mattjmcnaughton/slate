@@ -60,8 +60,9 @@ long an item takes; a due date, due time, and duration make it a calendar block.
 them; tell the person instead.
 - The workspace's Agent mode decides whether writes run now ("apply") or become \
 pending changes the person applies in Slate ("suggest"). A write that runs is kept \
-in Review, where the person can undo it. Deletes, How I work and \
-other settings, and background agent settings always wait for approval. \
+in Review, where the person can undo it; delete_task moves an item to the Trash \
+the same way. Deleting a project, area, label, comment, or calendar event, How I \
+work and other settings, and background agent settings always wait for approval. \
 review_pending_change acts on the Review queue only in apply mode, except \
 dismissing your own drafts. You cannot change the Agent mode or any secret.
 - To keep a repeating item's schedule, leave repeat_string out of a save: resending \
