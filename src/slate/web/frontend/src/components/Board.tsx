@@ -18,7 +18,7 @@ import { useGo } from "../lib/nav";
 import { type Lookups, useLookups, useRankProject, useRankTask, useToday } from "../lib/queries";
 import { useUI } from "../stores/ui";
 import { Grip, markDropped, placementAt, swallowDropClick, useRankSensors } from "./Sortable";
-import { Counts, DueChip, LabelChips, ProgressBar } from "./TaskMeta";
+import { Counts, DeadlineChip, DueChip, LabelChips, ProgressBar } from "./TaskMeta";
 import { useVisibleIds } from "./TaskRow";
 import { Dot, IconRepeat, PriorityIcon, StatusIcon } from "./icons";
 
@@ -383,10 +383,15 @@ function TaskCard({
         </span>
       </div>
       {Boolean(
-        task.due_date || task.label_ids.length || task.subtask_count || task.comment_count,
+        task.due_date ||
+          task.deadline ||
+          task.label_ids.length ||
+          task.subtask_count ||
+          task.comment_count,
       ) && (
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
           <DueChip task={task} today={today} />
+          <DeadlineChip task={task} today={today} />
           <Counts task={task} />
           <LabelChips ids={task.label_ids} lookups={lookups} max={2} />
         </div>

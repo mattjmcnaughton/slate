@@ -57,6 +57,7 @@ class TokenKind(StrEnum):
     STATUS = "status"  # "/doing"
     DURATION = "duration"  # "for 45m"
     APPOINTMENT = "appointment"  # "/appt"
+    DEADLINE = "deadline"  # "by fri"
 
 
 @dataclass(frozen=True)
@@ -121,7 +122,8 @@ class QuickAddResult:
     ("backlog", "todo", "in_progress", "done", "canceled") or None.
     ``unknown_project`` holds the name from an unresolved "#name".
     ``duration_minutes`` comes from "for 45m", "for 1h30m", or "for 2 hours".
-    ``appointment`` is set by "/appt" or "/appointment".
+    ``appointment`` is set by "/appt" or "/appointment". ``deadline`` is the date in
+    "by fri": the last day the task can be done, apart from ``due``.
     """
 
     title: str
@@ -136,4 +138,5 @@ class QuickAddResult:
     status: str | None = None
     duration_minutes: int | None = None
     appointment: bool = False
+    deadline: dt.date | None = None
     tokens: tuple[Token, ...] = field(default_factory=tuple)

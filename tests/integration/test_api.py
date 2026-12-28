@@ -227,6 +227,46 @@ def test_task_lifecycle_by_key(client):
     assert client.get("/api/tasks/SLT-999", headers=agent).status_code == 404
 
 
+def test_a_deadline_is_a_second_date_that_the_agenda_does_not_follow(client):
+    _sign_in(client)
+    # Saturday 2026-11-21. "by fri" is the deadline, and the item gets no due date.
+    lease = client.post("/api/tasks/quick-add", json={"text": "Send the lease by fri"}).json()
+    assert (lease["title"], lease["due_date"], lease["deadline"]) == (
+        "Send the lease",
+        None,
+        "2026-11-27",
+    )
+    parsed = client.post("/api/parse", json={"text": "Send the lease tomorrow by fri"}).json()
+    assert (parsed["due_date"], parsed["deadline"]) == ("2026-11-22", "2026-11-27")
+    assert [t["kind"] for t in parsed["tokens"]] == ["date", "deadline"]
+
+    def agenda() -> tuple[list[str], dict[str, list[str]]]:
+        got = client.get("/api/agenda").json()
+        days = {d["date"]: [t["title"] for t in d["tasks"]] for d in got["days"] if d["tasks"]}
+        return [t["title"] for t in got["overdue"]], days
+
+    # A passed deadline is not Overdue, and a deadline alone puts nothing on a day.
+    late = client.post("/api/tasks", json={"title": "File return", "deadline": "2026-11-19"})
+    assert late.status_code == 201 and late.json()["deadline"] == "2026-11-19"
+    assert agenda() == ([], {})
+    ref = late.json()["key"]
+    planned = client.patch(f"/api/tasks/{ref}", json={"due_date": "2026-11-23"}).json()
+    assert (planned["due_date"], planned["deadline"]) == ("2026-11-23", "2026-11-19")
+    assert agenda() == ([], {"2026-11-23": ["File return"]})
+
+    # null removes it and leaves the due date; the change is in the item's history.
+    cleared = client.patch(f"/api/tasks/{ref}", json={"deadline": None}).json()
+    assert (cleared["due_date"], cleared["deadline"]) == ("2026-11-23", None)
+    history = client.get(f"/api/tasks/{ref}/activity").json()
+    assert {"field": "deadline", "from": "2026-11-19", "to": None} in [a["data"] for a in history]
+
+    # A repeating item's deadline belonged to the run that was finished.
+    water = {"title": "Water", "due_string": "every day", "deadline": "2026-11-21"}
+    daily = client.post("/api/tasks", json=water).json()
+    done = client.post(f"/api/tasks/{daily['key']}/complete").json()["task"]
+    assert (done["due_date"], done["deadline"]) == ("2026-11-22", None)
+
+
 def test_a_deleted_task_waits_in_the_trash_and_can_be_restored(client):
     _sign_in(client)
     t = client.post("/api/tasks", json={"title": "Paint the hall", "due_string": "today"}).json()

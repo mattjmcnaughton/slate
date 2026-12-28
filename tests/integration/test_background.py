@@ -603,6 +603,9 @@ def test_the_morning_plan_puts_what_is_due_into_free_time_or_moves_it_and_undo_r
     # An appointment's time is fixed, even when it is overdue or has no time yet.
     haircut = _add(c, "Haircut", due_date="2026-11-20", due_time="15:00", appointment=True)
     dentist = _add(c, "Dentist", due_date=today, appointment=True)
+    # A deadline does not move: these two can be planned today but not moved past it.
+    taxes = _add(c, "File taxes", due_date=today, deadline="2026-11-24", priority=4)
+    visa = _add(c, "Send visa form", due_date="2026-11-20", deadline="2026-11-20", priority=4)
 
     slot = background.Slot
     calls = fake_schedule(
@@ -618,9 +621,12 @@ def test_the_morning_plan_puts_what_is_due_into_free_time_or_moves_it_and_undo_r
             slot(ref=later["key"], start="14:00", reason="No."),
             slot(ref="SLT-999", start="15:00", reason="No."),
             slot(ref=haircut["key"], start="16:00", reason="No."),
+            # Dropped: past the deadline. Kept: a move up to and including it.
+            slot(ref=visa["key"], move_to="2026-11-22", reason="No."),
+            slot(ref=taxes["key"], move_to="2026-11-24", reason="Due Tuesday."),
         ]
     )
-    assert c.post("/api/agents/plan/run").json() == {"proposed": 4, "applied": 0}
+    assert c.post("/api/agents/plan/run").json() == {"proposed": 5, "applied": 0}
     [sent] = calls
     assert "<how_i_work>\nMoney things come first." in sent
     assert "<plan_instructions>\nErrands before noon." in sent
@@ -628,7 +634,12 @@ def test_the_morning_plan_puts_what_is_due_into_free_time_or_moves_it_and_undo_r
     assert "<free_times>\n- 09:00 to 10:00\n- 12:00 to 12:30\n- 13:30 to 18:00\n" in sent
     assert "- 10:00 to 12:00 Chores" in sent
     assert f"- {rent['key']} priority 1, 2 days overdue, 45 minutes, project none: Pay rent" in sent
-    assert f"- {plumber['key']} priority 0, due today, no duration" in sent
+    assert f"- {plumber['key']} priority 0, due today, no duration, project none" in sent
+    assert (
+        f"- {taxes['key']} priority 4, due today, no duration, "
+        "deadline 2026-11-24 (in 3 days), project none: File taxes"
+    ) in sent
+    assert "1 day overdue, no duration, deadline 2026-11-20 (passed 1 day ago), " in sent
     for other in (plants, stretch, later, haircut, dentist):
         assert other["key"] not in sent
 
@@ -638,6 +649,7 @@ def test_the_morning_plan_puts_what_is_due_into_free_time_or_moves_it_and_undo_r
         (plumber["id"], {"date": today, "start": "12:00", "minutes": 20}),
         (passport["id"], {"date": today, "start": "13:30", "minutes": 30}),
         (photos["id"], {"date": today, "move_to": "2026-11-23"}),
+        (taxes["id"], {"date": today, "move_to": "2026-11-24"}),
     ]
     assert pending[0]["summary"] == f"9am {rent['key']}: Pay rent"
     assert pending[0]["changes"] == [{"field": "due", "from": "Nov 19", "to": "today 9am"}]
@@ -645,7 +657,7 @@ def test_the_morning_plan_puts_what_is_due_into_free_time_or_moves_it_and_undo_r
     [(_, push)] = sender.sent
     assert (push.title, push.target) == ("Today's plan", "/")
     assert push.body == (
-        "Your plan for today is ready to look over: 3 with a time and 1 moved to a later day."
+        "Your plan for today is ready to look over: 3 with a time and 2 moved to a later day."
     )
 
     # Accepting gives the item its time; Undo puts it back as it was.

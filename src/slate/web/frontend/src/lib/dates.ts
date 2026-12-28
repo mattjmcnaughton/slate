@@ -109,6 +109,19 @@ export function dueTone(iso: string, today: string): DueTone {
   return "later";
 }
 
+/** The days to a deadline: "5d left", "today", "2d late". */
+export function formatDeadline(iso: string, today: string): string {
+  const left = diffDays(iso, today);
+  if (left === 0) return "today";
+  return left > 0 ? `${left}d left` : `${-left}d late`;
+}
+
+/** Red once a deadline has passed, amber in its last three days. */
+export function deadlineTone(iso: string, today: string): string {
+  const left = diffDays(iso, today);
+  return left < 0 ? "text-red" : left <= 2 ? "text-amber" : "text-ink3";
+}
+
 /** Quick picks used by the due menu and the phone swipe sheet. */
 export function quickDates(today: string): { label: string; date: string; hint: string }[] {
   const tomorrow = addDays(today, 1);

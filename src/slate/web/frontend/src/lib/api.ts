@@ -137,6 +137,8 @@ export interface Task {
   label_ids: string[];
   due_date: string | null;
   due_time: string | null;
+  /** The last day it can be done. Lists and the calendar follow due_date, not this. */
+  deadline?: string | null;
   /** Spike: how long it takes, in minutes. With a due time it is a block on the calendar. */
   duration_minutes?: number | null;
   recurrence: Recurrence | null;
@@ -173,6 +175,7 @@ export interface TaskIn {
   label_ids?: string[];
   due_date?: string | null;
   due_time?: string | null;
+  deadline?: string | null;
   due_string?: string | null;
   assignee?: AssigneeRef | null;
 }
@@ -196,6 +199,8 @@ export interface TaskPatch {
   due_date?: string | null;
   due_time?: string | null;
   due_string?: string;
+  /** null removes it. */
+  deadline?: string | null;
   duration_minutes?: number | null;
   clear_recurrence?: boolean;
   /** null unassigns. */
@@ -268,6 +273,8 @@ export interface ParseResult {
   status: TaskStatus | null;
   /** "/appt" marks it an appointment. */
   appointment?: boolean;
+  /** "by fri": the last day it can be done. */
+  deadline?: string | null;
   tokens: Token[];
 }
 

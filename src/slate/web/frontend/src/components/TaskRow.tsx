@@ -3,7 +3,7 @@ import type { Task } from "../lib/api";
 import { type Lookups, useToggleComplete } from "../lib/queries";
 import { useUI } from "../stores/ui";
 import { AssigneeAvatar } from "./People";
-import { Counts, DueChip, LabelChips, Where } from "./TaskMeta";
+import { Counts, DeadlineChip, DueChip, LabelChips, Where } from "./TaskMeta";
 import {
   IconAppointment,
   IconCalendar,
@@ -216,6 +216,7 @@ export function TaskRow({
               <Where task={task} lookups={lookups} />
             </span>
           )}
+          <DeadlineChip task={task} today={today} />
           {hideDue ? (
             task.recurrence && (
               <span className="text-ink3" title={task.recurrence.text}>

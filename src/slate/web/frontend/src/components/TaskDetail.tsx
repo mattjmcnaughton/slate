@@ -2,7 +2,15 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useTaskActions } from "../lib/actions";
 import { describeActivity } from "../lib/activity";
 import type { Activity, Comment, Task } from "../lib/api";
-import { addMinutes, formatDue, formatDuration, formatRelative, formatTime } from "../lib/dates";
+import {
+  addMinutes,
+  deadlineTone,
+  formatDeadline,
+  formatDue,
+  formatDuration,
+  formatRelative,
+  formatTime,
+} from "../lib/dates";
 import { keyLabels } from "../lib/keys";
 import { useGo } from "../lib/nav";
 import {
@@ -30,6 +38,7 @@ import {
   IconBack,
   IconCalendar,
   IconClose,
+  IconDeadline,
   IconFlame,
   IconPeople,
   IconPin,
@@ -376,6 +385,13 @@ function Properties({ task }: { task: Task }) {
           )}
         </PropButton>
       </PropRow>
+      <PropRow label="Deadline">
+        <DeadlineField
+          task={task}
+          today={today}
+          onSave={(deadline) => patch.mutate({ id: task.id, patch: { deadline } })}
+        />
+      </PropRow>
       <PropRow label="Duration">
         <select
           aria-label="Duration"
@@ -491,6 +507,61 @@ function Properties({ task }: { task: Task }) {
 }
 
 /** A line of text shown as a button, edited in place: Enter or leaving saves, Escape drops. */
+/** The last day an item can be done. Typing a year passes through years like 0202,
+ *  so a date is saved once it is a real one, and the box keeps what is typed until then. */
+function DeadlineField({
+  task,
+  today,
+  onSave,
+}: {
+  task: Task;
+  today?: string;
+  onSave: (deadline: string | null) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const deadline = task.deadline ?? null;
+  const open = task.status !== "done" && task.status !== "canceled";
+  return (
+    <>
+      <label className="inline-flex h-11 items-center gap-1.5 rounded-md px-2 text-ui hover:bg-hover desk:h-7">
+        <IconDeadline size={14} className="text-ink3" />
+        <input
+          type="date"
+          aria-label="Deadline"
+          title="The last day this can be done. The due date is the day you plan to work on it."
+          value={draft ?? deadline ?? ""}
+          onChange={(e) => {
+            const day = e.target.value;
+            setDraft(day);
+            if (day !== (deadline ?? "") && (!day || day >= "2000-01-01")) onSave(day || null);
+          }}
+          onBlur={() => setDraft(null)}
+          className={`bg-transparent outline-none ${deadline ? "text-ink" : "text-ink3"}`}
+        />
+      </label>
+      {deadline && today && open && (
+        <span className={`text-meta ${deadlineTone(deadline, today)}`}>
+          {formatDeadline(deadline, today)}
+        </span>
+      )}
+      {deadline && (
+        <button
+          type="button"
+          aria-label="Remove the deadline"
+          title="Remove the deadline"
+          onClick={() => {
+            setDraft(null);
+            onSave(null);
+          }}
+          className="rounded-md p-1.5 text-ink3 hover:bg-hover hover:text-ink"
+        >
+          <IconClose size={12} />
+        </button>
+      )}
+    </>
+  );
+}
+
 function TextField({
   label,
   icon,

@@ -162,6 +162,7 @@ def _task_to_entity(row: TaskRow, label_ids: list[UUID]) -> Task:
         parent_id=row.parent_id,
         due_date=row.due_date,
         due_time=row.due_time,
+        deadline=row.deadline,
         duration_minutes=row.duration_minutes,
         recurrence=rec,
         completed_runs=row.completed_runs,
@@ -191,6 +192,7 @@ def _fill_task_row(row: TaskRow, t: Task) -> None:
         "parent_id",
         "due_date",
         "due_time",
+        "deadline",
         "duration_minutes",
         "completed_runs",
         "completed_at",
@@ -630,6 +632,8 @@ class SqlTaskRepository(_Owned):
             q = q.where(TaskRow.due_date <= f.due_before)
         if f.due_after is not None:
             q = q.where(TaskRow.due_date >= f.due_after)
+        if f.deadline_before is not None:
+            q = q.where(TaskRow.deadline <= f.deadline_before)
         if f.ids is not None:
             q = q.where(TaskRow.id.in_(f.ids))
         if f.q:

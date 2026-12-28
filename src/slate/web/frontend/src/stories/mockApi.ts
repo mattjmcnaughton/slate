@@ -180,9 +180,13 @@ function demo(): Db {
       label_ids: [lid(2)],
       duration_minutes: 15,
     }),
-    task(2, "Return library books", { due_date: d(-2), label_ids: [lid(1)] }),
+    task(2, "Return library books", { due_date: d(-2), deadline: d(-1), label_ids: [lid(1)] }),
     task(3, "Look into a standing desk", { description: "Budget around $500." }),
-    task(4, "Buy birthday card for Sam", { due_date: d(3), label_ids: [lid(1), lid(4)] }),
+    task(4, "Buy birthday card for Sam", {
+      due_date: d(3),
+      deadline: d(5),
+      label_ids: [lid(1), lid(4)],
+    }),
     task(5, "Pay rent", {
       area_id: aid(1),
       priority: 1,
@@ -1255,6 +1259,8 @@ const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const SIGIL = /(?<!\S)(?:#([\w-]+)|@([\w-]+)|\/([\w-]+)|(p[1-4]))(?=[.,;:!?)]*(?:\s|$))/gi;
 const WORD =
   /(?<!\S)(every (?:day|week|mon|tue|wed|thu|fri|sat|sun)|today|tomorrow|tmr|mon|tue|wed|thu|fri|sat|sun|\d{1,2}(?::\d{2})?(?:am|pm))(?!\S)/gi;
+// "by fri": a deadline, read before the dates so "fri" is not also the due date.
+const BY = /(?<!\S)by (today|tomorrow|mon|tue|wed|thu|fri|sat|sun)(?!\S)/gi;
 const STATUS: Record<string, TaskStatus> = {
   backlog: "backlog",
   todo: "todo",
@@ -1277,6 +1283,7 @@ function parse(text: string): ParseResult {
     priority: null,
     status: null,
     appointment: false,
+    deadline: null,
     tokens: [],
   };
   const token = (m: RegExpExecArray, kind: string, unresolved = false): Token => ({
@@ -1312,7 +1319,18 @@ function parse(text: string): ParseResult {
       out.tokens.push(token(m, "priority"));
     }
   }
+  const day = (w: string) => {
+    const dow = WEEKDAYS.indexOf(w);
+    const date = w === "today" ? today : dow >= 0 ? nextWeekday(dow) : d(1);
+    return dow >= 0 && date === today ? d(7) : date;
+  };
+  for (const m of text.matchAll(BY)) {
+    out.deadline = day(m[1].toLowerCase());
+    out.tokens.push(token(m, "deadline"));
+  }
+  const taken = out.tokens.filter((t) => t.kind === "deadline");
   for (const m of text.matchAll(WORD)) {
+    if (taken.some((t) => m.index >= t.start && m.index < t.end)) continue;
     const w = m[0].toLowerCase();
     if (w.startsWith("every")) {
       const unit = w.slice(6);
@@ -1332,9 +1350,7 @@ function parse(text: string): ParseResult {
       out.due_date ??= today;
       out.tokens.push(token(m, "date"));
     } else {
-      const dow = WEEKDAYS.indexOf(w);
-      out.due_date = w === "today" ? today : dow >= 0 ? nextWeekday(dow) : d(1);
-      if (dow >= 0 && out.due_date === today) out.due_date = d(7);
+      out.due_date = day(w);
       out.tokens.push(token(m, "date"));
     }
   }
@@ -1699,6 +1715,7 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
         title: p.title,
         due_date: p.due_date ?? (body.due_today && !p.recurrence ? today : null),
         due_time: p.due_time,
+        deadline: p.deadline ?? null,
         recurrence: p.recurrence,
         priority: (p.priority ?? 0) as Task["priority"],
         status: p.status ?? "todo",

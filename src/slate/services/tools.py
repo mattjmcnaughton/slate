@@ -168,6 +168,7 @@ def task_row(task: Task, numbers: dict[UUID, int] | None = None) -> t.TaskRow:
         label_ids=list(task.label_ids),
         due_date=task.due_date,
         due_time=task.due_time,
+        deadline=task.deadline,
         duration_minutes=task.duration_minutes,
         repeat=task.recurrence.text if task.recurrence else None,
         parent_key=task_key(parent) if parent else None,
@@ -328,6 +329,7 @@ async def find_tasks(svc: TaskService, a: t.FindTasks) -> t.TaskList:
             statuses=tuple(a.status),
             due_before=a.due_before,
             due_after=a.due_after,
+            deadline_before=a.deadline_before,
             has_due=a.has_due,
             recurring=a.recurring,
             updated_before=datetime.combine(a.updated_before, time(), await svc.tz())
@@ -500,6 +502,15 @@ async def _prepare_task(svc: TaskService, f: t.TaskFields) -> t.TaskFields:
         elif parsed.due is not None:
             update["due_date"], update["due_time"] = parsed.due.date, parsed.due.time
         update["due_string"] = None
+    if f.deadline:
+        parsed = await svc.parse_schedule(f.deadline)
+        day = parsed.due
+        if day is None or day.time is not None or parsed.recurrence is not None:
+            raise ValidationError(
+                f"deadline {f.deadline!r} is not one date; send one such as 'fri', "
+                "'12/4', or '2027-01-15', with no time"
+            )
+        update["deadline"] = day.date.isoformat()
     if f.assignee is not None:
         update["assignee"] = await _resolve_assignee(svc, f.assignee)
     repeat = update.get("repeat_string") or f.repeat_string
@@ -538,6 +549,7 @@ async def _save_one(svc: TaskService, f: t.TaskFields) -> Task:
                 parent_id=parent_id,
                 due_date=None if f.clear_due else f.due_date,
                 due_time=None if f.clear_due else f.due_time,
+                deadline=date.fromisoformat(f.deadline) if f.deadline else None,
                 duration_minutes=f.duration_minutes or None,
                 recurrence=recurrence,
                 **_assignee_fields(f.assignee or "none"),
@@ -574,6 +586,8 @@ async def _save_one(svc: TaskService, f: t.TaskFields) -> Task:
         changes["due_time"] = f.due_time
     if f.clear_due:
         changes["due_date"] = changes["due_time"] = None
+    if "deadline" in sent and f.deadline is not None:
+        changes["deadline"] = date.fromisoformat(f.deadline) if f.deadline else None
     if "duration_minutes" in sent:
         changes["duration_minutes"] = f.duration_minutes or None
     if recurrence is not None:
@@ -1494,6 +1508,7 @@ async def _changes(svc: TaskService, old: Task, f: t.TaskFields, new: t.TaskRow)
         ("status", str(was.status), str(new.status)),
         ("priority", level[was.priority], level[new.priority]),
         ("due", due(was), due(new)),
+        ("deadline", was.deadline and _day(was.deadline), new.deadline and _day(new.deadline)),
         ("minutes", was.duration_minutes, new.duration_minutes),
         ("repeat", was.repeat, new.repeat),
         ("triage", yes[was.needs_triage], yes[new.needs_triage]),
@@ -1753,7 +1768,9 @@ CATALOG: tuple[CatalogTool, ...] = (
         "Create or update one or many tasks in one call (omit ref to create). Follow "
         "get_overview's how_i_work for titles, homes, and labels. Use due_string "
         "and repeat_string for dates in words; never compute dates yourself. A missing date "
-        "stays empty: never default it to today. duration_minutes is how long it takes; with "
+        "stays empty: never default it to today. deadline is the last day it can be done, set "
+        "only when the person names a hard date ('by Friday'); the due date is the day "
+        "planned to work on it. duration_minutes is how long it takes; with "
         "a due time the item is a block on the calendar. assignee gives the item to 'me' (you), "
         "'owner' (the person), or an agent by id or name; 'none' unassigns. Each task is "
         "saved on its own: one that cannot be saved is listed in failed with its position "

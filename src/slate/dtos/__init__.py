@@ -308,6 +308,11 @@ class TaskIn(Model):
     label_ids: list[UUID] = []
     due_date: date | None = None
     due_time: time | None = None
+    deadline: date | None = Field(
+        default=None,
+        description="The last day it can be done. Separate from due_date, the day planned to "
+        "work on it; Today, Upcoming, and the calendar follow due_date.",
+    )
     duration_minutes: int | None = Field(
         default=None, ge=1, le=1440, description="How long it takes, in minutes."
     )
@@ -337,6 +342,9 @@ class TaskPatch(Model):
     label_ids: list[UUID] | None = None
     due_date: date | None = None
     due_time: time | None = None
+    deadline: date | None = Field(
+        default=None, description="The last day it can be done; null clears it."
+    )
     duration_minutes: int | None = Field(
         default=None, ge=1, le=1440, description="How long it takes, in minutes; null clears it."
     )
@@ -388,6 +396,7 @@ class TaskOut(Model):
     label_ids: list[UUID]
     due_date: date | None
     due_time: time | None
+    deadline: date | None = None
     duration_minutes: int | None = None
     recurrence: RecurrenceOut | None
     rank: str = Field(description=RANK_HELP + " Across every item.")
@@ -467,6 +476,11 @@ class ParseOut(Model):
     title: str
     due_date: date | None
     due_time: time | None
+    deadline: date | None = Field(
+        default=None,
+        description='"by fri": the last day it can be done. "due fri" and a date '
+        'with a time ("by fri 5pm") set the due date instead.',
+    )
     duration_minutes: int | None = None
     recurrence: RecurrenceOut | None
     area_id: UUID | None

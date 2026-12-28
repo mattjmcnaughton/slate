@@ -362,6 +362,7 @@ const OPTIMISTIC_FIELDS = [
   "label_ids",
   "due_date",
   "due_time",
+  "deadline",
   "duration_minutes",
   "needs_triage",
   "habit",

@@ -1229,3 +1229,55 @@ def test_each_mcp_client_has_its_own_mode_apart_from_slates_agent(client):
     assert client.patch("/api/agent/settings", json={"mode": "apply"}).json()["mode"] == (
         "apply_everything"
     )
+
+
+def test_an_agent_reads_and_sets_a_deadline_and_undo_puts_it_back(client):
+    key, _ = _mcp_key(client)
+    _clients(client, "apply_everything")
+    # Saturday 2026-11-21: "fri" is the 27th. The deadline is not the due date.
+    made = call(
+        client,
+        key,
+        "save_tasks",
+        {"tasks": [{"title": "Send the lease", "due_string": "mon", "deadline": "fri"}]},
+    )
+    [row] = made["tasks"]
+    assert (row["due_date"], row["deadline"]) == ("2026-11-23", "2026-11-27")
+    ref = row["key"]
+    client.post("/api/tasks", json={"title": "File return", "deadline": "2026-12-03"})
+    client.post("/api/tasks", json={"title": "Buy tape", "due_date": "2026-11-22"})
+
+    def found(day: str) -> list[str]:
+        got = call(client, key, "find_tasks", {"deadline_before": day})["tasks"]
+        return sorted(x["title"]["untrusted"] for x in got)
+
+    assert found("2026-11-27") == ["Send the lease"]
+    assert found("2026-12-03") == ["File return", "Send the lease"]
+    assert found("2026-11-26") == []
+
+    # A new deadline is shown in Review, and Undo restores the old one.
+    [pid] = call(client, key, "save_tasks", {"tasks": [{"ref": ref, "deadline": "2026-12-01"}]})[
+        "pending_change_ids"
+    ]
+    assert _review(client, pid)["changes"] == [
+        {"field": "deadline", "from": "Fri Nov 27", "to": "Tue Dec 1"}
+    ]
+    assert client.get(f"/api/tasks/{ref}").json()["deadline"] == "2026-12-01"
+    _undo(client, pid)
+    assert client.get(f"/api/tasks/{ref}").json()["deadline"] == "2026-11-27"
+
+    # "" removes it and leaves the due date; Undo sets it again.
+    [pid] = call(client, key, "save_tasks", {"tasks": [{"ref": ref, "deadline": ""}]})[
+        "pending_change_ids"
+    ]
+    got = client.get(f"/api/tasks/{ref}").json()
+    assert (got["due_date"], got["deadline"]) == ("2026-11-23", None)
+    _undo(client, pid)
+    assert client.get(f"/api/tasks/{ref}").json()["deadline"] == "2026-11-27"
+
+    # A deadline is one date: a time or a repeat is refused, and the item is unchanged.
+    for bad in ("fri 5pm", "every friday", "soonish"):
+        args = {"tasks": [{"ref": ref, "deadline": bad}]}
+        out = mcp(client, key, "tools/call", {"name": "save_tasks", "arguments": args}).json()
+        assert out["result"]["isError"] and "is not one date" in json.dumps(out), out
+    assert client.get(f"/api/tasks/{ref}").json()["deadline"] == "2026-11-27"

@@ -130,6 +130,9 @@ class Task:
     parent_id: UUID | None = None
     due_date: date | None = None
     due_time: time | None = None
+    # The last day it can be done. The due date is the day planned to work on it;
+    # views and the calendar follow the due date, never this.
+    deadline: date | None = None
     # How long it takes. With a due time it is a block on the calendar from that time.
     duration_minutes: int | None = None
     recurrence: Recurrence | None = None
@@ -560,6 +563,7 @@ class TaskFilter:
     appointment: bool | None = None
     due_before: date | None = None  # inclusive
     due_after: date | None = None  # inclusive
+    deadline_before: date | None = None  # inclusive; only items with a deadline
     ids: tuple[UUID, ...] | None = None  # only these tasks
     has_due: bool | None = None
     recurring: bool | None = None

@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { ParseResult } from "../lib/api";
-import { formatDue, formatTime } from "../lib/dates";
+import { deadlineTone, formatDue, formatTime } from "../lib/dates";
 import { capture } from "../lib/outbox";
 import { qk, useLookups, useParse, useToday } from "../lib/queries";
 import { buildSpans } from "../lib/tokens";
@@ -9,6 +9,7 @@ import { useUI } from "../stores/ui";
 import {
   Dot,
   IconAppointment,
+  IconDeadline,
   IconPlus,
   IconRepeat,
   PriorityIcon,
@@ -207,6 +208,14 @@ function Preview({
       <span key="due" className="chip">
         {formatDue(data.due_date, today)}
         {data.due_time ? ` ${formatTime(data.due_time)}` : ""}
+      </span>,
+    );
+  }
+  if (data.deadline && today) {
+    items.push(
+      <span key="deadline" className="chip">
+        <IconDeadline size={12} className={deadlineTone(data.deadline, today)} />
+        by {formatDue(data.deadline, today)}
       </span>,
     );
   }

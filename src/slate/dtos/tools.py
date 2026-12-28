@@ -102,6 +102,10 @@ class TaskRow(Out):
     label_ids: list[UUID]
     due_date: date | None
     due_time: time | None
+    deadline: date | None = Field(
+        default=None,
+        description="The last day it can be done. due_date is the day planned to work on it.",
+    )
     duration_minutes: int | None = None
     repeat: Untrusted | None = None
     parent_key: str | None = None
@@ -432,6 +436,9 @@ class FindTasks(In):
     status: list[TaskStatus] = []
     due_before: date | None = None
     due_after: date | None = None
+    deadline_before: date | None = Field(
+        default=None, description="Only items with a deadline on or before this date."
+    )
     include_closed: bool = False
     recurring: bool | None = Field(default=None, description="Only repeating (or one-off) items.")
     has_due: bool | None = Field(default=None, description="Only items with (or without) a date.")
@@ -539,6 +546,14 @@ class TaskFields(In):
     due_date: date | None = None
     due_time: time | None = None
     clear_due: bool = Field(default=False, description="Remove the due date.")
+    deadline: str | None = Field(
+        default=None,
+        max_length=60,
+        description="The last day it can be done, as one date phrase ('fri', '12/4', "
+        "'2027-01-15'); '' removes it. Set it only when the owner names a hard date, "
+        "such as 'by Friday'. The due date is the day planned to work on it and may "
+        "move, never past the deadline.",
+    )
     duration_minutes: int | None = Field(
         default=None,
         ge=0,

@@ -31,6 +31,7 @@ export function describeValue(field: string, v: unknown, lookups: Lookups): stri
     case "parent_id":
       return "another task";
     case "due_date":
+    case "deadline":
       return formatShort(s);
     case "due_time":
       return formatTime(s);
@@ -57,6 +58,7 @@ export const FIELD: Record<string, string> = {
   parent_id: "parent",
   due_date: "due date",
   due_time: "due time",
+  deadline: "deadline",
   duration_minutes: "duration",
   recurrence: "repeat",
   label_ids: "labels",

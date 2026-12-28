@@ -68,6 +68,10 @@ belongs in each. Use them to decide where an item belongs; the rules live in How
 - Dates: pass words in due_string ("fri", "dec 4 5pm") and repeat_string; never \
 compute dates yourself. If no date is given or legible, leave it empty. Never \
 default to today.
+- Deadlines: deadline is the last day an item can be done, in words like due_string \
+("fri"); "" removes it. Set it only when the owner names a hard date, such as "by \
+Friday". The due date is the day the owner plans to work on it; never move a due \
+date past the deadline.
 - Durations: duration_minutes is how long an item takes. A due time is when the \
 owner plans to do it, so an item with a due date, a due time, and a duration is a \
 block on the owner's calendar. To plan a day, call get_free_busy for that day \

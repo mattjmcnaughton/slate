@@ -556,7 +556,7 @@ async def test_triage_and_habit_flags_filter_and_persist(uow_factory):
     async with uow_factory() as uow:
         await uow.tasks.add(Task(title="Podcast idea", needs_triage=True))
         await uow.tasks.add(Task(title="Stretch", habit=True))
-        await uow.tasks.add(Task(title="Pay rent"))
+        await uow.tasks.add(Task(title="Pay rent", deadline=date(2026, 12, 1)))
         await uow.tasks.add(
             Task(title="Haircut", appointment=True, location="Supercuts", people=["Sam", "Jo"])
         )
@@ -572,6 +572,11 @@ async def test_triage_and_habit_flags_filter_and_persist(uow_factory):
         [cut] = await uow.tasks.list(TaskFilter(appointment=True))
         assert (cut.title, cut.location, cut.people) == ("Haircut", "Supercuts", ["Sam", "Jo"])
         assert await titles(appointment=False) == ["Podcast idea", "Stretch", "Pay rent"]
+        # Only items with a deadline, up to and including the day.
+        assert await titles(deadline_before=date(2026, 12, 1)) == ["Pay rent"]
+        assert await titles(deadline_before=date(2026, 11, 30)) == []
+        [rent] = await uow.tasks.list(TaskFilter(deadline_before=date(2027, 1, 1)))
+        assert rent.deadline == date(2026, 12, 1)
         idea = (await uow.tasks.list(TaskFilter(needs_triage=True)))[0]
         idea.needs_triage = False
         await uow.tasks.update(idea)

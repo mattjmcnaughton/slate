@@ -252,6 +252,10 @@ export const IconFlame = (p: IconProps) => (
 export const IconAppointment = (p: IconProps) => (
   <Icon {...p} d="M2.5 4h11v9.5h-11zM2.5 7h11M5.5 2.5v3M10.5 2.5v3M6 10.2l1.4 1.3L10 9" />
 );
+/** A deadline: the last day an item can be done. */
+export const IconDeadline = (p: IconProps) => (
+  <Icon {...p} d="M4 14V2.5M4 3.2h8.2l-2 2.7 2 2.7H4" />
+);
 /** Where an appointment is. */
 export const IconPin = (p: IconProps) => (
   <Icon

@@ -1,7 +1,14 @@
 import type { Task } from "../lib/api";
-import { dueTone, formatDue, formatTime } from "../lib/dates";
+import {
+  deadlineTone,
+  dueTone,
+  formatDeadline,
+  formatDue,
+  formatShort,
+  formatTime,
+} from "../lib/dates";
 import type { Lookups } from "../lib/queries";
-import { Dot, IconComment, IconRepeat, IconSubtasks } from "./icons";
+import { Dot, IconComment, IconDeadline, IconRepeat, IconSubtasks } from "./icons";
 
 const TONE: Record<string, string> = {
   overdue: "text-red",
@@ -19,6 +26,24 @@ export function DueChip({ task, today }: { task: Task; today?: string }) {
       {task.recurrence && <IconRepeat size={12} />}
       {formatDue(task.due_date, today)}
       {task.due_time && <span className="text-ink3">{formatTime(task.due_time)}</span>}
+    </span>
+  );
+}
+
+/** The last day an open item can be done: a flag and the days left, red once passed. */
+export function DeadlineChip({ task, today }: { task: Task; today?: string }) {
+  const closed = task.status === "done" || task.status === "canceled";
+  if (!task.deadline || !today || closed) return null;
+  return (
+    <span
+      className={`inline-flex items-center gap-1 whitespace-nowrap text-meta ${deadlineTone(
+        task.deadline,
+        today,
+      )}`}
+      title={`Deadline ${formatShort(task.deadline, today)}`}
+    >
+      <IconDeadline size={12} />
+      {formatDeadline(task.deadline, today)}
     </span>
   );
 }

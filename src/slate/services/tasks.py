@@ -171,6 +171,7 @@ TRACKED = (
     "parent_id",
     "due_date",
     "due_time",
+    "deadline",
     "duration_minutes",
     "recurrence",
     "label_ids",
@@ -497,6 +498,7 @@ class TaskService:
             return await self._close(task, TaskStatus.DONE, "completed")
         task.due_date = nxt
         task.due_time = task.recurrence.time or task.due_time
+        task.deadline = None  # it was the finished run's
         if task.status == TaskStatus.BACKLOG:
             task.status = TaskStatus.TODO
         return await self.uow.tasks.update(task)

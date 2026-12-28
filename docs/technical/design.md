@@ -19,7 +19,14 @@ quick add). Product scope: https://ampcode.com/artifacts/personal-task-manager-v
   Optional `parent_id` for subtasks, one level deep; subtasks cannot repeat.
   - `status`: `backlog | todo | in_progress | done | canceled`
   - `priority`: 0 none, 1 urgent, 2 high, 3 medium, 4 low (Linear's order)
-  - `due_date` (local date) and optional `due_time` (local wall time)
+  - `due_date` (local date) and optional `due_time` (local wall time): the day the
+    owner plans to work on it. Today, Upcoming, Overdue, and the calendar follow it.
+  - `deadline` (local date, optional): the last day it can be done. No view follows
+    it; an open item shows it as a flag with the days left, red once it has passed.
+    Quick add reads `by fri` as the deadline (`due fri`, `due by fri`, and a date
+    with a time stay the due date). Agents set it with `save_tasks` and filter on it
+    with `find_tasks`' `deadline_before`. The morning plan is told each deadline and
+    never moves an item past one. Finishing a run of a repeating item clears it.
   - optional recurrence: `recurrence_rrule`, `recurrence_mode`
     (`fixed | after_completion`), `recurrence_dtstart`, `recurrence_text`,
     and `completed_runs`

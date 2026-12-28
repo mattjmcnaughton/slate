@@ -212,6 +212,26 @@ describe("the agent beside the lists", () => {
     expect(within(today).getByTitle("Appointment at Main St library")).toBeTruthy();
   });
 
+  it("a deadline is a flag with the days left on the row, red once it has passed", async () => {
+    render(
+      <StoryApp params={{ route: "/today", desk: { conversation: "none" } }}>{null}</StoryApp>,
+    );
+    const today = await screen.findByRole("region", { name: "Today" });
+    // The library books were to be back yesterday.
+    const late = await within(today).findByText("1d late");
+    expect(late.className).toContain("text-red");
+    fireEvent.click(within(today).getByText("Return library books"));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove the deadline" }));
+    await waitFor(() => expect(within(today).queryByText("1d late")).toBeNull());
+    // Typing a year passes through "0202", which is not saved; a real date is.
+    const box = screen.getByLabelText("Deadline");
+    fireEvent.change(box, { target: { value: "0202-01-01" } });
+    fireEvent.change(box, { target: { value: "2099-01-01" } });
+    const left = await within(today).findByText(/^\d+d left$/);
+    expect(left.className).toContain("text-ink3");
+    expect(within(today).queryByText(/d late$/)).toBeNull();
+  });
+
   it("the detail shows Area and Project apart; a project brings its area, another area drops it", async () => {
     const { unmount } = render(
       <StoryApp

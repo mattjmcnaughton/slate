@@ -5,7 +5,10 @@ in ``grammar.py``. ``parse_quick_add`` finds the tokens in a line of free text:
 
 1. Sigils: ``#project``, ``@label``, ``p1``..``p4``, ``/status``, ``/appt``
    for an appointment, and a duration: "for 45m", "for 1h30m", "for 1.5 hours".
-2. Schedule phrases anywhere in what is left. A phrase that could be ordinary
+2. A deadline: "by fri", "by Dec 3". The last "by <date>" with no time is the
+   last day the task can be done and leaves the due date alone. "due by fri" and
+   a date with a time ("by fri 5pm") are schedule phrases.
+3. Schedule phrases anywhere in what is left. A phrase that could be ordinary
    title text ("sun", "12/3", "weekly") only counts at the end of the line.
    When several phrases qualify, the one at the end of the line wins, then one
    at the start, then a recurrence over a date, then the rightmost; the others
@@ -362,6 +365,27 @@ def _find_schedule(
     return resolved[0], resolved[1], tokens
 
 
+def _find_deadline(text: str, toks: list[Tok], now: datetime) -> tuple[date, Token] | None:
+    """The last "by <date>" that has no time. "due by fri" starts at "due", so it
+    is not one."""
+    grammar = Grammar(toks, now)
+    found: Phrase | None = None
+    i = 0
+    while i < len(toks):
+        phrase = grammar.phrase_at(i)
+        if phrase is None:
+            i += 1
+            continue
+        i = phrase.end
+        lead = toks[phrase.start]
+        if lead.kind == "word" and lead.text == "by" and phrase.day and phrase.at is None:
+            found = phrase
+    if found is None or found.day is None:
+        return None
+    start, end = toks[found.start].start, toks[found.end - 1].end
+    return found.day, Token(TokenKind.DEADLINE, start, end, text[start:end])
+
+
 def _title(text: str, tokens: list[Token]) -> str:
     """``text`` without the tokens, whitespace collapsed. Punctuation that
     followed a removed token closes up: "Call mom tomorrow." -> "Call mom."."""
@@ -383,6 +407,10 @@ def _title(text: str, tokens: list[Token]) -> str:
 def parse_quick_add(text: str, ctx: ParseContext) -> QuickAddResult:
     fields = _read_sigils(text, ctx)
     toks = lex(text, [(token.start, token.end) for token in fields.tokens])
+    deadline = _find_deadline(text, toks, ctx.now)
+    if deadline is not None:
+        fields.tokens.append(deadline[1])
+        toks = lex(text, [(token.start, token.end) for token in fields.tokens])
     due, recurrence, schedule_tokens = _find_schedule(text, toks, ctx.now)
     tokens = sorted([*fields.tokens, *schedule_tokens], key=lambda token: token.start)
     return QuickAddResult(
@@ -398,5 +426,6 @@ def parse_quick_add(text: str, ctx: ParseContext) -> QuickAddResult:
         status=fields.status,
         duration_minutes=fields.duration_minutes,
         appointment=fields.appointment,
+        deadline=deadline[0] if deadline else None,
         tokens=tuple(tokens),
     )

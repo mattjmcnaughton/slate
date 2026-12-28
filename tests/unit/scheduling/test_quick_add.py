@@ -330,13 +330,13 @@ CASES = [
     ),
     # A project and an area can both be named.
     Case(
-        "File return #taxes #work p2 by Dec 3",
+        "File return #taxes #work p2 due Dec 3",
         "File return",
         (
             Token(PROJECT, 12, 18, "#taxes"),
             Token(PROJECT, 19, 24, "#work"),
             Token(PRIORITY, 25, 27, "p2"),
-            Token(DATE, 28, 36, "by Dec 3"),
+            Token(DATE, 28, 37, "due Dec 3"),
         ),
         due("2026-12-03"),
         area_id=2,
@@ -468,3 +468,30 @@ def test_appt_marks_an_appointment_and_keeps_its_time():
         None,
         "Read /apptly and a/appt",
     )
+
+
+def test_by_a_date_is_the_deadline_and_leaves_the_due_date():
+    r = parse_quick_add("Send the lease tomorrow by fri", ctx())
+    assert (r.title, r.due, r.deadline) == ("Send the lease", due("2026-11-22"), d("2026-11-27"))
+    assert r.tokens == (
+        Token(DATE, 15, 23, "tomorrow"),
+        Token(TokenKind.DEADLINE, 24, 30, "by fri"),
+    )
+    # With no other date the item has a deadline and no due date.
+    alone = parse_quick_add("By Dec 3, file the return #taxes", ctx())
+    assert (alone.title, alone.due, alone.deadline) == ("file the return", None, d("2026-12-03"))
+
+
+@pytest.mark.parametrize(
+    ("line", "title", "day", "at"),
+    [
+        # "due" names the due date, and a deadline has no time.
+        ("Renew passport due by fri", "Renew passport", "2026-11-27", None),
+        ("Submit the form by fri 5pm", "Submit the form", "2026-11-27", "17:00"),
+        ("Call back by 5pm", "Call back", "2026-11-21", "17:00"),
+        ("Stand by me", "Stand by me", None, None),
+    ],
+)
+def test_by_is_not_always_a_deadline(line: str, title: str, day: str | None, at: str | None):
+    r = parse_quick_add(line, ctx())
+    assert (r.title, r.due, r.deadline) == (title, due(day, at) if day else None, None)
