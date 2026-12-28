@@ -13,6 +13,7 @@ from typing import Any
 
 import structlog
 from fastapi import FastAPI, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from slate.config import Settings
@@ -232,6 +233,10 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
     app.include_router(push.router)
     app.include_router(calendars.router)
     app.add_middleware(MountMCP, mcp=mcp)
+    # Outermost, so pages, the app's script, JSON, and MCP answers all go out compressed.
+    # Starlette leaves event streams alone, so the assistant's reply still arrives as it
+    # is written.
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     if serve_frontend:
         mount_frontend(app)
     return app

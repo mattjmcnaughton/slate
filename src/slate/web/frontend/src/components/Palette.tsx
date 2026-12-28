@@ -4,6 +4,7 @@ import { useTaskActions } from "../lib/actions";
 import { api } from "../lib/api";
 import { keyLabels } from "../lib/keys";
 import { useGo } from "../lib/nav";
+import { forgetLists } from "../lib/persist";
 import { disablePush } from "../lib/push";
 import { syncCalendarNow, useDebounced, useLookups, useToday } from "../lib/queries";
 import { agentShowing, showAgent, useDesk } from "../stores/desk";
@@ -73,6 +74,7 @@ export async function signOut() {
     disablePush(false).catch(() => undefined),
     new Promise((done) => window.setTimeout(done, 1500)),
   ]);
+  forgetLists(); // the lists kept on this device are this person's
   const form = document.createElement("form");
   form.method = "post";
   form.action = "/auth/signout";

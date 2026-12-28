@@ -7,6 +7,10 @@ import { defineConfig } from "vitest/config";
 const backend = { target: "http://localhost:8000", changeOrigin: false };
 
 export default defineConfig({
+  // Names this build, so lists kept by an older one are not read by newer code.
+  define: {
+    __BUILD__: JSON.stringify(process.env.NODE_ENV === "production" ? String(Date.now()) : "dev"),
+  },
   plugins: [tanstackRouter({ target: "react", autoCodeSplitting: true }), react()],
   resolve: {
     alias: {

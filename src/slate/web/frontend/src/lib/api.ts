@@ -1,6 +1,8 @@
 // Typed client for the Slate HTTP API. Types mirror src/slate/dtos/__init__.py.
 // Dates are local ISO dates ("2026-11-21"), times are "HH:MM:SS", timestamps are UTC ISO.
 
+import { forgetLists } from "./persist";
+
 const API_BASE = import.meta.env.VITE_API_URL ?? "";
 
 export type TaskStatus = "backlog" | "todo" | "in_progress" | "done" | "canceled";
@@ -704,6 +706,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (res.status === 401) {
+    forgetLists(); // whoever signs in next must not open on these
     window.location.assign(signInUrl());
     throw new ApiError(401, "Signed out");
   }

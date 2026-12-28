@@ -4,6 +4,7 @@ import { RouterProvider, createRouter } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiError } from "./lib/api";
+import { MAX_AGE_MS, keepLists, restoreLists } from "./lib/persist";
 import { routeTree } from "./routeTree.gen";
 import "./stores/theme";
 import "./index.css";
@@ -20,7 +21,10 @@ const queryCache = new QueryCache({
     told = Date.now();
     useUI.getState().toast({
       tone: "error",
-      message: "Slate could not reach the server.",
+      message:
+        navigator.onLine === false
+          ? "You are offline. Slate is showing what it last loaded."
+          : "Slate could not reach the server.",
       action: {
         label: "Try again",
         run: () =>
@@ -35,11 +39,25 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 15_000,
+      // Lists stay in memory, and so in the copy kept on this device, when they are
+      // not on screen (lib/persist.ts).
+      gcTime: MAX_AGE_MS,
       retry: (count, err) => !(err instanceof ApiError && err.status < 500) && count < 2,
     },
   },
   mutationCache: new MutationCache(),
 });
+
+// The quick-add preview makes a query per pause in typing: those need not linger.
+queryClient.setQueryDefaults(["parse"], { gcTime: 60_000 });
+// Open on what the lists last showed; every list still asks the server.
+keepLists(queryClient, __BUILD__, restoreLists(queryClient, __BUILD__));
+
+// The service worker keeps the app's shell on the device, so a later open does not wait
+// for the network. Not while developing: Vite serves modules it must not keep.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  void navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => undefined);
+}
 
 const router = createRouter({
   routeTree,

@@ -300,6 +300,17 @@ def test_export_holds_everything_you_wrote_and_no_one_elses():
         assert c.get("/api/export", headers=_key(c)).status_code == 200
 
 
+def test_answers_go_out_compressed(client):
+    _sign_in(client)
+    for n in range(40):
+        client.post("/api/tasks", json={"title": f"Task number {n} with a longer title"})
+    r = client.get("/api/tasks", headers={"Accept-Encoding": "gzip"})
+    assert r.headers["content-encoding"] == "gzip" and len(r.json()) == 40
+    assert (
+        "content-encoding" not in client.get("/api/tasks", headers={"Accept-Encoding": ""}).headers
+    )
+
+
 def test_demo_seed_gives_a_full_today():
     container = _container()
     with _client(container) as client:

@@ -201,6 +201,27 @@ Check it with `curl -s https://slate.mattjmcnaughton.com/readyz` and confirm
 point any uptime monitor at `/healthz` instead: polling `/readyz` would keep Neon
 awake.
 
+## Opening without the network
+
+Three things make Slate open at once, and none of them reads the database:
+
+- **Compressed answers.** `GZipMiddleware` is the outermost middleware, so pages, the
+  app's script, JSON, and MCP answers are gzipped. Event streams are left alone, so the
+  assistant's reply arrives as it is written.
+- **The shell on the device.** The service worker is registered on every production
+  load. It keeps the page and the hashed files under `/assets/` (the oldest are dropped
+  past 80). A page load asks the server first, so a release shows at once, and uses the
+  kept copy when the server has not answered in 3 seconds or the device is offline.
+  Nothing under `/api` (or any other server path) is kept or answered by it.
+- **The lists as last shown.** `lib/persist.ts` writes the list queries (items, agenda,
+  projects, areas, labels, types, Review, settings) to `localStorage` and restores them
+  before the first render, so a list opens on what it last showed while it asks the
+  server. Single items, comments, history, the conversation, and keys are not kept. The
+  copy is dropped by a new build (`__BUILD__`), after 7 days, on sign-out, on a 401, and
+  when `/api/me` answers as someone else.
+
+Writes still need the server: an edit made offline is shown, fails, and is put back.
+
 ## Background agents
 
 `services/background.py`. Each agent runs per workspace on the trigger the owner
@@ -313,4 +334,5 @@ reminder opens Today.
   that reminders are not set up and nothing is sent. Changing the key orphans every
   subscription, so keep it.
 - **Service worker.** `public/sw.js`, served with `Cache-Control: no-cache`. It
-  shows notifications and opens Slate on a tap; it caches nothing.
+  shows notifications and opens Slate on a tap, and keeps the app's shell (see Opening
+  without the network).

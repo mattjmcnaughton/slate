@@ -239,6 +239,8 @@ def test_sidebar_is_off_until_enabled_and_drafts_cards(client):
     _set(client, enabled=True)
     r = _send(client, "Add these:\n- Pick the tile\n- Send the deposit")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    # A reply is never compressed: it must arrive as it is written, not when a buffer fills.
+    assert "content-encoding" not in r.headers
     events = _events(r.text)
     names = [e for e, _ in events]
     assert names[-1] == "done" and names.count("pending_change") == 2
