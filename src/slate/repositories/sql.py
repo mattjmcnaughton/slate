@@ -65,6 +65,7 @@ from slate.models import (
     UserRow,
     WorkspaceRow,
 )
+from slate.rank import key_between
 from slate.repositories.base import NotFoundError
 from slate.scheduling import Recurrence, RecurrenceMode
 
@@ -85,7 +86,7 @@ _SIMPLE = {
     "projects": (
         ProjectRow,
         Project,
-        ("name", "area_id", "description", "target_date", "color", "position"),
+        ("name", "area_id", "description", "target_date", "color", "rank"),
     ),
     "labels": (LabelRow, Label, ("name", "color")),
     "item_types": (
@@ -165,7 +166,8 @@ def _task_to_entity(row: TaskRow, label_ids: list[UUID]) -> Task:
         label_ids=sorted(label_ids),
         assignee_user_id=row.assignee_user_id,
         assignee_agent_id=row.assignee_agent_id,
-        position=row.position,
+        rank=row.rank,
+        project_rank=row.project_rank,
         source_note_id=row.source_note_id,
         deleted_at=row.deleted_at,
         created_at=row.created_at,
@@ -189,7 +191,8 @@ def _fill_task_row(row: TaskRow, t: Task) -> None:
         "completed_at",
         "assignee_user_id",
         "assignee_agent_id",
-        "position",
+        "rank",
+        "project_rank",
         "source_note_id",
     ):
         setattr(row, f, getattr(t, f))
@@ -200,6 +203,17 @@ def _fill_task_row(row: TaskRow, t: Task) -> None:
     row.recurrence_dtstart = rec.dtstart if rec else None
     row.recurrence_time = rec.time if rec else None
     row.recurrence_text = rec.text if rec else None
+
+
+async def _adjacent(
+    session: AsyncSession, column: Any, rank: str | None, after: bool, *where: Any
+) -> str | None:
+    """The nearest key after (or before) ``rank``; with no ``rank``, the first (last) key."""
+    q = select(column).where(column.is_not(None), *where)
+    if rank is not None:
+        q = q.where(column > rank if after else column < rank)
+    q = q.order_by(column.asc() if after else column.desc()).limit(1)
+    return (await session.execute(q)).scalar_one_or_none()
 
 
 # --- workspace-owned repositories ---------------------------------------------
@@ -289,8 +303,25 @@ class SqlProjectRepository(_SqlRepo):
         q = select(ProjectRow).where(ProjectRow.workspace_id == self.ws)
         if area_id is not None:
             q = q.where(ProjectRow.area_id == area_id)
-        q = q.order_by(ProjectRow.position, ProjectRow.id)
+        q = q.order_by(ProjectRow.rank, ProjectRow.id)
         return [_to_entity(self.name, r) for r in (await self.s.execute(q)).scalars()]
+
+    async def add(self, entity: Project) -> Project:
+        if not entity.rank:
+            entity.rank = key_between(await self.adjacent_rank(None, after=False), None)
+        return await super().add(entity)
+
+    async def adjacent_rank(
+        self, rank: str | None, *, after: bool, exclude: UUID | None = None
+    ) -> str | None:
+        return await _adjacent(
+            self.s,
+            ProjectRow.rank,
+            rank,
+            after,
+            ProjectRow.workspace_id == self.ws,
+            *([ProjectRow.id != exclude] if exclude else []),
+        )
 
     async def delete(self, id: UUID) -> None:
         if await self._row(id) is None:
@@ -447,8 +478,34 @@ class SqlTaskRepository(_Owned):
         )
         return (await self.s.execute(q)).scalar_one() - 1
 
+    async def adjacent_rank(
+        self,
+        rank: str | None,
+        *,
+        after: bool,
+        project_id: UUID | None = None,
+        exclude: UUID | None = None,
+    ) -> str | None:
+        where = [TaskRow.workspace_id == self.ws, *([TaskRow.id != exclude] if exclude else [])]
+        if project_id is None:
+            return await _adjacent(self.s, TaskRow.rank, rank, after, *where)
+        where.append(TaskRow.project_id == project_id)
+        return await _adjacent(self.s, TaskRow.project_rank, rank, after, *where)
+
+    async def _fill_ranks(self, entity: Task) -> None:
+        if not entity.rank:
+            entity.rank = key_between(await self.adjacent_rank(None, after=False), None)
+        if entity.project_id is None:
+            entity.project_rank = None
+        elif entity.project_rank is None:
+            last = await self.adjacent_rank(
+                None, after=False, project_id=entity.project_id, exclude=entity.id
+            )
+            entity.project_rank = key_between(last, None)
+
     async def add(self, entity: Task) -> Task:
         now = self.clock.now()
+        await self._fill_ranks(entity)
         row = TaskRow(id=entity.id, workspace_id=self.ws, number=await self._next_number())
         _fill_task_row(row, entity)
         row.created_at = entity.created_at or now
@@ -463,6 +520,7 @@ class SqlTaskRepository(_Owned):
         row = await self._one(TaskRow.id == entity.id)
         if row is None:
             raise NotFoundError(f"tasks {entity.id}")
+        await self._fill_ranks(entity)
         _fill_task_row(row, entity)
         row.updated_at = self.clock.now()
         await self._set_labels(row.id, entity.label_ids)
@@ -538,7 +596,10 @@ class SqlTaskRepository(_Owned):
         if f.statuses:
             q = q.where(TaskRow.status.in_([str(s) for s in f.statuses]))
         elif not f.include_closed and not f.trashed:
-            q = q.where(TaskRow.status.not_in([str(s) for s in CLOSED_STATUSES]))
+            is_open = TaskRow.status.not_in([str(s) for s in CLOSED_STATUSES])
+            if f.closed_after is not None:
+                is_open = or_(is_open, TaskRow.completed_at >= f.closed_after)
+            q = q.where(is_open)
         if f.project_id is not None:
             q = q.where(TaskRow.project_id == f.project_id)
         if f.area_id is not None:
@@ -596,7 +657,8 @@ class SqlTaskRepository(_Owned):
             "priority": case((TaskRow.priority == 0, None), else_=TaskRow.priority),
             "created": TaskRow.created_at,
             "updated": TaskRow.updated_at,
-            "position": TaskRow.position,
+            "rank": TaskRow.rank,
+            "project_rank": TaskRow.project_rank,
         }.get(f.sort, TaskRow.due_date)
         direction = primary.desc() if f.order == "desc" else primary.asc()
         q = q.order_by(
@@ -604,7 +666,7 @@ class SqlTaskRepository(_Owned):
             direction,
             case((TaskRow.due_date.is_(None), 1), else_=0),
             TaskRow.due_date,
-            case((TaskRow.priority == 0, 9), else_=TaskRow.priority),
+            TaskRow.rank,
             TaskRow.id,
         )
         if f.limit:

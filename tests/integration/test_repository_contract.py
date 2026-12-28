@@ -1149,3 +1149,83 @@ async def test_conversations_migration_keeps_each_users_messages(backend, tmp_pa
         assert kept == 5
     finally:
         await engine.dispose()
+
+
+async def test_ranks_order_items_and_projects(uow_factory):
+    """New items and projects go last; a move puts one key between its new neighbours,
+    in the order across every item or the one within the item's project."""
+    from slate.domain import ProjectStatus
+    from slate.services.tasks import TaskService, ValidationError
+
+    clock = FixedClock(NOW)
+    overall = TaskFilter(sort="rank", include_closed=True)
+
+    def titles_of(tasks):
+        return "".join(t.title for t in tasks)
+
+    async with uow_factory() as uow:
+        svc = TaskService(uow, clock)
+        one = await uow.projects.add(Project(name="One"))
+        two = await uow.projects.add(Project(name="Two"))
+        a = await svc.create(Task(title="a", project_id=one.id))
+        b = await svc.create(Task(title="b"))
+        c = await svc.create(Task(title="c", project_id=one.id))
+        d = await svc.create(Task(title="d", project_id=one.id))
+        await uow.commit()
+    in_one = TaskFilter(project_id=one.id, sort="project_rank", include_closed=True)
+
+    async with uow_factory() as uow:
+        svc = TaskService(uow, clock)
+        assert titles_of(await uow.tasks.list(overall)) == "abcd"
+        assert b.project_rank is None
+        # Each order moves on its own.
+        await svc.rank(d.id, after=a.id)
+        await svc.rank(d.id, order="project", place="top")
+        assert titles_of(await uow.tasks.list(overall)) == "adbc"
+        assert titles_of(await uow.tasks.list(in_one)) == "dac"
+        # "After a" means right after it, every time: not at the end of the list.
+        await svc.rank(c.id, after=a.id)
+        assert titles_of(await uow.tasks.list(overall)) == "acdb"
+        await svc.rank(b.id, before=a.id)
+        await svc.rank("SLT-1", place="bottom")
+        assert titles_of(await uow.tasks.list(overall)) == "bcda"
+        # A drop on a board column: the status and the place in one call.
+        moved = await svc.rank(a.id, order="project", before=d.id, status=TaskStatus.IN_PROGRESS)
+        assert moved.status == TaskStatus.IN_PROGRESS
+        assert titles_of(await uow.tasks.list(in_one)) == "adc"
+        # Moving to another project puts the item last there and keeps its overall place.
+        await svc.update(d.id, {"project_id": two.id})
+        assert titles_of(await uow.tasks.list(in_one)) == "ac"
+        assert (await svc.get(d.id)).project_rank is not None
+        assert titles_of(await uow.tasks.list(overall)) == "bcda"
+        with pytest.raises(ValidationError):
+            await svc.rank(b.id, order="project", place="top")  # b is in no project
+        with pytest.raises(ValidationError):
+            await svc.rank(a.id, order="project", after=d.id)  # d is in another project
+        with pytest.raises(ValidationError):
+            await svc.rank(a.id, before=c.id, place="top")
+
+        assert [p.name for p in await uow.projects.list()] == ["One", "Two"]
+        await svc.rank_project(two.id, before=one.id, status=ProjectStatus.PAUSED)
+        three = await uow.projects.add(Project(name="Three"))
+        assert [p.name for p in await uow.projects.list()] == ["Two", "One", "Three"]
+        assert (await uow.projects.get(two.id)).status == ProjectStatus.PAUSED
+        await svc.rank_project(three.id, after=two.id)
+        assert [p.name for p in await uow.projects.list()] == ["Two", "Three", "One"]
+        await uow.commit()
+
+
+async def test_closed_after_adds_recently_closed_tasks(uow_factory):
+    async with uow_factory() as uow:
+        await uow.tasks.add(Task(title="open"))
+        await uow.tasks.add(
+            Task(title="last week", status=TaskStatus.DONE, completed_at=NOW - timedelta(days=6))
+        )
+        await uow.tasks.add(
+            Task(title="long ago", status=TaskStatus.DONE, completed_at=NOW - timedelta(days=9))
+        )
+        await uow.commit()
+    async with uow_factory() as uow:
+        recent = TaskFilter(closed_after=NOW - timedelta(days=7), sort="rank")
+        assert [t.title for t in await uow.tasks.list(recent)] == ["open", "last week"]
+        assert [t.title for t in await uow.tasks.list(TaskFilter(sort="rank"))] == ["open"]

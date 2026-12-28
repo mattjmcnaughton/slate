@@ -76,7 +76,18 @@ class AreaRepository(EntityRepository["Area"], Protocol):
 
 class ProjectRepository(EntityRepository["Project"], Protocol):
     async def list(self, area_id: UUID | None = None) -> builtins.list[Project]:
-        """Projects ordered by position, then id."""
+        """Projects ordered by rank, then id."""
+        ...
+
+    async def add(self, entity: Project) -> Project:
+        """Insert; a project without a rank goes to the end of the order."""
+        ...
+
+    async def adjacent_rank(
+        self, rank: str | None, *, after: bool, exclude: UUID | None = None
+    ) -> str | None:
+        """The nearest project rank after (or before) ``rank``, skipping ``exclude``.
+        With no ``rank``, the first (or last) one. None when there is none."""
         ...
 
 
@@ -124,7 +135,22 @@ class TaskRepository(EntityRepository["Task"], Protocol):
         ...
 
     async def add(self, entity: Task) -> Task:
-        """Insert, assigning the workspace's next task number."""
+        """Insert, assigning the workspace's next task number. A task without a rank,
+        or in a project without a project rank, goes to the end of that order;
+        ``update`` fills a missing project rank the same way."""
+        ...
+
+    async def adjacent_rank(
+        self,
+        rank: str | None,
+        *,
+        after: bool,
+        project_id: UUID | None = None,
+        exclude: UUID | None = None,
+    ) -> str | None:
+        """The nearest ``rank`` after (or before) ``rank``, skipping ``exclude``; with
+        ``project_id``, the nearest ``project_rank`` in that project. With no ``rank``,
+        the first (or last) one. None when there is none."""
         ...
 
     async def trash(self, id: UUID) -> None:

@@ -175,6 +175,7 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | GET | `/api/projects/{project_id}` | Get Project |
 | PATCH | `/api/projects/{project_id}` | Patch Project |
 | DELETE | `/api/projects/{project_id}` | Delete Project |
+| POST | `/api/projects/{project_id}/rank` | Rank Project: Move a project in the owner's order, and optionally change its status. |
 
 ## Tasks
 
@@ -187,6 +188,7 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | PATCH | `/api/tasks/{ref}` | Patch Task |
 | DELETE | `/api/tasks/{ref}` | Delete Task: Moves the task and its subtasks to the Trash, where they stay for 30 days. |
 | POST | `/api/tasks/{ref}/complete` | Complete Task |
+| POST | `/api/tasks/{ref}/rank` | Rank Task: Move an item in the owner's order (across every item, or within its project), and optionally change its status: one call for a drop on a board column. |
 | POST | `/api/tasks/{ref}/reopen` | Reopen Task |
 | GET | `/api/tasks/{ref}/comments` | List Comments |
 | POST | `/api/tasks/{ref}/comments` | Add Comment |

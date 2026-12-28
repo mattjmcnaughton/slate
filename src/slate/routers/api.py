@@ -56,6 +56,7 @@ from slate.dtos import (
     ProjectIn,
     ProjectOut,
     ProjectPatch,
+    ProjectRankIn,
     QuickAddIn,
     RecurrenceOut,
     SettingsOut,
@@ -65,6 +66,7 @@ from slate.dtos import (
     TaskLinkOut,
     TaskOut,
     TaskPatch,
+    TaskRankIn,
     TokenOut,
     UserOut,
 )
@@ -439,6 +441,18 @@ async def patch_project(project_id: UUID, body: ProjectPatch, svc: ServiceDep) -
     return (await _present_projects(svc, [p]))[0]
 
 
+@router.post(
+    "/projects/{project_id}/rank",
+    response_model=ProjectOut,
+    tags=["projects"],
+    responses={404: {"description": "Not found in your workspace"}},
+)
+async def rank_project(project_id: UUID, body: ProjectRankIn, svc: ServiceDep) -> ProjectOut:
+    """Move a project in the owner's order, and optionally change its status."""
+    p = await _not_found(svc.rank_project, project_id, **body.model_dump())
+    return (await _present_projects(svc, [p]))[0]
+
+
 @router.delete(
     "/projects/{project_id}",
     status_code=204,
@@ -579,7 +593,13 @@ async def list_tasks(
     ] = None,
     q: str | None = None,
     include_closed: bool = False,
-    sort: Annotated[str, Query(pattern="^(due|priority|created|updated|position)$")] = "due",
+    closed_after: Annotated[
+        datetime | None,
+        Query(description="Also closed tasks completed at or after this time"),
+    ] = None,
+    sort: Annotated[
+        str, Query(pattern="^(due|priority|created|updated|rank|project_rank)$")
+    ] = "due",
     order: Annotated[str, Query(pattern="^(asc|desc)$")] = "asc",
     limit: Annotated[int | None, Query(ge=1, le=1000)] = None,
 ) -> list[TaskOut]:
@@ -604,6 +624,7 @@ async def list_tasks(
         else None,
         q=q,
         include_closed=include_closed,
+        closed_after=closed_after,
         sort=sort,
         order=order,
         limit=limit,
@@ -793,6 +814,18 @@ async def complete_task(ref: str, svc: ServiceDep) -> CompleteOut:
     task = await _not_found(svc.complete, ref)
     open_subs = await svc.open_subtasks(task.id)
     return CompleteOut(task=await present_task(svc, task), open_subtasks=open_subs)
+
+
+@router.post(
+    "/tasks/{ref}/rank",
+    response_model=TaskOut,
+    tags=["tasks"],
+    responses={404: {"description": "Not found in your workspace"}},
+)
+async def rank_task(ref: str, body: TaskRankIn, svc: ServiceDep) -> TaskOut:
+    """Move an item in the owner's order (across every item, or within its project),
+    and optionally change its status: one call for a drop on a board column."""
+    return await present_task(svc, await _not_found(svc.rank, ref, **body.model_dump()))
 
 
 @router.post(

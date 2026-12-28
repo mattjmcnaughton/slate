@@ -142,6 +142,8 @@ def task_row(task: Task, numbers: dict[UUID, int] | None = None) -> t.TaskRow:
         parent_key=task_key(parent) if parent else None,
         assignee=assignee_ref(task),
         source_note_id=task.source_note_id,
+        rank=task.rank,
+        project_rank=task.project_rank,
     )
 
 
@@ -234,6 +236,7 @@ async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
                 name=p.name,
                 area_id=p.area_id,
                 status=p.status,
+                rank=p.rank,
                 target_date=p.target_date,
                 description=p.description,
             )
@@ -290,6 +293,7 @@ async def find_tasks(svc: TaskService, a: t.FindTasks) -> t.TaskList:
             parent_id=(await svc.get(a.parent)).id if a.parent else None,
             trashed=a.trashed,
             include_closed=a.include_closed,
+            sort=a.sort,
             limit=a.limit + 1,
         )
     )
@@ -366,7 +370,7 @@ async def get_task(svc: TaskService, a: t.TaskRef) -> t.TaskDetail:
 async def my_queue(svc: TaskService, _: t.Empty) -> t.TaskList:
     limit = 100
     found = await svc.list(
-        TaskFilter(assignee_agent_id=_require_agent(svc), sort="priority", limit=limit + 1)
+        TaskFilter(assignee_agent_id=_require_agent(svc), sort="rank", limit=limit + 1)
     )
     return t.TaskList(tasks=[task_row(x) for x in found[:limit]], truncated=len(found) > limit)
 
@@ -667,6 +671,73 @@ async def merge_undo(svc: TaskService, a: t.MergeTasks) -> dict[str, Any]:
             ]
         },
     }
+
+
+# --- writes: order ---------------------------------------------------------------------
+
+
+async def _prepare_rank_task(svc: TaskService, a: t.RankTask) -> t.RankTask:
+    if sum(x is not None for x in (a.before, a.after, a.place)) != 1:
+        raise ValidationError("Give one of before, after, or place")
+    task = await svc.get(a.ref)
+    anchor_ref = a.before or a.after
+    anchor = await svc.get(anchor_ref) if anchor_ref else None
+    if a.order == "project" and task.project_id is None:
+        raise ValidationError("This item is in no project; use order overall")
+    if a.order == "project" and anchor is not None and anchor.project_id != task.project_id:
+        raise ValidationError("before and after must name an item in the same project")
+    key = lambda x: task_key(x.number or 0)  # noqa: E731
+    return a.model_copy(
+        update={
+            "ref": key(task),
+            "before": key(anchor) if anchor and a.before else None,
+            "after": key(anchor) if anchor and a.after else None,
+        }
+    )
+
+
+def _rank_words(a: t.RankTask | t.RankProject, name: str) -> str:
+    where = a.place or (f"before {a.before}" if a.before else f"after {a.after}")
+    return f"Move {name} to the {where}" if a.place else f"Move {name} {where}"
+
+
+async def rank_task(svc: TaskService, a: t.RankTask) -> t.WriteResult:
+    task = await svc.rank(a.ref, order=a.order, before=a.before, after=a.after, place=a.place)
+    order = "in its project" if a.order == "project" else "overall"
+    return t.WriteResult(
+        outcome="applied",
+        summary=f"{_rank_words(a, task_key(task.number or 0))} {order}",
+        tasks=[task_row(task)],
+    )
+
+
+async def _drafts_rank_task(svc: TaskService, a: t.RankTask) -> list[Draft]:
+    task = await svc.get(a.ref)
+    order = "in its project" if a.order == "project" else "overall"
+    return [(f"{_rank_words(a, a.ref)} {order}: {task.title}", a)]
+
+
+async def _prepare_rank_project(svc: TaskService, a: t.RankProject) -> t.RankProject:
+    if sum(x is not None for x in (a.before, a.after, a.place)) != 1:
+        raise ValidationError("Give one of before, after, or place")
+    for pid in (a.id, a.before, a.after):
+        if pid is not None and await svc.uow.projects.get(pid) is None:
+            raise NotFoundError("project")
+    return a
+
+
+async def rank_project(svc: TaskService, a: t.RankProject) -> t.WriteResult:
+    p = await svc.rank_project(a.id, before=a.before, after=a.after, place=a.place)
+    return t.WriteResult(outcome="applied", summary=f"Moved project {p.name}")
+
+
+async def _drafts_rank_project(svc: TaskService, a: t.RankProject) -> list[Draft]:
+    projects = {p.id: p.name for p in await svc.uow.projects.list()}
+    where = a.place or (
+        f"before {projects.get(a.before, '')}" if a.before else f"after {projects.get(a.after, '')}"
+    )
+    verb = "to the" if a.place else ""
+    return [(" ".join(f"Move project {projects.get(a.id, '')} {verb} {where}".split()), a)]
 
 
 # --- writes: projects, areas, labels -----------------------------------------------------
@@ -1007,8 +1078,8 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "my_queue",
         "read",
-        "Your queue: open items assigned to the agent you act as, most urgent first, then by "
-        "due date. Work these, claim to start one, and complete_task when done.",
+        "Your queue: open items assigned to the agent you act as, in the owner's order (rank). "
+        "Work these top down, claim to start one, and complete_task when done.",
         t.Empty,
         my_queue,
     ),
@@ -1104,6 +1175,28 @@ CATALOG: tuple[CatalogTool, ...] = (
         add_comment,
         _prepare_comment,
         _drafts_comment,
+    ),
+    CatalogTool(
+        "rank_task",
+        "write",
+        "Move an item in the owner's order: just before or after another item, or to the top "
+        "or bottom. order overall is the ranking across every item; order project is the "
+        "ranking within the item's project. Read the current order with find_tasks sort rank "
+        "or project_rank. Rank replaces priority for ordering; do not set priority to reorder.",
+        t.RankTask,
+        rank_task,
+        _prepare_rank_task,
+        _drafts_rank_task,
+    ),
+    CatalogTool(
+        "rank_project",
+        "write",
+        "Move a project in the owner's order of projects: just before or after another, or to "
+        "the top or bottom. get_overview lists projects in this order.",
+        t.RankProject,
+        rank_project,
+        _prepare_rank_project,
+        _drafts_rank_project,
     ),
     CatalogTool(
         "save_project",

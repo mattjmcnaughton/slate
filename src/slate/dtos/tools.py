@@ -63,11 +63,18 @@ class AreaRow(Out):
     )
 
 
+RANK = (
+    "The owner's order: sorting ascending by this key as plain strings gives it. Change it "
+    "with rank_task or rank_project, never by computing keys."
+)
+
+
 class ProjectRow(Out):
     id: UUID
     name: Untrusted
     area_id: UUID | None
     status: ProjectStatus
+    rank: str = Field(description=RANK)
     target_date: date | None
     description: Untrusted = Field(
         description="The owner's notes on what this project is and what belongs in it, in Markdown."
@@ -106,6 +113,10 @@ class TaskRow(Out):
         description="agent:<id> (an agent in get_overview's agents) or user:<id> (the person).",
     )
     source_note_id: UUID | None = None
+    rank: str = Field(description="Across every item. " + RANK)
+    project_rank: str | None = Field(
+        default=None, description="Within its project; null outside one. " + RANK
+    )
 
 
 class CommentRow(Out):
@@ -288,6 +299,11 @@ class FindTasks(In):
         max_length=120,
         description="Only items assigned to 'me', 'owner', an agent (id or name), or 'unassigned'.",
     )
+    sort: Literal["due", "rank", "project_rank"] = Field(
+        default="due",
+        description="due: by due date. rank: the owner's order across every item. "
+        "project_rank: the owner's order within a project (use with project_id).",
+    )
     limit: int = Field(default=50, ge=1, le=200)
 
 
@@ -384,6 +400,31 @@ class SaveLabel(In):
     id: UUID | None = Field(default=None, description="Omit to create.")
     name: str | None = Field(default=None, min_length=1, max_length=100)
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+PLACE = (
+    "Give one of before, after, or place. Only the moved record changes; the others keep "
+    "their places."
+)
+
+
+class RankTask(In):
+    ref: str = Field(description="Task key such as SLT-12, or its UUID.")
+    order: Literal["overall", "project"] = Field(
+        default="overall",
+        description="overall: the order across every item. project: the order within the "
+        "item's project (before and after must be in the same project).",
+    )
+    before: str | None = Field(default=None, description="Put it just before this key or UUID.")
+    after: str | None = Field(default=None, description="Put it just after this key or UUID.")
+    place: Literal["top", "bottom"] | None = Field(default=None, description=PLACE)
+
+
+class RankProject(In):
+    id: UUID = Field(description="The project to move.")
+    before: UUID | None = Field(default=None, description="Put it just before this project.")
+    after: UUID | None = Field(default=None, description="Put it just after this project.")
+    place: Literal["top", "bottom"] | None = Field(default=None, description=PLACE)
 
 
 class MergeTasks(In):

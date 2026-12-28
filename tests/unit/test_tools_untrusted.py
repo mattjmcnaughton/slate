@@ -29,6 +29,11 @@ SAFE = {
     ("BackgroundAgentRow", "runs"),
     ("BackgroundAgentRow", "last_run_at"),
     ("TaskRow", "parent_key"),
+    ("TaskRow", "rank"),  # slate.rank order keys
+    ("TaskRow", "project_rank"),
+    ("TaskDetail", "rank"),
+    ("TaskDetail", "project_rank"),
+    ("ProjectRow", "rank"),
     ("TaskRow", "assignee"),  # agent:<uuid> or user:<uuid>
     ("TaskDetail", "assignee"),
     ("TaskDetail", "key"),

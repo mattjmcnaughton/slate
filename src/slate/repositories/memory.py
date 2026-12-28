@@ -38,6 +38,7 @@ from slate.domain import (
     Workspace,
     default_item_types,
 )
+from slate.rank import key_between
 from slate.repositories.base import NotFoundError
 from slate.repositories.filtering import matches, sort_tasks
 
@@ -124,6 +125,15 @@ class _Repo[T](_Owned):
         return [copy.deepcopy(r) for r in self.mine(self.name)]
 
 
+def _adjacent(keys: builtins.list[str | None], rank: str | None, after: bool) -> str | None:
+    """The nearest key after (or before) ``rank``; with no ``rank``, the first (last) key."""
+    if after:
+        found = [k for k in keys if k is not None and (rank is None or k > rank)]
+        return min(found, default=None)
+    found = [k for k in keys if k is not None and (rank is None or k < rank)]
+    return max(found, default=None)
+
+
 class MemoryAreaRepository(_Repo[Area]):
     name = "areas"
 
@@ -142,7 +152,19 @@ class MemoryProjectRepository(_Repo[Project]):
 
     async def list(self, area_id: UUID | None = None) -> builtins.list[Project]:
         rows = [p for p in self._all() if area_id is None or p.area_id == area_id]
-        return sorted(rows, key=lambda p: (p.position, p.id))
+        return sorted(rows, key=lambda p: (p.rank, p.id))
+
+    def _before_add(self, e: Any) -> None:
+        if not e.rank:
+            e.rank = key_between(
+                _adjacent([p.rank for p in self.mine(self.name)], None, False), None
+            )
+
+    async def adjacent_rank(
+        self, rank: str | None, *, after: bool, exclude: UUID | None = None
+    ) -> str | None:
+        keys = [p.rank for p in self.mine(self.name) if p.id != exclude]
+        return _adjacent(keys, rank, after)
 
     async def delete(self, id: UUID) -> None:
         await super().delete(id)
@@ -222,6 +244,31 @@ class MemoryTaskRepository(_Repo[Task]):
         ws = self.db.table("workspaces")[self.ws]
         e.number = ws.next_task_number
         ws.next_task_number += 1
+        self._fill_ranks(e)
+
+    def _fill_ranks(self, e: Task) -> None:
+        others = [t for t in self.mine(self.name) if t.id != e.id]
+        if not e.rank:
+            e.rank = key_between(_adjacent([t.rank for t in others], None, False), None)
+        if e.project_id is None:
+            e.project_rank = None
+        elif e.project_rank is None:
+            keys = [t.project_rank for t in others if t.project_id == e.project_id]
+            e.project_rank = key_between(_adjacent(keys, None, False), None)
+
+    async def adjacent_rank(
+        self,
+        rank: str | None,
+        *,
+        after: bool,
+        project_id: UUID | None = None,
+        exclude: UUID | None = None,
+    ) -> str | None:
+        rows = [t for t in self.mine(self.name) if t.id != exclude]
+        if project_id is None:
+            return _adjacent([t.rank for t in rows], rank, after)
+        keys = [t.project_rank for t in rows if t.project_id == project_id]
+        return _adjacent(keys, rank, after)
 
     def _row(self, id: UUID) -> Any:
         row = super()._row(id)
@@ -238,6 +285,7 @@ class MemoryTaskRepository(_Repo[Task]):
         if old is not None:
             entity = copy.deepcopy(entity)
             entity.number = old.number  # numbers never change
+            self._fill_ranks(entity)
         return await super().update(entity)
 
     async def trash(self, id: UUID) -> None:
