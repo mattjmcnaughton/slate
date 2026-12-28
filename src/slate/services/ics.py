@@ -31,6 +31,8 @@ class Occurrence:
     all_day: bool
     repeating: bool
     modified: datetime | None = None  # LAST-MODIFIED, else DTSTAMP
+    location: str = ""
+    description: str = ""
 
 
 def unfold(text: str) -> list[str]:
@@ -139,8 +141,8 @@ def occurrences(text: str, start: datetime, end: datetime, tz: ZoneInfo) -> list
             name, params, value = _split(line)
             if name == "UID":
                 ev["uid"] = value
-            elif name == "SUMMARY":
-                ev["summary"] = unescape(value)
+            elif name in ("SUMMARY", "LOCATION", "DESCRIPTION"):
+                ev[name.lower()] = unescape(value)
             elif name in ("DTSTART", "DTEND", "RECURRENCE-ID"):
                 ev[name] = parse_value(value, params, tz)
             elif name in ("LAST-MODIFIED", "DTSTAMP"):
@@ -186,6 +188,8 @@ def occurrences(text: str, start: datetime, end: datetime, tz: ZoneInfo) -> list
                 all_day=all_day,
                 repeating=repeating,
                 modified=ev.get("LAST-MODIFIED") or ev.get("DTSTAMP"),
+                location=ev.get("location", ""),
+                description=ev.get("description", ""),
             )
         )
 
@@ -250,6 +254,7 @@ def new_event(
     end: datetime | date,
     now: datetime,
     description: str = "",
+    location: str = "",
 ) -> str:
     lines = [
         "BEGIN:VCALENDAR",
@@ -265,14 +270,30 @@ def new_event(
     ]
     if description:
         lines.append(f"DESCRIPTION:{escape(description)}")
+    if location:
+        lines.append(f"LOCATION:{escape(location)}")
     lines += ["END:VEVENT", "END:VCALENDAR"]
     return "\r\n".join(fold(line) for line in lines) + "\r\n"
 
 
 def edit_event(
-    text: str, summary: str, start: datetime | date, end: datetime | date, now: datetime
+    text: str,
+    summary: str,
+    start: datetime | date,
+    end: datetime | date,
+    now: datetime,
+    location: str | None = None,
+    description: str | None = None,
 ) -> str:
-    """``text`` with its one VEVENT's summary and times replaced; everything else kept."""
+    """``text`` with its one VEVENT's summary and times replaced; everything else kept.
+    ``location`` and ``description`` replace those too when given ("" removes them)."""
+    replaced = {"DTSTART", "DTEND", "DURATION", "SUMMARY", "DTSTAMP", "LAST-MODIFIED"}
+    extra: list[str] = []
+    for name, value in (("LOCATION", location), ("DESCRIPTION", description)):
+        if value is not None:
+            replaced.add(name)
+            if value:
+                extra.append(f"{name}:{escape(value)}")
     out: list[str] = []
     depth = 0
     inside = False
@@ -289,6 +310,7 @@ def edit_event(
                 f"SUMMARY:{escape(summary)}",
                 f"DTSTAMP:{_stamp(now)}",
                 f"LAST-MODIFIED:{_stamp(now)}",
+                *extra,
             ]
             inside = False
             out.append(line)
@@ -298,14 +320,7 @@ def edit_event(
                 depth += 1
             elif upper.startswith("END:"):
                 depth -= 1
-            elif depth == 0 and _split(line)[0] in (
-                "DTSTART",
-                "DTEND",
-                "DURATION",
-                "SUMMARY",
-                "DTSTAMP",
-                "LAST-MODIFIED",
-            ):
+            elif depth == 0 and _split(line)[0] in replaced:
                 continue
         out.append(line)
     return "\r\n".join(fold(line) for line in out) + "\r\n"

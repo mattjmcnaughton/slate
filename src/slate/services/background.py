@@ -524,7 +524,7 @@ def _diff(
             undo["area_id"] = task.area_id
         if field == "area_id":
             undo["project_id"] = task.project_id
-    if s.due_string:
+    if s.due_string and not (task.appointment and task.due_date):  # its time is fixed
         fields["due_string"] = s.due_string
         changes.append({"field": "due", "from": show("due", task.due_date), "to": s.due_string})
         undo |= (
@@ -940,9 +940,10 @@ async def _plan(
     items = [
         x
         for x in await svc.list(TaskFilter(has_due=True, due_before=today, sort="due"))
-        # A repeating item keeps its own schedule, an agent's item is not the owner's
-        # day, and an item with a time today is already planned.
+        # A repeating item keeps its own schedule, an appointment's time is fixed, an
+        # agent's item is not the owner's day, and an item with a time today is planned.
         if x.recurrence is None
+        and not x.appointment
         and x.assignee_agent_id is None
         and not (x.due_date == today and x.due_time is not None)
     ]

@@ -161,6 +161,30 @@ describe("the agent beside the lists", () => {
     expect(today().getByText("Return library books")).toBeTruthy();
   });
 
+  it("an item becomes an appointment with a place and people, shown on its row", async () => {
+    render(
+      <StoryApp params={{ route: "/today", desk: { conversation: "none" } }}>{null}</StoryApp>,
+    );
+    const today = await screen.findByRole("region", { name: "Today" });
+    fireEvent.click(await within(today).findByText("Return library books"));
+    fireEvent.click(await screen.findByRole("switch", { name: "Not an appointment" }));
+    await screen.findByRole("switch", { name: /^Appointment/ });
+    fireEvent.click(screen.getByRole("button", { name: "Edit place" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Place" }), {
+      target: { value: "  Main St library " },
+    });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Place" }), { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Edit with" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "With" }), {
+      target: { value: "Sam, , Jo " },
+    });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "With" }), { key: "Enter" });
+    const people = await screen.findByRole("button", { name: "Edit with" });
+    await waitFor(() => expect(within(people).getByText("Jo")).toBeTruthy());
+    expect(within(people).getByText("Sam")).toBeTruthy();
+    expect(within(today).getByTitle("Appointment at Main St library")).toBeTruthy();
+  });
+
   it("Escape closes an open item and never leaves the list", async () => {
     render(
       <StoryApp params={{ route: "/triage", desk: { conversation: "none" } }}>{null}</StoryApp>,

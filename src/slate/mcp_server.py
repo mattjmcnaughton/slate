@@ -50,7 +50,9 @@ whenever you create or change tasks, projects, areas, or labels.
 saved with no project and no area waits in the Triage queue (needs_triage: true) \
 until it is shaped. Suggest a clearer title, a project or area, labels, and a date, \
 and set needs_triage: false in the same save; never file Triage items otherwise. \
-habit: true marks a routine.
+habit: true marks a routine. appointment: true marks something at a fixed time and \
+place, such as a haircut: give it a time, a duration, a location, and people (plain \
+names), and never move it unless the person asks.
 - Use due_string and repeat_string for dates in words ("fri 5pm", "every weekday"); \
 never compute dates yourself. Leave a missing date empty. duration_minutes is how \
 long an item takes; a due date, due time, and duration make it a calendar block.

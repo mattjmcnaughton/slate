@@ -549,6 +549,9 @@ async def test_triage_and_habit_flags_filter_and_persist(uow_factory):
         await uow.tasks.add(Task(title="Podcast idea", needs_triage=True))
         await uow.tasks.add(Task(title="Stretch", habit=True))
         await uow.tasks.add(Task(title="Pay rent"))
+        await uow.tasks.add(
+            Task(title="Haircut", appointment=True, location="Supercuts", people=["Sam", "Jo"])
+        )
         await uow.commit()
     async with uow_factory() as uow:
 
@@ -556,8 +559,11 @@ async def test_triage_and_habit_flags_filter_and_persist(uow_factory):
             return [t.title for t in await uow.tasks.list(TaskFilter(sort="created", **f))]
 
         assert await titles(needs_triage=True) == ["Podcast idea"]
-        assert await titles(needs_triage=False) == ["Stretch", "Pay rent"]
+        assert await titles(needs_triage=False) == ["Stretch", "Pay rent", "Haircut"]
         assert await titles(habit=True) == ["Stretch"]
+        [cut] = await uow.tasks.list(TaskFilter(appointment=True))
+        assert (cut.title, cut.location, cut.people) == ("Haircut", "Supercuts", ["Sam", "Jo"])
+        assert await titles(appointment=False) == ["Podcast idea", "Stretch", "Pay rent"]
         idea = (await uow.tasks.list(TaskFilter(needs_triage=True)))[0]
         idea.needs_triage = False
         await uow.tasks.update(idea)

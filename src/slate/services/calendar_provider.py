@@ -20,7 +20,8 @@ Contract:
   does, or None when the server has none (Slate then compares the events).
   Slate keeps it in memory to check for changes without waking the database.
 - ``RemoteEvent.modified`` is when the event was last changed, if the server says.
-  Sync uses it to let the latest edit win.
+  Sync uses it to let the latest edit win. ``location`` and ``note`` are the event's
+  place and description, "" when it has none.
 - A refused sign-in raises ``CalendarAuthError``; any other failure raises
   ``CalendarError`` with a message that is safe to show.
 
@@ -75,6 +76,8 @@ class RemoteEvent:
     all_day: bool
     repeating: bool
     modified: datetime | None = None
+    location: str = ""
+    note: str = ""
 
 
 class CalendarProvider(Protocol):
@@ -100,6 +103,7 @@ class CalendarProvider(Protocol):
         start: datetime | date,
         end: datetime | date,
         note: str = "",
+        location: str = "",
     ) -> None: ...
 
     async def update_event(
@@ -109,8 +113,11 @@ class CalendarProvider(Protocol):
         title: str,
         start: datetime | date,
         end: datetime | date,
+        location: str | None = None,
+        note: str | None = None,
     ) -> None:
-        """Change the title and times, keeping everything else on the event."""
+        """Change the title and times, and the location and note when given ("" removes
+        them), keeping everything else on the event."""
         ...
 
     async def delete_event(self, href: str, etag: str | None) -> None: ...

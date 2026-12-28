@@ -124,6 +124,10 @@ MKCALENDAR if missing) and syncs it both ways (`sync` in `services/calendars.py`
   put there. Slate only deletes `slate-` events it put there itself.
 - A new event added there becomes an item, and Slate's own event replaces it.
   Repeating events there are left alone.
+- An item's `location` is the event's LOCATION, both ways. An appointment's event
+  description names its people ("With Sam, Jo") and is written one way; other items
+  leave the description as the calendar has it. A done appointment keeps its event,
+  since it happened; a canceled one, or any other closed item, loses it.
 
 `CalendarSync` runs a sync a few seconds after a write, when a check finds the Slate
 calendar changed, and on Sync now (`POST /api/calendar/sync`, the calendar's sync

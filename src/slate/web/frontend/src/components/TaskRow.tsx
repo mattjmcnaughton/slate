@@ -5,6 +5,7 @@ import { useUI } from "../stores/ui";
 import { AssigneeAvatar } from "./People";
 import { Counts, DueChip, LabelChips, Where } from "./TaskMeta";
 import {
+  IconAppointment,
   IconCalendar,
   IconCheck,
   IconFlame,
@@ -190,6 +191,15 @@ export function TaskRow({
             >
               <IconFlame size={12} />
               {!compact && "habit"}
+            </span>
+          )}
+          {task.appointment && (
+            <span
+              className="inline-flex max-w-[12rem] items-center gap-1 whitespace-nowrap text-meta text-plum"
+              title={task.location ? `Appointment at ${task.location}` : "Appointment"}
+            >
+              <IconAppointment size={12} className="shrink-0" />
+              {!compact && <span className="truncate">{task.location || "appointment"}</span>}
             </span>
           )}
           {task.needs_triage && !trailing && (

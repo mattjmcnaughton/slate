@@ -96,6 +96,9 @@ function task(id: number, title: string, extra: Partial<Task> = {}): Task {
     description: "",
     needs_triage: false,
     habit: false,
+    appointment: false,
+    location: "",
+    people: [],
     status: "todo",
     priority: 0,
     project_id: null,
@@ -349,6 +352,16 @@ function demo(): Db {
     task(39, "priya offsite budget?", { created_at: ago(6), needs_triage: true }),
     task(50, "Order compost for the raised beds", { created_at: ago(30 * 24) }),
     task(51, "podcast idea", { created_at: ago(2.5), description: PODCAST_DUMP }),
+    task(70, "Haircut", {
+      appointment: true,
+      area_id: aid(1),
+      due_date: d(0),
+      due_time: "16:00:00",
+      duration_minutes: 45,
+      location: "Supercuts, 210 Main St",
+      people: ["Sam"],
+      description: "About $40, cash tip.",
+    }),
     task(40, "Piano: scales, then Clair de lune", {
       habit: true,
       area_id: aid(2),
@@ -1137,6 +1150,8 @@ function listTasks(q: URLSearchParams): Task[] {
     if (triage !== undefined && t.needs_triage !== triage) return false;
     const habit = flag("habit");
     if (habit !== undefined && t.habit !== habit) return false;
+    const appointment = flag("appointment");
+    if (appointment !== undefined && t.appointment !== appointment) return false;
     if (str("project_id") !== undefined && t.project_id !== str("project_id")) return false;
     if (str("area_id") !== undefined) {
       const area = t.project_id
@@ -1248,6 +1263,7 @@ function parse(text: string): ParseResult {
     unknown_labels: [],
     priority: null,
     status: null,
+    appointment: false,
     tokens: [],
   };
   const token = (m: RegExpExecArray, kind: string, unresolved = false): Token => ({
@@ -1271,6 +1287,9 @@ function parse(text: string): ParseResult {
       if (l) out.label_ids.push(l.id);
       else out.unknown_labels.push(label);
       out.tokens.push(token(m, "label"));
+    } else if (status && /^appt$|^appointment$/i.test(status)) {
+      out.appointment = true;
+      out.tokens.push(token(m, "appointment"));
     } else if (status) {
       const s = STATUS[status.toLowerCase()];
       if (s) out.status = s;
@@ -1347,6 +1366,7 @@ function save(t: Task, patch: Partial<Task>): Task {
 function create(fields: Partial<Task> & { title: string }): Task {
   const t = task(++db.seq, fields.title, { created_at: new Date().toISOString(), ...fields });
   if (t.project_id) t.area_id = null;
+  if (t.appointment && t.due_time && !t.duration_minutes) t.duration_minutes = 60;
   // As on the server: Triage is the one intake for anything new without a home.
   t.needs_triage = !t.project_id && !t.area_id && !t.parent_id;
   if (t.parent_id) t.parent_key = db.tasks.find((x) => x.id === t.parent_id)?.key ?? null;
@@ -1669,6 +1689,7 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
         recurrence: p.recurrence,
         priority: (p.priority ?? 0) as Task["priority"],
         status: p.status ?? "todo",
+        appointment: Boolean(p.appointment),
         label_ids: p.label_ids,
         project_id: p.project_id ?? (body.project_id as string | null),
         area_id: p.area_id ?? (body.area_id as string | null),
@@ -1680,11 +1701,15 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
     case "PATCH tasks/:ref": {
       const t = findTask(ref);
       const { clear_recurrence, due_string: _, ...rest } = body;
-      return save(t, {
+      const patch: Partial<Task> = {
         ...(rest as Partial<Task>),
         ...(clear_recurrence ? { recurrence: null } : {}),
         ...("assignee" in body ? { assignee: assigneeOut(body.assignee) } : {}),
-      });
+      };
+      // As on the server: an appointment at a time is always a block.
+      const next = { ...t, ...patch };
+      if (next.appointment && next.due_time && !next.duration_minutes) patch.duration_minutes = 60;
+      return save(t, patch);
     }
     case "POST tasks/:ref/rank": {
       const t = findTask(ref);

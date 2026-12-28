@@ -40,7 +40,14 @@ import {
 import { useUI } from "../stores/ui";
 import { type EventDraft, EventSheet } from "./CalendarEvent";
 import { PanelFrame } from "./Panels";
-import { IconCheck, IconChevron, IconChevronLeft, IconRepeat, IconSync } from "./icons";
+import {
+  IconAppointment,
+  IconCheck,
+  IconChevron,
+  IconChevronLeft,
+  IconRepeat,
+  IconSync,
+} from "./icons";
 
 const HOUR = 52; // px per hour
 const START = 7; // first hour drawn
@@ -435,11 +442,15 @@ function Block({ p, lookups, compact }: { p: Placed; lookups: Lookups; compact?:
         </span>
         {!compact && (
           <span className="flex shrink-0 items-center gap-1 text-micro tabular-nums opacity-80">
+            {p.task.appointment && <IconAppointment size={10} className="shrink-0 text-plum" />}
             {p.task.recurrence && <IconRepeat size={10} />}
             {clock(p.start)}
             {tall && `–${clock(p.start + p.minutes)}`}
             {p.kind === "suggested" && p.guessed ? " · guessed 30m" : ""}
           </span>
+        )}
+        {!compact && p.task.location && (
+          <span className="truncate text-micro opacity-80">{p.task.location}</span>
         )}
       </span>
     </button>
@@ -841,8 +852,9 @@ function DayView({ planning }: { planning: boolean }) {
   const leftover = rollover ? (days.find((d) => d.date === date)?.anytime ?? []) : [];
   const anytime = [...leftover, ...(day?.anytime ?? [])];
   // A later run of a repeating item is not an item of its own: moving it would move
-  // the current run, so Plan leaves those alone.
-  const movable = (t: Task) => t.due_date === shownDate || t.due_date === date || late.includes(t);
+  // the current run, so Plan leaves those alone. An appointment's time is fixed.
+  const movable = (t: Task) =>
+    !t.appointment && (t.due_date === shownDate || t.due_date === date || late.includes(t));
   const suggestions =
     planning && day
       ? plan(day, [...late, ...anytime].filter(movable), isToday ? now : 0, hours)

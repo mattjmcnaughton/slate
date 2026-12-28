@@ -56,6 +56,7 @@ class TokenKind(StrEnum):
     PRIORITY = "priority"  # "p1"
     STATUS = "status"  # "/doing"
     DURATION = "duration"  # "for 45m"
+    APPOINTMENT = "appointment"  # "/appt"
 
 
 @dataclass(frozen=True)
@@ -120,6 +121,7 @@ class QuickAddResult:
     ("backlog", "todo", "in_progress", "done", "canceled") or None.
     ``unknown_project`` holds the name from an unresolved "#name".
     ``duration_minutes`` comes from "for 45m", "for 1h30m", or "for 2 hours".
+    ``appointment`` is set by "/appt" or "/appointment".
     """
 
     title: str
@@ -133,4 +135,5 @@ class QuickAddResult:
     priority: int | None = None
     status: str | None = None
     duration_minutes: int | None = None
+    appointment: bool = False
     tokens: tuple[Token, ...] = field(default_factory=tuple)

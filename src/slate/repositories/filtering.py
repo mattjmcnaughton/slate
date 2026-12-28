@@ -54,6 +54,8 @@ def matches(task: Task, f: TaskFilter, projects: dict[UUID, Project]) -> bool:
         return False
     if f.habit is not None and task.habit != f.habit:
         return False
+    if f.appointment is not None and task.appointment != f.appointment:
+        return False
     if f.assignee_user_id is not None and task.assignee_user_id != f.assignee_user_id:
         return False
     if f.assignee_agent_id is not None and task.assignee_agent_id != f.assignee_agent_id:

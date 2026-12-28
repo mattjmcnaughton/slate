@@ -121,6 +121,12 @@ export interface Task {
   needs_triage: boolean;
   /** A routine: missed runs of a repeating habit lapse, and done runs build a streak. */
   habit: boolean;
+  /** At a fixed time, somewhere, often with others (a haircut): planning never moves it. */
+  appointment: boolean;
+  /** Where an appointment is; "" for none. */
+  location: string;
+  /** Who an appointment is with, as plain names. */
+  people: string[];
   status: TaskStatus;
   priority: Priority;
   project_id: string | null;
@@ -156,6 +162,9 @@ export interface TaskIn {
   title: string;
   description?: string;
   habit?: boolean;
+  appointment?: boolean;
+  location?: string;
+  people?: string[];
   status?: TaskStatus;
   priority?: Priority;
   project_id?: string | null;
@@ -175,6 +184,9 @@ export interface TaskPatch {
   /** false once triaged: it leaves the Triage queue. */
   needs_triage?: boolean;
   habit?: boolean;
+  appointment?: boolean;
+  location?: string;
+  people?: string[];
   status?: TaskStatus;
   priority?: Priority;
   project_id?: string | null;
@@ -254,6 +266,8 @@ export interface ParseResult {
   unknown_labels: string[];
   priority: number | null;
   status: TaskStatus | null;
+  /** "/appt" marks it an appointment. */
+  appointment?: boolean;
   tokens: Token[];
 }
 

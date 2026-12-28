@@ -45,7 +45,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import structlog
 
-from slate.domain import CalendarAccount, Task, TaskFilter
+from slate.domain import CalendarAccount, Task, TaskFilter, TaskStatus
 from slate.services.caldav import CalDAVProvider
 from slate.services.calendar_provider import (
     CalendarAuthError,
@@ -67,6 +67,7 @@ PUSH_DELAY = 5.0
 # While nothing is written, how often Slate asks the calendar server for changes.
 POLL_SECONDS = 600
 SLATE_CALENDAR = "Slate"
+FROM_SLATE = "From Slate"  # the description of Slate's events
 # Slate's items are kept on the other calendar from yesterday to this many days out.
 PUSH_DAYS = 60
 SLATE_UID = re.compile(r"slate-[0-9a-f-]{36}")
@@ -423,10 +424,28 @@ def _times(ev: RemoteEvent, tz: ZoneInfo) -> dict[str, Any]:
 
 
 def _block(task: Task, tz: ZoneInfo) -> tuple[datetime, datetime] | None:
-    if task.is_closed or not (task.due_date and task.due_time and task.duration_minutes):
+    # A done appointment still happened, so its event stays; a canceled one goes.
+    gone = task.status == TaskStatus.CANCELED or (task.is_closed and not task.appointment)
+    if gone or not (task.due_date and task.due_time and task.duration_minutes):
         return None
     start = datetime.combine(task.due_date, task.due_time, tz)
     return start, start + timedelta(minutes=task.duration_minutes)
+
+
+def _note(task: Task) -> str | None:
+    """An appointment's event description, naming who it is with; None for other items,
+    whose description is left as the calendar has it."""
+    if not task.appointment:
+        return None
+    return "\n\n".join([f"With {', '.join(task.people)}"] * bool(task.people) + [FROM_SLATE])
+
+
+def _same(ev: RemoteEvent, task: Task, tz: ZoneInfo) -> bool:
+    block = _block(task, tz)
+    if block is None or (ev.title, ev.start, ev.end) != (task.title, *block):
+        return False
+    note = _note(task)
+    return ev.location == task.location and (note is None or ev.note == note)
 
 
 async def sync(container: Container, uow: UnitOfWork) -> SyncResult:
@@ -435,7 +454,9 @@ async def sync(container: Container, uow: UnitOfWork) -> SyncResult:
     Each open item with a date, a time, and a duration is an event with UID
     ``slate-<item id>``. Where the two differ, the one edited last wins. An event
     deleted on the calendar clears its item's time and keeps the item. A new event
-    someone adds there becomes an item, and Slate's own event replaces it.
+    someone adds there becomes an item, and Slate's own event replaces it. An item's
+    place is the event's location, both ways; an appointment's people are written to
+    the event's description, one way.
     """
     result = SyncResult()
     account = next((a for a in await uow.calendar_accounts.list() if a.write_calendar_url), None)
@@ -456,7 +477,11 @@ async def sync(container: Container, uow: UnitOfWork) -> SyncResult:
     synced = set(account.synced_uids)
 
     async def pull(task: Task, ev: RemoteEvent | None) -> Task:
-        changes = {"title": ev.title or task.title, **_times(ev, tz)} if ev else {"due_time": None}
+        changes = (
+            {"title": ev.title or task.title, "location": ev.location[:300], **_times(ev, tz)}
+            if ev
+            else {"due_time": None}
+        )
         result.items_changed = True
         return await tasks.update(task.id, changes)
 
@@ -475,10 +500,15 @@ async def sync(container: Container, uow: UnitOfWork) -> SyncResult:
                     mine.pop(uid, None)
                     result.changed += 1
                 return
+            note = _note(task)
             if ev is None:
-                await provider.create_event(url, uid, task.title, *block, note="From Slate")
-            elif (ev.title, ev.start, ev.end) != (task.title, *block):
-                await provider.update_event(ev.href, ev.etag, task.title, *block)
+                await provider.create_event(
+                    url, uid, task.title, *block, note=note or FROM_SLATE, location=task.location
+                )
+            elif not _same(ev, task, tz):
+                await provider.update_event(
+                    ev.href, ev.etag, task.title, *block, location=task.location, note=note
+                )
             else:
                 return
             mine[uid] = ev or RemoteEvent(uid, None, uid, task.title, *block, False, False)
@@ -492,7 +522,7 @@ async def sync(container: Container, uow: UnitOfWork) -> SyncResult:
                 if uid in synced:
                     await provider.delete_event(ev.href, ev.etag)
                     result.changed += 1
-            elif (ev.title, ev.start, ev.end) == (task.title, *(_block(task, tz) or ())):
+            elif _same(ev, task, tz):
                 continue
             elif not task.is_closed and _newer(ev, task):
                 await put(await pull(task, ev), ev)
@@ -509,7 +539,9 @@ async def sync(container: Container, uow: UnitOfWork) -> SyncResult:
                 await put(task, None)
 
         for ev in theirs:
-            created = await tasks.create(Task(title=ev.title or "Untitled", **_times(ev, tz)))
+            created = await tasks.create(
+                Task(title=ev.title or "Untitled", location=ev.location[:300], **_times(ev, tz))
+            )
             result.items_changed = True
             await uow.commit()  # the item is saved before its event goes
             await provider.delete_event(ev.href, ev.etag)

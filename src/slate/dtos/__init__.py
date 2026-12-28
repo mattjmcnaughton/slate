@@ -277,6 +277,15 @@ class TaskIn(Model):
         description="A routine: a repeating habit's missed runs lapse instead of staying "
         "overdue, and done runs build a streak.",
     )
+    appointment: bool = Field(
+        default=False,
+        description="Happens at a fixed time, somewhere, often with other people, such as "
+        "a haircut. Planning never moves it. A due time with no duration gets 60 minutes.",
+    )
+    location: str = Field(default="", max_length=300, description="Where it happens.")
+    people: list[str] = Field(
+        default=[], max_length=20, description="Who is involved, as plain names."
+    )
     status: TaskStatus = TaskStatus.TODO
     priority: int = Field(default=0, ge=0, le=4)
     project_id: UUID | None = None
@@ -303,6 +312,9 @@ class TaskPatch(Model):
         default=None, description="false once triaged: it leaves the Triage queue."
     )
     habit: bool | None = None
+    appointment: bool | None = None
+    location: str | None = Field(default=None, max_length=300, description='"" clears it.')
+    people: list[str] | None = Field(default=None, max_length=20, description="[] clears it.")
     status: TaskStatus | None = None
     priority: int | None = Field(default=None, ge=0, le=4)
     project_id: UUID | None = None
@@ -351,6 +363,9 @@ class TaskOut(Model):
     description: str
     needs_triage: bool
     habit: bool
+    appointment: bool = False
+    location: str = ""
+    people: list[str] = []
     status: TaskStatus
     priority: int
     project_id: UUID | None
@@ -447,6 +462,7 @@ class ParseOut(Model):
     unknown_labels: list[str]
     priority: int | None
     status: str | None
+    appointment: bool = Field(default=False, description='"/appt" marks it an appointment.')
     tokens: list[TokenOut]
 
 

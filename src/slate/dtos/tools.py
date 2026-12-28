@@ -91,6 +91,9 @@ class TaskRow(Out):
     title: Untrusted
     needs_triage: bool = False
     habit: bool = False
+    appointment: bool = False
+    location: Untrusted | None = None
+    people: list[Untrusted] = []
     status: TaskStatus
     priority: int
     project_id: UUID | None
@@ -394,6 +397,7 @@ class FindTasks(In):
         default=None, description="true for only the Triage queue, false to leave it out."
     )
     habit: bool | None = None
+    appointment: bool | None = Field(default=None, description="true for only appointments.")
     inbox: bool = Field(
         default=False,
         description="Only tasks with no project and no area. Having no home is fine "
@@ -477,6 +481,22 @@ class TaskFields(In):
         default=None,
         description="true for a routine, such as a daily walk. Give it a repeat_string: a "
         "missed run lapses instead of staying overdue, and done runs build a streak.",
+    )
+    appointment: bool | None = Field(
+        default=None,
+        description="true for something at a fixed time, somewhere, often with other people, "
+        "such as a haircut or a dentist visit. Give it a due_string with a time and a "
+        "duration_minutes (60 if left out). Planning never moves it; it is checked off "
+        "afterward. A price or other details go in the description.",
+    )
+    location: str | None = Field(
+        default=None, max_length=300, description="Where an appointment is; '' clears it."
+    )
+    people: list[str] | None = Field(
+        default=None,
+        max_length=20,
+        description="Who an appointment is with, as plain names; [] clears it. Nobody is "
+        "invited or emailed.",
     )
     status: TaskStatus | None = None
     priority: int | None = Field(default=None, ge=0, le=4, description="0 none, 1 urgent ... 4 low")

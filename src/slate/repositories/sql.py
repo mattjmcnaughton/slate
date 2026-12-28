@@ -145,6 +145,9 @@ def _task_to_entity(row: TaskRow, label_ids: list[UUID]) -> Task:
         description=row.description or "",
         needs_triage=row.needs_triage,
         habit=row.habit,
+        appointment=row.appointment,
+        location=row.location or "",
+        people=list(row.people or []),
         status=TaskStatus(row.status),
         priority=row.priority,
         project_id=row.project_id,
@@ -173,6 +176,8 @@ def _fill_task_row(row: TaskRow, t: Task) -> None:
         "description",
         "needs_triage",
         "habit",
+        "appointment",
+        "location",
         "priority",
         "project_id",
         "area_id",
@@ -188,6 +193,7 @@ def _fill_task_row(row: TaskRow, t: Task) -> None:
         "project_rank",
     ):
         setattr(row, f, getattr(t, f))
+    row.people = list(t.people)
     row.status = str(t.status)
     rec = t.recurrence
     row.recurrence_rrule = rec.rrule if rec else None
@@ -590,6 +596,8 @@ class SqlTaskRepository(_Owned):
             q = q.where(TaskRow.needs_triage.is_(f.needs_triage))
         if f.habit is not None:
             q = q.where(TaskRow.habit.is_(f.habit))
+        if f.appointment is not None:
+            q = q.where(TaskRow.appointment.is_(f.appointment))
         if f.assignee_user_id is not None:
             q = q.where(TaskRow.assignee_user_id == f.assignee_user_id)
         if f.assignee_agent_id is not None:

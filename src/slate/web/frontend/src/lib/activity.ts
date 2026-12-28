@@ -33,6 +33,8 @@ function value(field: string, v: unknown, lookups: Lookups): string | null {
       return formatTime(s);
     case "duration_minutes":
       return formatDuration(Number(s));
+    case "people":
+      return Array.isArray(v) ? v.join(", ") || null : s;
     case "label_ids":
       return Array.isArray(v)
         ? v.map((id) => lookups.labels.get(String(id))?.name ?? `#${id}`).join(", ") || null
@@ -55,6 +57,8 @@ const FIELD: Record<string, string> = {
   duration_minutes: "duration",
   recurrence: "repeat",
   label_ids: "labels",
+  location: "the place",
+  people: "who it is with",
   kind: "type", // item types, before they became attributes
 };
 
@@ -108,6 +112,8 @@ export function describeActivity(
       if (field === "description") return "Edited the description";
       if (field === "needs_triage") return d.to ? "Sent to Triage" : "Triaged";
       if (field === "habit") return d.to ? "Made this a habit" : "Stopped tracking as a habit";
+      if (field === "appointment")
+        return d.to ? "Made this an appointment" : "No longer an appointment";
       const from = value(field, d.from, lookups);
       const to = value(field, d.to, lookups);
       const name = FIELD[field] ?? field;

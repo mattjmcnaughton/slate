@@ -610,6 +610,9 @@ def test_the_morning_plan_puts_what_is_due_into_free_time_or_moves_it_and_undo_r
     assert plants["due_date"] == today and plants["recurrence"]
     stretch = _add(c, "Stretch", due_date=today, due_time="07:00")
     later = _add(c, "Book flights", due_date="2026-11-22")
+    # An appointment's time is fixed, even when it is overdue or has no time yet.
+    haircut = _add(c, "Haircut", due_date="2026-11-20", due_time="15:00", appointment=True)
+    dentist = _add(c, "Dentist", due_date=today, appointment=True)
 
     slot = background.Slot
     calls = fake_schedule(
@@ -624,6 +627,7 @@ def test_the_morning_plan_puts_what_is_due_into_free_time_or_moves_it_and_undo_r
             slot(ref=desk["key"], move_to=today, reason="No."),
             slot(ref=later["key"], start="14:00", reason="No."),
             slot(ref="SLT-999", start="15:00", reason="No."),
+            slot(ref=haircut["key"], start="16:00", reason="No."),
         ]
     )
     assert c.post("/api/agents/plan/run").json() == {"proposed": 4, "applied": 0}
@@ -635,7 +639,7 @@ def test_the_morning_plan_puts_what_is_due_into_free_time_or_moves_it_and_undo_r
     assert "- 10:00 to 12:00 Chores" in sent
     assert f"- {rent['key']} priority 1, 2 days overdue, 45 minutes, project none: Pay rent" in sent
     assert f"- {plumber['key']} priority 0, due today, no duration" in sent
-    for other in (plants, stretch, later):
+    for other in (plants, stretch, later, haircut, dentist):
         assert other["key"] not in sent
 
     pending = [p for p in _changes(c, "pending") if p["origin"] == "plan"]

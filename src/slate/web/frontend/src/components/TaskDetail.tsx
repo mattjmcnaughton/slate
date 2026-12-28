@@ -23,11 +23,14 @@ import { TaskRow } from "./TaskRow";
 import { Waiting } from "./Waiting";
 import {
   Dot,
+  IconAppointment,
   IconAssign,
   IconBack,
   IconCalendar,
   IconClose,
   IconFlame,
+  IconPeople,
+  IconPin,
   IconRepeat,
   IconTrash,
   IconTriage,
@@ -409,7 +412,129 @@ function Properties({ task }: { task: Task }) {
           )}
         </button>
       </PropRow>
+      <PropRow label="Appointment">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={task.appointment}
+          title="At a fixed time, somewhere, often with other people. Planning never moves it, and it shows on your calendar."
+          onClick={() => patch.mutate({ id: task.id, patch: { appointment: !task.appointment } })}
+          className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-ui hover:bg-hover"
+        >
+          <IconAppointment size={14} className={task.appointment ? "text-plum" : "text-ink3"} />
+          {task.appointment ? (
+            <span className="text-ink">Appointment{task.due_time ? "" : ": give it a time"}</span>
+          ) : (
+            <span className="text-ink3">Not an appointment</span>
+          )}
+        </button>
+      </PropRow>
+      {task.appointment && (
+        <>
+          <PropRow label="Place">
+            <TextField
+              label="Place"
+              icon={<IconPin size={14} className="text-ink3" />}
+              value={task.location}
+              empty="Add a place"
+              placeholder="Supercuts, 210 Main St"
+              onSave={(location) => patch.mutate({ id: task.id, patch: { location } })}
+            />
+          </PropRow>
+          <PropRow label="With">
+            <TextField
+              label="With"
+              icon={<IconPeople size={14} className="text-ink3" />}
+              value={task.people.join(", ")}
+              empty="Add people"
+              placeholder="Sam, Jo"
+              shown={
+                task.people.length
+                  ? task.people.map((name) => (
+                      <span key={name} className="chip">
+                        {name}
+                      </span>
+                    ))
+                  : undefined
+              }
+              onSave={(text) =>
+                patch.mutate({
+                  id: task.id,
+                  patch: {
+                    people: text
+                      .split(",")
+                      .map((n) => n.trim())
+                      .filter(Boolean),
+                  },
+                })
+              }
+            />
+          </PropRow>
+        </>
+      )}
     </div>
+  );
+}
+
+/** A line of text shown as a button, edited in place: Enter or leaving saves, Escape drops. */
+function TextField({
+  label,
+  icon,
+  value,
+  empty,
+  placeholder,
+  shown,
+  onSave,
+}: {
+  label: string;
+  icon: React.ReactNode;
+  value: string;
+  empty: string;
+  placeholder: string;
+  shown?: React.ReactNode;
+  onSave: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const save = () => {
+    if (draft !== null && draft.trim() !== value) onSave(draft.trim());
+    setDraft(null);
+  };
+  if (draft !== null) {
+    return (
+      <input
+        // biome-ignore lint/a11y/noAutofocus: opened by a click to type
+        autoFocus
+        aria-label={label}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        placeholder={placeholder}
+        onBlur={save}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") save();
+          else if (e.key === "Escape") {
+            e.stopPropagation();
+            setDraft(null);
+          }
+        }}
+        className="h-7 w-full rounded-md bg-hover px-2 text-ui outline-none"
+      />
+    );
+  }
+  return (
+    <button
+      type="button"
+      aria-label={`Edit ${label.toLowerCase()}`}
+      onClick={() => setDraft(value)}
+      className="inline-flex min-h-7 max-w-full flex-wrap items-center gap-1.5 rounded-md px-2 text-left text-ui hover:bg-hover"
+    >
+      {icon}
+      {shown ??
+        (value ? (
+          <span className="text-ink">{value}</span>
+        ) : (
+          <span className="text-ink3">{empty}</span>
+        ))}
+    </button>
   );
 }
 

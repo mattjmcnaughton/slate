@@ -146,6 +146,9 @@ def task_row(task: Task, numbers: dict[UUID, int] | None = None) -> t.TaskRow:
         title=task.title,
         needs_triage=task.needs_triage,
         habit=task.habit,
+        appointment=task.appointment,
+        location=task.location or None,
+        people=list(task.people),
         status=task.status,
         priority=task.priority,
         project_id=task.project_id,
@@ -308,6 +311,7 @@ async def find_tasks(svc: TaskService, a: t.FindTasks) -> t.TaskList:
             label_id=a.label_id,
             needs_triage=a.needs_triage,
             habit=a.habit,
+            appointment=a.appointment,
             inbox=a.inbox,
             statuses=tuple(a.status),
             due_before=a.due_before,
@@ -477,6 +481,9 @@ async def _save_one(svc: TaskService, f: t.TaskFields) -> Task:
                 title=(f.title or "").strip(),
                 description=f.description or "",
                 habit=bool(f.habit),
+                appointment=bool(f.appointment),
+                location=f.location or "",
+                people=list(f.people or []),
                 status=f.status or TaskStatus.TODO,
                 priority=f.priority or 0,
                 project_id=f.project_id,
@@ -496,6 +503,9 @@ async def _save_one(svc: TaskService, f: t.TaskFields) -> Task:
         "description",
         "needs_triage",
         "habit",
+        "appointment",
+        "location",
+        "people",
         "status",
         "priority",
         "project_id",
@@ -503,9 +513,12 @@ async def _save_one(svc: TaskService, f: t.TaskFields) -> Task:
         "label_ids",
     )
     changes: dict[str, Any] = {k: getattr(f, k) for k in simple if k in sent}
-    if "label_ids" in changes:
-        changes["label_ids"] = list(changes["label_ids"] or [])
-    for flag in ("needs_triage", "habit"):
+    for many in ("label_ids", "people"):
+        if many in changes:
+            changes[many] = list(changes[many] or [])
+    if "location" in changes:
+        changes["location"] = changes["location"] or ""
+    for flag in ("needs_triage", "habit", "appointment"):
         if changes.get(flag, False) is None:
             del changes[flag]
     if f.parent or f.clear_parent:
@@ -544,7 +557,8 @@ async def _drafts_save_tasks(svc: TaskService, a: t.SaveTasks) -> list[Draft]:
     out: list[Draft] = []
     for f in a.tasks:
         if f.ref is None:
-            summary = f"New {'habit' if f.habit else 'task'}: {f.title}"
+            kind = "appointment" if f.appointment else "habit" if f.habit else "task"
+            summary = f"New {kind}: {f.title}"
         else:
             summary = f"Update {f.ref}: {f.title or (await svc.get(f.ref)).title}"
         out.append((summary, t.SaveTasks(tasks=[f])))
@@ -1413,7 +1427,18 @@ def _key(task: Task) -> str:
 def _old_fields(task: Task, f: t.TaskFields, parent: str | None) -> t.TaskFields:
     """The fields that put ``task`` back after the update ``f``."""
     sent = f.model_fields_set
-    simple = ("title", "description", "needs_triage", "habit", "status", "priority", "label_ids")
+    simple = (
+        "title",
+        "description",
+        "needs_triage",
+        "habit",
+        "appointment",
+        "location",
+        "people",
+        "status",
+        "priority",
+        "label_ids",
+    )
     old: dict[str, Any] = {k: getattr(task, k) for k in simple if k in sent}
     if sent & {"project_id", "area_id"}:  # a project replaces the area, so both go back
         old |= {"project_id": task.project_id, "area_id": task.area_id}
@@ -1428,7 +1453,8 @@ def _old_fields(task: Task, f: t.TaskFields, parent: str | None) -> t.TaskFields
             if task.due_date
             else {"clear_due": True}
         )
-    if "duration_minutes" in sent:
+    # Marking a timed item an appointment can give it a length, which goes back too.
+    if "duration_minutes" in sent or (f.appointment and not task.appointment):
         old["duration_minutes"] = task.duration_minutes or 0
     if "assignee" in sent:
         old["assignee"] = assignee_ref(task) or "none"
@@ -1469,6 +1495,9 @@ async def _changes(svc: TaskService, old: Task, f: t.TaskFields, new: t.TaskRow)
         ("repeat", was.repeat, new.repeat),
         ("triage", yes[was.needs_triage], yes[new.needs_triage]),
         ("habit", yes[was.habit], yes[new.habit]),
+        ("appointment", yes[was.appointment], yes[new.appointment]),
+        ("place", was.location, new.location),
+        ("people", ", ".join(was.people) or None, ", ".join(new.people) or None),
     ]
     if was.project_id != new.project_id:
         ids = [[x] if x else [] for x in (was.project_id, new.project_id)]

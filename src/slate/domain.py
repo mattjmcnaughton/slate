@@ -117,6 +117,12 @@ class Task:
     # Repeats to build a routine: missed runs lapse instead of staying overdue,
     # and done runs build a streak.
     habit: bool = False
+    # Happens at a fixed time, somewhere, often with other people, such as a haircut:
+    # a block on the calendar that planning never moves. ``location`` and ``people``
+    # (plain names, never invited) describe it; it is checked off afterward like any task.
+    appointment: bool = False
+    location: str = ""
+    people: list[str] = field(default_factory=list)
     status: TaskStatus = TaskStatus.TODO
     priority: int = 0
     project_id: UUID | None = None
@@ -474,6 +480,7 @@ class TaskFilter:
     label_id: UUID | None = None
     needs_triage: bool | None = None
     habit: bool | None = None
+    appointment: bool | None = None
     due_before: date | None = None  # inclusive
     due_after: date | None = None  # inclusive
     ids: tuple[UUID, ...] | None = None  # only these tasks

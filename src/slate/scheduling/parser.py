@@ -3,8 +3,8 @@
 ``parse_schedule`` reads a whole string as one schedule phrase with the grammar
 in ``grammar.py``. ``parse_quick_add`` finds the tokens in a line of free text:
 
-1. Sigils: ``#project``, ``@label``, ``p1``..``p4``, ``/status``, and a
-   duration: "for 45m", "for 1h30m", "for 1.5 hours".
+1. Sigils: ``#project``, ``@label``, ``p1``..``p4``, ``/status``, ``/appt``
+   for an appointment, and a duration: "for 45m", "for 1h30m", "for 1.5 hours".
 2. Schedule phrases anywhere in what is left. A phrase that could be ordinary
    title text ("sun", "12/3", "weekly") only counts at the end of the line.
    When several phrases qualify, the one at the end of the line wins, then one
@@ -58,6 +58,7 @@ STATUS_WORDS = {
     "canceled": "canceled",
     "cancelled": "canceled",
 }
+APPOINTMENT_WORDS = ("appt", "appointment")
 
 # A sigil stands alone: after whitespace, and before whitespace or closing
 # punctuation, so "a@b.com", "C#", and "/usr/bin" are left alone.
@@ -210,6 +211,7 @@ class _Fields:
     priority: int | None = None
     status: str | None = None
     duration_minutes: int | None = None
+    appointment: bool = False
     tokens: list[Token] = field(default_factory=list)
 
 
@@ -258,6 +260,9 @@ def _read_sigils(text: str, ctx: ParseContext) -> _Fields:
                     fields.unknown_labels.append(name)
                 unresolved = True
             token_kind = TokenKind.LABEL
+        elif kind == "status" and name.lower() in APPOINTMENT_WORDS:
+            fields.appointment = True
+            token_kind = TokenKind.APPOINTMENT
         elif kind == "status":
             status = STATUS_WORDS.get(name.lower())
             if status is None:
@@ -392,5 +397,6 @@ def parse_quick_add(text: str, ctx: ParseContext) -> QuickAddResult:
         priority=fields.priority,
         status=fields.status,
         duration_minutes=fields.duration_minutes,
+        appointment=fields.appointment,
         tokens=tuple(tokens),
     )

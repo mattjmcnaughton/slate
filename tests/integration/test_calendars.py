@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -565,3 +566,104 @@ def test_an_event_an_agent_moved_or_added_goes_back_with_undo(client, fake):
     assert fail(client, key, "review_pending_change", args).startswith("owner_only")
     assert client.post(f"/api/pending-changes/{added}/undo").json()["status"] == "undone"
     assert "Lunch with Sam" not in titles()
+
+
+def test_an_appointment_is_busy_and_syncs_its_place_and_people_and_stays_once_done(client, fake):
+    _sync_on(client)
+    cal = _slate_cal(fake)
+    key = _key(client, "mcp")
+    tz = ZoneInfo("America/New_York")
+    day = {"start": "2026-11-23", "end": "2026-11-23"}
+    body = {
+        "title": "Haircut",
+        "appointment": True,
+        "due_date": "2026-11-23",
+        "due_time": "15:00",
+        "location": " Supercuts,  Main St ",
+        "people": ["Sam", " Sam ", "Jo", ""],
+    }
+    appt = client.post("/api/tasks", json=body).json()
+    # A time and no length: an hour, so it is a block that free/busy counts.
+    assert (appt["duration_minutes"], appt["location"], appt["people"]) == (
+        60,
+        "Supercuts, Main St",
+        ["Sam", "Jo"],
+    )
+    busy = call(client, key, "get_free_busy", day)["days"][0]["busy"]
+    assert any(b["start"] <= "15:00:00" and b["end"] >= "16:00:00" for b in busy)
+
+    def event() -> ics.Occurrence:
+        lo, hi = datetime(2026, 11, 22, tzinfo=UTC), datetime(2026, 11, 26, tzinfo=UTC)
+        [occ] = ics.occurrences(cal.objects[name][1], lo, hi, tz)
+        return occ
+
+    _sync(client)
+    name = f"slate-{appt['id']}.ics"
+    assert (event().start, event().location, event().description) == (
+        datetime(2026, 11, 23, 15, 0, tzinfo=tz),
+        "Supercuts, Main St",
+        "With Sam, Jo\n\nFrom Slate",
+    )
+    client.patch(f"/api/tasks/{appt['id']}", json={"people": ["Sam"]})
+    _sync(client)
+    assert event().description == "With Sam\n\nFrom Slate"
+
+    # A new place set on Fastmail comes back; nobody's name is read from it.
+    clock = client.app.state.container.clock
+    clock.advance(minutes=5)
+    start = datetime(2026, 11, 23, 20, 0, tzinfo=UTC)
+    edited = ics.edit_event(
+        cal.objects[name][1],
+        "Haircut",
+        start,
+        start + timedelta(hours=1),
+        clock.now() + timedelta(minutes=1),
+        location="Supercuts, Elm St",
+    )
+    cal.put(name, edited)
+    _sync(client)
+    item = client.get(f"/api/tasks/{appt['id']}").json()
+    assert (item["location"], item["people"], item["due_time"]) == (
+        "Supercuts, Elm St",
+        ["Sam"],
+        "15:00:00",
+    )
+
+    # Checked off afterward, it still happened; canceled, it goes.
+    client.post(f"/api/tasks/{appt['id']}/complete")
+    _sync(client)
+    assert event().location == "Supercuts, Elm St"
+    client.patch(f"/api/tasks/{appt['id']}", json={"status": "canceled"})
+    _sync(client)
+    assert name not in cal.objects
+
+
+def test_an_agent_marks_an_appointment_through_review_and_undo_puts_it_back(client):
+    key = _key(client, "mcp")
+    _set(client, mode="apply")
+    task = client.post(
+        "/api/tasks", json={"title": "Dentist", "due_date": "2026-11-23", "due_time": "09:00"}
+    ).json()
+    mark = {"ref": task["key"], "appointment": True, "location": "Elm Dental", "people": ["Dr. Q"]}
+    done = call(client, key, "save_tasks", {"tasks": [mark]})
+    [row] = done["tasks"]
+    assert (row["appointment"], row["location"]["untrusted"], row["people"]) == (
+        True,
+        "Elm Dental",
+        [{"untrusted": "Dr. Q"}],
+    )
+    [change] = client.get("/api/pending-changes", params={"status": "applied"}).json()
+    assert {"field": "place", "from": None, "to": "Elm Dental"} in change["changes"]
+    assert {"field": "minutes", "from": None, "to": "60"} in change["changes"]
+    assert client.post(f"/api/pending-changes/{change['id']}/undo").json()["status"] == "undone"
+    back = client.get(f"/api/tasks/{task['id']}").json()
+    assert (back["appointment"], back["location"], back["people"], back["duration_minutes"]) == (
+        False,
+        "",
+        [],
+        None,
+    )
+    # Over MCP, find_tasks lists only appointments when asked.
+    call(client, key, "save_tasks", {"tasks": [mark]})
+    found = call(client, key, "find_tasks", {"appointment": True})["tasks"]
+    assert [t["key"] for t in found] == [task["key"]]

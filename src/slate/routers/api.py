@@ -520,6 +520,7 @@ async def list_tasks(
     label_id: UUID | None = None,
     needs_triage: Annotated[bool | None, Query(description="Only the Triage queue")] = None,
     habit: bool | None = None,
+    appointment: bool | None = None,
     due_before: date | None = None,
     due_after: date | None = None,
     has_due: bool | None = None,
@@ -554,6 +555,7 @@ async def list_tasks(
         label_id=label_id,
         needs_triage=needs_triage,
         habit=habit,
+        appointment=appointment,
         due_before=due_before,
         due_after=due_after,
         has_due=has_due,
@@ -653,6 +655,7 @@ async def quick_add(body: QuickAddIn, svc: ServiceDep) -> TaskOut:
         due_time=r.due.time if r.due else None,
         duration_minutes=r.duration_minutes,
         recurrence=r.recurrence,
+        appointment=r.appointment,
     )
     if body.id is not None:
         task.id = body.id
@@ -927,6 +930,7 @@ async def parse(body: ParseIn, svc: ServiceDep) -> ParseOut:
         unknown_labels=list(r.unknown_labels),
         priority=r.priority,
         status=r.status,
+        appointment=r.appointment,
         tokens=[
             TokenOut(
                 kind=str(t.kind), start=t.start, end=t.end, text=t.text, unresolved=t.unresolved

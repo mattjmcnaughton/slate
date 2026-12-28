@@ -30,6 +30,13 @@ quick add). Product scope: https://ampcode.com/artifacts/personal-task-manager-v
     `/inbox` and `/notes` land there) until it is marked triaged.
   - `habit`: a routine. A repeating habit's missed runs lapse instead of staying
     overdue, and done runs build a streak.
+  - `appointment`: happens at a fixed time, somewhere, often with other people, such
+    as a haircut. `location` is where, and `people` lists who, as plain names (never
+    invited or emailed). Given a time and no duration it gets 60 minutes, so it is
+    always a block: free/busy counts it busy, it syncs to the Slate calendar, and
+    neither the morning plan, the Triage agent, nor the calendar's Plan moves it.
+    It is checked off afterward like any task; a price goes in the description.
+    Quick add marks one with `/appt`.
 - **Label**: name and color.
 
 Everything is meant to be done: there are no reference notes and no custom item

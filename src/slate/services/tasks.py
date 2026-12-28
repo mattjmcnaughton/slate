@@ -150,11 +150,17 @@ def streak_of(activity: list[Activity]) -> tuple[int, int]:
     return current, best
 
 
+# How long an appointment given a time but no length takes.
+APPOINTMENT_MINUTES = 60
+
 TRACKED = (
     "title",
     "description",
     "needs_triage",
     "habit",
+    "appointment",
+    "location",
+    "people",
     "status",
     "priority",
     "project_id",
@@ -253,6 +259,16 @@ class TaskService:
         if t.priority not in (0, 1, 2, 3, 4):
             raise ValidationError("Priority must be 0-4")
         await self._validate_assignee(t)
+        t.location = " ".join(t.location.split())
+        if len(t.location) > 300:
+            raise ValidationError("A place is at most 300 characters")
+        names = [" ".join(n.split()) for n in t.people]
+        t.people = list(dict.fromkeys(n for n in names if n))
+        if len(t.people) > 20 or any(len(n) > 100 for n in t.people):
+            raise ValidationError("Up to 20 people, each name at most 100 characters")
+        if t.appointment and t.due_time is not None and t.duration_minutes is None:
+            # An appointment at a time is always a block, so free/busy counts it.
+            t.duration_minutes = APPOINTMENT_MINUTES
         if t.duration_minutes is not None and not 1 <= t.duration_minutes <= MAX_DURATION:
             raise ValidationError("Duration must be 1 to 1440 minutes")
         if t.project_id is not None:

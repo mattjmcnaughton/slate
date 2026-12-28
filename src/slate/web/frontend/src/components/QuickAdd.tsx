@@ -8,6 +8,7 @@ import { buildSpans } from "../lib/tokens";
 import { useUI } from "../stores/ui";
 import {
   Dot,
+  IconAppointment,
   IconPlus,
   IconRepeat,
   PriorityIcon,
@@ -255,6 +256,14 @@ function Preview({
       <span key="pri" className="chip">
         <PriorityIcon priority={data.priority} size={12} />
         {priorityLabel(data.priority)}
+      </span>,
+    );
+  }
+  if (data.appointment) {
+    items.push(
+      <span key="appt" className="chip">
+        <IconAppointment size={12} className="text-plum" />
+        Appointment
       </span>,
     );
   }

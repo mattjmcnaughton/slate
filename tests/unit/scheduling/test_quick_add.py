@@ -449,3 +449,22 @@ def test_empty_line() -> None:
 def test_for_a_length_sets_the_duration(line: str, title: str, minutes: int | None) -> None:
     result = parse_quick_add(line, ctx("sat"))
     assert (result.title, result.duration_minutes) == (title, minutes)
+
+
+def test_appt_marks_an_appointment_and_keeps_its_time():
+    r = parse_quick_add("Haircut fri 3pm /appt for 45m", ctx())
+    assert (r.title, r.appointment, r.due, r.duration_minutes) == (
+        "Haircut",
+        True,
+        due("2026-11-27", "15:00"),
+        45,
+    )
+    assert Token(TokenKind.APPOINTMENT, 16, 21, "/appt") in r.tokens
+    assert parse_quick_add("Dentist /Appointment", ctx()).appointment
+    # Not a status, and only standing alone.
+    plain = parse_quick_add("Read /apptly and a/appt", ctx())
+    assert (plain.appointment, plain.status, plain.title) == (
+        False,
+        None,
+        "Read /apptly and a/appt",
+    )

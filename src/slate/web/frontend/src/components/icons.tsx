@@ -248,6 +248,24 @@ export const IconFlame = (p: IconProps) => (
     d="M8 14c2.4 0 4.2-1.7 4.2-4 0-1.8-1-3-2-4.2-.3 1-.8 1.6-1.5 2C8.9 6 8.3 3.8 6.6 2.5c.1 1.8-.7 3-1.6 4.1-.7.9-1.2 2-1.2 3.4 0 2.3 1.8 4 4.2 4z"
   />
 );
+/** An appointment: a fixed time on a calendar page. */
+export const IconAppointment = (p: IconProps) => (
+  <Icon {...p} d="M2.5 4h11v9.5h-11zM2.5 7h11M5.5 2.5v3M10.5 2.5v3M6 10.2l1.4 1.3L10 9" />
+);
+/** Where an appointment is. */
+export const IconPin = (p: IconProps) => (
+  <Icon
+    {...p}
+    d="M8 14s4.5-4.2 4.5-7.6a4.5 4.5 0 0 0-9 0C3.5 9.8 8 14 8 14zM8 8.1a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2z"
+  />
+);
+/** Who an appointment is with. */
+export const IconPeople = (p: IconProps) => (
+  <Icon
+    {...p}
+    d="M6 7.4a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM2 13.5c.4-2.2 2-3.6 4-3.6s3.6 1.4 4 3.6M10.6 7.2a2 2 0 1 0-.4-3.9M11.4 9.9c1.3.4 2.3 1.6 2.6 3.6"
+  />
+);
 export const IconReview = (p: IconProps) => (
   <Icon {...p} d="M2.5 4h8M2.5 8h4.5M2.5 12h4.5M9.5 10.2l1.7 1.7 3-3.4" />
 );

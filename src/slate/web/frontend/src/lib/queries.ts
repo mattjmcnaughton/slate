@@ -330,8 +330,9 @@ const DATES = [
 export function invalidateAfterPatch(qc: QueryClient, id: string, patch: TaskPatch) {
   qc.invalidateQueries({ queryKey: qk.activity(id) });
   const moved = MEMBERSHIP.some((f) => f in patch);
-  // A habit's missed runs lapse on the next read, which can move its date.
-  const dated = DATES.some((f) => f in patch) || "habit" in patch;
+  // A habit's missed runs lapse on the next read, which can move its date, and an
+  // appointment at a time gets a length, which makes it a block on the calendar.
+  const dated = DATES.some((f) => f in patch) || "habit" in patch || "appointment" in patch;
   if (moved || dated) {
     qc.invalidateQueries({ queryKey: ["tasks"] });
     qc.invalidateQueries({ queryKey: ["agenda"] });
@@ -360,6 +361,9 @@ const OPTIMISTIC_FIELDS = [
   "duration_minutes",
   "needs_triage",
   "habit",
+  "appointment",
+  "location",
+  "people",
 ] as const;
 
 // --- writes -----------------------------------------------------------------------------

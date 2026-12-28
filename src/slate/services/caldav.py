@@ -260,6 +260,8 @@ class CalDAVProvider:
                     all_day=occ.all_day,
                     repeating=occ.repeating,
                     modified=occ.modified,
+                    location=occ.location,
+                    note=occ.description,
                 )
                 for occ in found
             ]
@@ -273,8 +275,9 @@ class CalDAVProvider:
         start: datetime | date,
         end: datetime | date,
         note: str = "",
+        location: str = "",
     ) -> None:
-        text = ics.new_event(uid, title, start, end, self.now, description=note)
+        text = ics.new_event(uid, title, start, end, self.now, description=note, location=location)
         await self.client.put(f"{calendar_url}{uid}.ics", text, None)
 
     async def update_event(
@@ -284,13 +287,17 @@ class CalDAVProvider:
         title: str,
         start: datetime | date,
         end: datetime | date,
+        location: str | None = None,
+        note: str | None = None,
     ) -> None:
         current = await self.client.get(href)
         if etag and current.etag and current.etag != etag:
             raise CalendarConflictError
         if ics.is_repeating(current.ics):
             raise CalendarError("Change repeating events in their own calendar app.", 422)
-        text = ics.edit_event(current.ics, title, start, end, self.now)
+        text = ics.edit_event(
+            current.ics, title, start, end, self.now, location=location, description=note
+        )
         await self.client.put(href, text, current.etag or etag)
 
     async def delete_event(self, href: str, etag: str | None) -> None:
