@@ -26,9 +26,14 @@ from slate.services.push import NullPushSender, PushSender, make_sender
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+    from uuid import UUID
 
     from slate.config import Settings
     from slate.repositories.base import UnitOfWorkFactory
+
+
+async def _no_refresh(_: UUID) -> None:
+    return None
 
 
 @dataclass
@@ -61,6 +66,8 @@ class Container:
     # tool call), so reminders, the calendar, and background agents hear of it. The app
     # sets it; it does nothing in tests that build no app.
     on_write: Callable[[], None] = field(default=lambda: None, repr=False)
+    # Reloads one workspace's background-agent schedule; the app sets it.
+    refresh_background: Callable[[UUID], Awaitable[None]] = field(default=_no_refresh, repr=False)
     # Run in order at startup (migrations, seeding); each gets the container.
     startup: list[Callable[[Container], Awaitable[None]]] = field(default_factory=list)
     shutdown: list[Callable[[], Awaitable[None]]] = field(default_factory=list)

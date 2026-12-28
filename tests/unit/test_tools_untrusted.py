@@ -14,10 +14,20 @@ SAFE = {
     ("TaskRow", "kind"),
     ("TaskDetail", "kind"),
     ("ItemTypeRow", "key"),
-    (
-        "Overview",
-        "how_i_work",
-    ),  # the owner's AGENT.md; agents cannot write it  # slugs matching dtos.KIND_KEY
+    # The owner's AGENT.md; an agent's rewrite always waits for the owner to apply it.
+    ("Overview", "how_i_work"),
+    ("CommentRow", "by"),  # agent:<uuid>, "agent", or a background agent's key
+    ("ActivityRow", "kind"),
+    ("ActivityRow", "created_at"),
+    ("RecurrenceRow", "rrule"),  # written by Slate's parser, never typed in
+    ("TaskDetail", "timezone"),
+    ("PendingRow", "created_at"),
+    # Slate's own constants (services/background.AGENTS) and a timestamp.
+    ("BackgroundAgentRow", "key"),
+    ("BackgroundAgentRow", "name"),
+    ("BackgroundAgentRow", "does"),
+    ("BackgroundAgentRow", "runs"),
+    ("BackgroundAgentRow", "last_run_at"),
     ("TaskRow", "parent_key"),
     ("TaskRow", "assignee"),  # agent:<uuid> or user:<uuid>
     ("TaskDetail", "assignee"),
