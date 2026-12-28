@@ -259,6 +259,20 @@ export const IconUndo = (p: IconProps) => (
   <Icon {...p} d="M5.5 3L3 5.5 5.5 8M3 5.5h6.5a3.5 3.5 0 0 1 0 7H6" />
 );
 /** Show or hide the agent column. */
+/** Earlier conversations: a clock with a hand turned back. */
+export const IconHistory = (p: IconProps) => (
+  <Icon {...p} d="M2.8 8a5.2 5.2 0 1 0 1.6-3.7M2.5 2.5v2.3h2.3M8 5.2V8l1.9 1.2" />
+);
+export const IconArchive = (p: IconProps) => (
+  <Icon {...p} d="M2.5 3.5h11v2.5h-11zM3.5 6v6.5h9V6M6.5 8.5h3" />
+);
+/** Fill the window, and return to the side. */
+export const IconExpand = (p: IconProps) => (
+  <Icon {...p} d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" />
+);
+export const IconShrink = (p: IconProps) => (
+  <Icon {...p} d="M13 7H9V3M9 7l4.5-4.5M3 9h4v4M7 9l-4.5 4.5" />
+);
 export const IconColumns = (p: IconProps) => <Icon {...p} d="M2.5 3.5h11v9h-11zM7 3.5v9" />;
 /** A person: assignee. */
 export const IconAssign = (p: IconProps) => (

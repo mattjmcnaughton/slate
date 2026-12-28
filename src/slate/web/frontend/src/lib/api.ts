@@ -613,6 +613,29 @@ export interface AgentMessage {
   created_at: string | null;
 }
 
+/** One conversation with the assistant in the list: titled from its first words. */
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  last_message_at: string;
+  message_count: number;
+  archived: boolean;
+}
+
+export interface ConversationList {
+  conversations: ConversationSummary[];
+  /** The conversation a new message continues: the newest, if under two hours old. */
+  resume: string | null;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  archived: boolean;
+  messages: AgentMessage[];
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -769,8 +792,10 @@ export const api = {
   agentSettings: () => get<AgentSettings>("/api/agent/settings"),
   patchAgentSettings: (body: Partial<Pick<AgentSettings, "enabled" | "mode" | "instructions">>) =>
     patch<AgentSettings>("/api/agent/settings", body),
-  conversation: () => get<AgentMessage[]>("/api/agent/conversation"),
-  clearConversation: () => del("/api/agent/conversation"),
+  conversations: () => get<ConversationList>("/api/agent/conversations"),
+  conversation: (id: string) => get<Conversation>(`/api/agent/conversations/${id}`),
+  patchConversation: (id: string, body: { title?: string; archived?: boolean }) =>
+    patch<ConversationSummary>(`/api/agent/conversations/${id}`, body),
   pendingChanges: (status: PendingStatus | "all" = "pending") =>
     get<PendingChange[]>(`/api/pending-changes${queryString({ status })}`),
   applyPending: (id: string, input?: Record<string, unknown>) =>

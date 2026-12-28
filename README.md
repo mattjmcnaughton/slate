@@ -15,7 +15,7 @@ Signing in to the hosted app is limited to an allowlist of email addresses. To t
 - **Projects with a list or a board**, grouped into areas, with target dates, progress, subtasks, and comments.
 - **Recurring tasks** with Todoist-style rules such as `every tue` or `every! 3 days`.
 - **Keyboard everywhere**: `C` to add, `J`/`K` to move, `G T` for Today, `Ctrl+K` for the command palette, `?` for every shortcut. Light and dark themes.
-- **An assistant that drafts, you decide.** Ask the sidebar assistant (`Ctrl+J`) to triage, reschedule, or turn a screenshot into tasks. Its writes land as Pending changes you apply or dismiss. AI clients such as Claude Code connect to the same tools over MCP at `/mcp`.
+- **An assistant that drafts, you decide.** Slate, the assistant, sits in a column beside your lists (`Ctrl+J` shows or hides it). Ask it to triage, reschedule, or turn a screenshot into tasks. Its writes land as Pending changes you apply or dismiss. AI clients such as Claude Code connect to the same tools over MCP at `/mcp`.
 
 ## Screenshots
 
@@ -103,7 +103,7 @@ docker run -p 8000:8000 slate
 
 ## Frontend
 
-The React frontend lives in `src/slate/web/frontend/`. Run `just storybook` there to browse every screen, overlay, and component in light and dark themes, including empty and loading states. Storybook runs against an in-browser mock API, so it needs no backend. Its Foundations stories show the design tokens (color, type, spacing, motion), and its Revamp stories are a working prototype of the agent home screen, side panels, item types, and review queue, built on mock data ahead of the backend.
+The React frontend lives in `src/slate/web/frontend/`. Run `just storybook` there to browse every screen, overlay, and component in light and dark themes, including empty and loading states. Storybook runs against an in-browser mock API, so it needs no backend. Its Foundations stories show the design tokens (color, type, spacing, motion), and its Revamp stories show the whole app on mock data: the lists with Slate's column beside them (docked, full window, closed, and the phone sheet), earlier conversations, item types, and the review queue.
 
 ## Architecture
 

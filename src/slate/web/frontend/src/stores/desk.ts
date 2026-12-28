@@ -1,7 +1,8 @@
-// Workspace state that is not server data: whether the agent column is shown, the board
-// toggle, the review cursor, and the conversation as it streams in this session.
+// Workspace state that is not server data: how the agent column sits, which conversation
+// is open, the board toggle, the review cursor, and the conversation as it streams.
 
 import { create } from "zustand";
+import { isPhone } from "../hooks/useMedia";
 import type { AppliedEvent } from "../lib/agentStream";
 
 /** One exchange in the conversation: what the owner sent and the agent's streamed reply. */
@@ -34,8 +35,30 @@ export interface ComposerSeed {
   images?: number;
 }
 
-const BY_HAND = "slate-by-hand";
+const AGENT_CLOSED = "slate-agent-closed";
+const AGENT_FULL = "slate-agent-full";
+const AGENT_WIDTH = "slate-agent-width";
 const SETUP_HIDDEN = "slate-setup-hidden";
+
+/** The agent column's width: what it opens at, and the least it can be dragged to. */
+export const AGENT_WIDTH_DEFAULT = 420;
+export const AGENT_WIDTH_MIN = 340;
+/** The rail and a list worth reading stay beside the column. */
+export const clampAgentWidth = (width: number) =>
+  Math.round(
+    Math.min(
+      Math.max(AGENT_WIDTH_DEFAULT, window.innerWidth - 236 - 480),
+      Math.max(AGENT_WIDTH_MIN, width),
+    ),
+  );
+
+function readWidth(): number {
+  try {
+    return clampAgentWidth(Number(localStorage.getItem(AGENT_WIDTH)) || AGENT_WIDTH_DEFAULT);
+  } catch {
+    return AGENT_WIDTH_DEFAULT;
+  }
+}
 
 function readFlag(key: string): boolean {
   try {
@@ -54,9 +77,33 @@ function writeFlag(key: string, on: boolean) {
 }
 
 interface DeskState {
-  /** The agent column is hidden: the app by hand. Remembered on this device. */
-  byHand: boolean;
-  setByHand: (byHand: boolean) => void;
+  /** The agent column is showing beside the list. Remembered on this device. */
+  agentOpen: boolean;
+  setAgentOpen: (open: boolean) => void;
+  /** Phone: the agent is up as a sheet over the list. It starts down on every launch. */
+  agentSheet: boolean;
+  /** The agent fills the window, with its conversations beside it. Remembered here. */
+  agentFull: boolean;
+  setAgentFull: (full: boolean) => void;
+  /** The column's width in pixels, dragged from its edge. Remembered here. */
+  agentWidth: number;
+  setAgentWidth: (width: number) => void;
+  /** The agent shows its list of conversations instead of one. */
+  agentList: boolean;
+  setAgentList: (list: boolean) => void;
+  /**
+   * The open conversation: undefined until decided (the server says which one resumes),
+   * null for a new one, which exists once its first message is sent.
+   */
+  conversationId: string | null | undefined;
+  /** Open a conversation, or a new one with null. Its messages are read again. */
+  openConversation: (id: string | null) => void;
+  /** Items the agent changed in this conversation, which carry its mark in lists. */
+  touched: string[];
+  /** Marked items you have opened since: the mark is gone. */
+  seen: string[];
+  touch: (ids: string[]) => void;
+  untouch: (id: string) => void;
   /** Home's setup steps are done or hidden. Remembered on this device. */
   setupHidden: boolean;
   setSetupHidden: (hidden: boolean) => void;
@@ -66,7 +113,7 @@ interface DeskState {
   /** The keyboard cursor in the review queue. */
   reviewCursor: number;
   setReviewCursor: (at: number) => void;
-  /** The conversation as edited this session; null until the first send (history shows). */
+  /** The open conversation as edited this session; null until the first send (history shows). */
   live: Exchange[] | null;
   setLive: (fn: (xs: Exchange[] | null) => Exchange[] | null) => void;
   patchExchange: (key: string, fn: (x: Exchange) => Exchange) => void;
@@ -76,11 +123,45 @@ interface DeskState {
 }
 
 export const useDesk = create<DeskState>((set) => ({
-  byHand: readFlag(BY_HAND),
-  setByHand: (byHand) => {
-    writeFlag(BY_HAND, byHand);
-    set({ byHand });
+  agentOpen: !readFlag(AGENT_CLOSED),
+  setAgentOpen: (agentOpen) => {
+    writeFlag(AGENT_CLOSED, !agentOpen);
+    set({ agentOpen });
   },
+  agentSheet: false,
+  agentFull: readFlag(AGENT_FULL),
+  setAgentFull: (agentFull) => {
+    writeFlag(AGENT_FULL, agentFull);
+    set({ agentFull });
+  },
+  agentWidth: readWidth(),
+  setAgentWidth: (width) => {
+    const agentWidth = clampAgentWidth(width);
+    try {
+      localStorage.setItem(AGENT_WIDTH, String(agentWidth));
+    } catch {
+      // Private mode: keep it for the session.
+    }
+    set({ agentWidth });
+  },
+  agentList: false,
+  setAgentList: (agentList) => set({ agentList }),
+  conversationId: undefined,
+  openConversation: (id) =>
+    set({ conversationId: id, live: id === null ? [] : null, touched: [], agentList: false }),
+  touched: [],
+  seen: [],
+  touch: (ids) =>
+    set((s) => ({
+      touched: [...new Set([...s.touched, ...ids])],
+      seen: s.seen.filter((id) => !ids.includes(id)),
+    })),
+  untouch: (id) =>
+    set((s) =>
+      s.seen.includes(id)
+        ? s
+        : { touched: s.touched.filter((x) => x !== id), seen: [...s.seen, id] },
+    ),
   setupHidden: readFlag(SETUP_HIDDEN),
   setSetupHidden: (setupHidden) => {
     writeFlag(SETUP_HIDDEN, setupHidden);
@@ -93,7 +174,17 @@ export const useDesk = create<DeskState>((set) => ({
   live: null,
   setLive: (fn) => set((s) => ({ live: fn(s.live) })),
   patchExchange: (key, fn) =>
-    set((s) => ({ live: (s.live ?? []).map((x) => (x.key === key ? fn(x) : x)) })),
+    // A reply that ends after its conversation was left has nothing to update.
+    set((s) => (s.live ? { live: s.live.map((x) => (x.key === key ? fn(x) : x)) } : s)),
   composerSeed: null,
   editingRules: false,
 }));
+
+/** Show or hide the agent where it lives on this screen: the column, or a phone's sheet. */
+export function showAgent(open = true) {
+  if (isPhone()) useDesk.setState({ agentSheet: open });
+  else useDesk.getState().setAgentOpen(open);
+}
+
+export const agentShowing = () =>
+  isPhone() ? useDesk.getState().agentSheet : useDesk.getState().agentOpen;

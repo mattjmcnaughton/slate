@@ -21,6 +21,8 @@ export interface SendInput {
   content: string;
   images: File[];
   screen?: string;
+  /** The conversation to continue, or a new id to start one under. */
+  conversationId?: string;
 }
 
 function toEvent(name: string, data: Record<string, unknown>): AgentEvent | null {
@@ -73,6 +75,7 @@ export async function sendMessage(
   const form = new FormData();
   form.append("content", input.content);
   if (input.screen) form.append("screen", input.screen);
+  if (input.conversationId) form.append("conversation_id", input.conversationId);
   for (const f of input.images) form.append("images", f);
   const res = await fetch("/api/agent/messages", {
     method: "POST",

@@ -8,6 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useUI } from "../stores/ui";
+import { useDesk } from "../stores/desk";
 import {
   type Agenda,
   type AgentRun,
@@ -56,7 +57,8 @@ export const qk = {
   agentSettings: ["agent-settings"] as const,
   pending: ["pending-changes"] as const,
   trash: ["trash"] as const,
-  conversation: ["conversation"] as const,
+  conversations: ["conversations"] as const,
+  conversation: (id: string) => ["conversation", id] as const,
   calendarAccounts: ["calendar-accounts"] as const,
   calendarSync: ["calendar-sync"] as const,
   agendaRange: (start: string, end: string) => ["agenda", "range", start, end] as const,
@@ -1040,6 +1042,13 @@ export function usePendingActions() {
       onSuccess: (p) => {
         settle(p);
         refreshAfterAgent(qc);
+        // What Slate drafted in the conversation is marked in the lists once you apply it,
+        // the same as when it applies a change itself.
+        if (p.origin === "agent") {
+          const made = (p.result?.tasks as { id?: unknown }[] | undefined) ?? [];
+          const ids = [p.task_id, ...made.map((t) => t.id)].filter(Boolean).map(String);
+          useDesk.getState().touch(ids);
+        }
       },
     }),
     dismiss: useMutation({

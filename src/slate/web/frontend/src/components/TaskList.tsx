@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import type { Task } from "../lib/api";
-import { useLookups, useToday, useTypeOf } from "../lib/queries";
+import { useLookups, usePendingChanges, useToday, useTypeOf } from "../lib/queries";
+import { useDesk } from "../stores/desk";
 import { type PageContext, useUI } from "../stores/ui";
 import type { ItemType } from "./ItemType";
 import { TaskRow, useVisibleIds } from "./TaskRow";
@@ -14,6 +15,29 @@ export interface Group {
   extra?: React.ReactNode;
   hideDue?: boolean;
   tone?: "red";
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Items an agent changed that you have not opened since: what the chat agent changed in
+ * the open conversation, and what a background agent applied on its own in the last day.
+ */
+function useAgentMarks(): Set<string> {
+  const touched = useDesk((s) => s.touched);
+  const seen = useDesk((s) => s.seen);
+  const pending = usePendingChanges().data;
+  const recent = (pending ?? [])
+    .filter(
+      (p) =>
+        p.auto_applied &&
+        p.status === "applied" &&
+        p.task_id &&
+        p.resolved_at &&
+        Date.now() - new Date(p.resolved_at).getTime() < DAY_MS,
+    )
+    .map((p) => p.task_id as string);
+  return new Set([...touched, ...recent].filter((id) => !seen.includes(id)));
 }
 
 /** Grouped one-line task rows; registers the rows for j/k in display order. */
@@ -35,6 +59,7 @@ export function TaskGroups({
   const today = useToday();
   const typeOfTask = useTypeOf();
   const lookupType = typeOf ?? typeOfTask;
+  const marks = useAgentMarks();
   useVisibleIds(groups.flatMap((g) => g.tasks.map((t) => t.id)));
   const nonEmpty = groups.filter((g) => g.tasks.length || g.extra);
   if (!nonEmpty.length && empty) return <>{empty}</>;
@@ -67,6 +92,7 @@ export function TaskGroups({
                 hideDue={g.hideDue && !t.due_time}
                 type={lookupType(t)}
                 compact={compact}
+                agentMark={marks.has(t.id)}
               />
             ))}
             {g.extra}

@@ -4,8 +4,9 @@ import { useTaskActions } from "../lib/actions";
 import { type Binding, createDispatcher } from "../lib/keys";
 import { useGo } from "../lib/nav";
 import { findTask } from "../lib/queries";
-import { useDesk } from "../stores/desk";
+import { agentShowing, showAgent, useDesk } from "../stores/desk";
 import { type MenuKind, anyLayerOpen, targetIds, useUI } from "../stores/ui";
+import { composer } from "./Composer";
 import { Keys } from "./Overlays";
 
 /**
@@ -34,7 +35,7 @@ export function useGlobalKeys(extra?: () => Binding[]) {
       {
         keys: "mod+j",
         allowInInput: true,
-        run: () => useDesk.getState().setByHand(!useDesk.getState().byHand),
+        run: toggleAgent,
       },
       {
         keys: "mod+k",
@@ -61,7 +62,6 @@ export function useGlobalKeys(extra?: () => Binding[]) {
       { keys: "g p", when: free, run: go("/projects") },
       { keys: "g n", when: free, run: go("/notes") },
       { keys: "g r", when: free, run: go("/review") },
-      { keys: "g h", when: free, run: go("/") },
       { keys: "j", when: free, run: () => ui().move(1) },
       { keys: "k", when: free, run: () => ui().move(-1) },
       { keys: "arrowdown", when: free, run: () => ui().move(1) },
@@ -122,6 +122,13 @@ function closeTop() {
   else if (s.checkedIds.length) s.clearChecked();
 }
 
+/** Ctrl J: show the agent with the cursor in its box, or hide it. */
+export function toggleAgent() {
+  const next = !agentShowing();
+  showAgent(next);
+  if (next) window.setTimeout(() => composer.focus(), 0);
+}
+
 export function ModeLine() {
   const selected = useUI((s) => s.selectedId);
   const qc = useQueryClient();
@@ -129,6 +136,7 @@ export function ModeLine() {
   const checked = useUI((s) => s.checkedIds.length);
   const detail = useUI((s) => s.detailId);
   const view = useUI((s) => Boolean(s.page.toggleView));
+  const agentOpen = useDesk((s) => s.agentOpen);
   const hint = (keys: string, label: string) => (
     <span key={keys} className="flex items-center gap-1.5 whitespace-nowrap">
       <Keys keys={keys} />
@@ -162,6 +170,7 @@ export function ModeLine() {
       )}
       <span className="flex-1" />
       {view && hint("v", "list / board")}
+      {hint("mod+j", agentOpen ? "hide Slate" : "ask Slate")}
       {hint("mod+k", "commands")}
       {hint("?", "shortcuts")}
     </footer>
