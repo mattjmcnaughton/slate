@@ -186,7 +186,7 @@ describe("the agent beside the lists", () => {
   });
 
   it("an item filed straight to an area shows it as its Area, not its Project", async () => {
-    render(
+    const { unmount } = render(
       <StoryApp
         params={{ route: "/today", ui: { detailId: tid(41) }, desk: { conversation: "none" } }}
       >
@@ -196,17 +196,11 @@ describe("the agent beside the lists", () => {
     await screen.findByDisplayValue("Pick up dry cleaning");
     expect(screen.getByText("Area")).toBeTruthy();
     expect(screen.queryByText("Project")).toBeNull();
-    cleanup();
-    render(
-      <StoryApp
-        params={{ route: "/today", ui: { detailId: tid(44) }, desk: { conversation: "none" } }}
-      >
-        {null}
-      </StoryApp>,
-    );
+    act(() => useUI.getState().openDetail(tid(44)));
     await screen.findByDisplayValue("Call the plumber about the faucet");
     expect(screen.getByText("Project")).toBeTruthy();
     expect(screen.queryByText("Area")).toBeNull();
+    unmount();
   });
 
   it("Escape closes an open item and never leaves the list", async () => {
