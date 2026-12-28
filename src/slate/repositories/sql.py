@@ -19,6 +19,7 @@ from slate.domain import (
     Account,
     Activity,
     Agent,
+    AgentConversation,
     AgentMessage,
     AgentMode,
     ApiKey,
@@ -44,6 +45,7 @@ from slate.domain import (
 )
 from slate.models import (
     ActivityRow,
+    AgentConversationRow,
     AgentMessageRow,
     AgentRow,
     ApiKeyRow,
@@ -769,6 +771,74 @@ class SqlPendingChangeRepository(_Owned):
         return bool(getattr(res, "rowcount", 0))
 
 
+class SqlAgentConversationRepository(_Owned):
+    @staticmethod
+    def _entity(r: AgentConversationRow, message_count: int = 0) -> AgentConversation:
+        return AgentConversation(
+            id=r.id,
+            workspace_id=r.workspace_id,
+            user_id=r.user_id,
+            title=r.title,
+            created_at=r.created_at,
+            last_message_at=r.last_message_at,
+            archived_at=r.archived_at,
+            message_count=message_count,
+        )
+
+    def _with_count(self) -> Any:
+        count = (
+            select(func.count(AgentMessageRow.id))
+            .where(AgentMessageRow.conversation_id == AgentConversationRow.id)
+            .correlate(AgentConversationRow)
+            .scalar_subquery()
+        )
+        return select(AgentConversationRow, count).where(
+            AgentConversationRow.workspace_id == self.ws
+        )
+
+    async def add(self, c: AgentConversation) -> AgentConversation:
+        created = c.created_at or self.clock.now()
+        row = AgentConversationRow(
+            id=c.id,
+            workspace_id=self.ws,
+            user_id=c.user_id,
+            title=c.title,
+            created_at=created,
+            last_message_at=c.last_message_at or created,
+            archived_at=c.archived_at,
+        )
+        self.s.add(row)
+        try:
+            await self.s.flush()
+        except IntegrityError as e:  # the id is taken, perhaps in another workspace
+            raise ValueError(f"duplicate agent_conversations id {c.id}") from e
+        return self._entity(row)
+
+    async def get(self, id: UUID) -> AgentConversation | None:
+        q = self._with_count().where(AgentConversationRow.id == id)
+        found = (await self.s.execute(q)).one_or_none()
+        return self._entity(found[0], int(found[1] or 0)) if found else None
+
+    async def list_for_user(self, user_id: UUID) -> list[AgentConversation]:
+        q = (
+            self._with_count()
+            .where(
+                AgentConversationRow.user_id == user_id,
+                AgentConversationRow.archived_at.is_(None),
+            )
+            .order_by(AgentConversationRow.last_message_at.desc(), AgentConversationRow.id.desc())
+        )
+        return [self._entity(r, int(n or 0)) for r, n in (await self.s.execute(q)).all()]
+
+    async def update(self, c: AgentConversation) -> None:
+        row = await self.s.get(AgentConversationRow, c.id)
+        if row is None or row.workspace_id != self.ws:
+            raise NotFoundError(f"agent_conversations {c.id}")
+        row.title, row.archived_at = c.title, c.archived_at
+        row.last_message_at = c.last_message_at or row.last_message_at
+        await self.s.flush()
+
+
 class SqlAgentMessageRepository(_Owned):
     @staticmethod
     def _entity(r: AgentMessageRow) -> AgentMessage:
@@ -776,6 +846,7 @@ class SqlAgentMessageRepository(_Owned):
             id=r.id,
             workspace_id=r.workspace_id,
             user_id=r.user_id,
+            conversation_id=r.conversation_id,
             role=r.role,
             content=r.content,
             image_count=r.image_count,
@@ -788,6 +859,7 @@ class SqlAgentMessageRepository(_Owned):
             id=m.id,
             workspace_id=self.ws,
             user_id=m.user_id,
+            conversation_id=m.conversation_id,
             role=m.role,
             content=m.content,
             image_count=m.image_count,
@@ -798,20 +870,16 @@ class SqlAgentMessageRepository(_Owned):
         await self.s.flush()
         return self._entity(row)
 
-    async def list_for_user(self, user_id: UUID) -> list[AgentMessage]:
+    async def list_for_conversation(self, conversation_id: UUID) -> list[AgentMessage]:
         q = (
             select(AgentMessageRow)
-            .where(AgentMessageRow.workspace_id == self.ws, AgentMessageRow.user_id == user_id)
+            .where(
+                AgentMessageRow.workspace_id == self.ws,
+                AgentMessageRow.conversation_id == conversation_id,
+            )
             .order_by(AgentMessageRow.created_at, AgentMessageRow.id)
         )
         return [self._entity(r) for r in (await self.s.execute(q)).scalars()]
-
-    async def clear(self, user_id: UUID) -> None:
-        await self.s.execute(
-            delete(AgentMessageRow).where(
-                AgentMessageRow.workspace_id == self.ws, AgentMessageRow.user_id == user_id
-            )
-        )
 
 
 # --- accounts -----------------------------------------------------------------
@@ -1198,6 +1266,7 @@ class SqlUnitOfWork:
         self.activity = SqlActivityRepository(s, c, ws)
         self.settings = SqlSettingsRepository(s, c, ws)
         self.pending_changes = SqlPendingChangeRepository(s, c, ws)
+        self.agent_conversations = SqlAgentConversationRepository(s, c, ws)
         self.agent_messages = SqlAgentMessageRepository(s, c, ws)
         return self
 

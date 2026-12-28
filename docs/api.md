@@ -65,9 +65,10 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | GET | `/api/model-key` | Your AI key: Which key you saved, without the key itself. |
 | PUT | `/api/model-key` | Save your AI key: Checks the key with the provider, then stores it encrypted. Replaces any saved key. |
 | DELETE | `/api/model-key` | Remove your AI key |
-| GET | `/api/agent/conversation` | Your conversation with the assistant |
-| DELETE | `/api/agent/conversation` | Clear your conversation: Pending changes it drafted stay listed. |
-| POST | `/api/agent/messages` | Send a message to the assistant: Multipart form: ``content`` (text), optional ``screen`` (what the owner is looking at), and up to 4 ``images`` (JPEG, PNG, or WebP, 5 MB each). Images are re-encoded in memory for this turn and never stored. |
+| GET | `/api/agent/conversations` | Your conversations with the assistant: Kept until archived. Pending changes a conversation drafted stay listed whatever happens to it. |
+| GET | `/api/agent/conversations/{conversation_id}` | A conversation and its messages |
+| PATCH | `/api/agent/conversations/{conversation_id}` | Rename, archive, or unarchive a conversation |
+| POST | `/api/agent/messages` | Send a message to the assistant: Multipart form: ``content`` (text), optional ``screen`` (what the owner is looking at), optional ``conversation_id``, and up to 4 ``images`` (JPEG, PNG, or WebP, 5 MB each). Images are re-encoded in memory for this turn and never stored. |
 | POST | `/api/agent/transcribe` | Turn a voice memo into text: Multipart field ``audio`` (webm, ogg, mp4, or wav). The audio is sent to the speech-to-text model on your own AI key and never stored. |
 
 ## Auth

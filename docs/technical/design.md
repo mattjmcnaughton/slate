@@ -176,6 +176,9 @@ to REST around the Agent mode. Keys cannot manage keys or change settings.
 
 The sidebar assistant and MCP clients share one tool catalog; see
 [TDD 01](../tdds/01-agent-access.md) and [MCP client setup](mcp-clients.md).
+Each user has several conversations with the assistant, kept until archived; a
+message sent without naming one continues the newest if it was active in the last
+2 hours (`slate/conversations.py`).
 
 ## Deployment
 

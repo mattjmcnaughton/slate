@@ -214,8 +214,24 @@ def _events(text: str) -> list[tuple[str, dict]]:
     return out
 
 
-def _send(c: TestClient, content: str, files: list | None = None):
-    return c.post("/api/agent/messages", data={"content": content}, files=files or [])
+def _send(
+    c: TestClient, content: str, files: list | None = None, conversation_id: str | None = None
+):
+    data = {"content": content}
+    if conversation_id is not None:
+        data["conversation_id"] = conversation_id
+    return c.post("/api/agent/messages", data=data, files=files or [])
+
+
+def _done(r) -> dict:
+    assert r.status_code == 200, r.text
+    name, data = _events(r.text)[-1]
+    assert name == "done", data
+    return data
+
+
+def _messages(c: TestClient, conversation_id: str) -> list[dict]:
+    return c.get(f"/api/agent/conversations/{conversation_id}").json()["messages"]
 
 
 def test_sidebar_is_off_until_enabled_and_drafts_cards(client):
@@ -232,13 +248,11 @@ def test_sidebar_is_off_until_enabled_and_drafts_cards(client):
         "New task: Send the deposit",
     ]
     assert "Pick the tile" not in _tasks(client)
-    convo = client.get("/api/agent/conversation").json()
+    convo = _messages(client, events[-1][1]["conversation_id"])
     assert [m["role"] for m in convo] == ["owner", "agent"]
     assert sorted(convo[1]["pending_change_ids"]) == sorted(c["id"] for c in cards)
     # API keys cannot use the sidebar.
-    assert client.get("/api/agent/conversation", headers=_key(client)).status_code == 403
-    assert client.delete("/api/agent/conversation").status_code == 204
-    assert client.get("/api/agent/conversation").json() == []
+    assert client.get("/api/agent/conversations", headers=_key(client)).status_code == 403
 
 
 def test_sidebar_apply_mode_applies_and_reports(client):
@@ -259,9 +273,142 @@ def test_sidebar_images_are_validated_and_reach_the_model(client):
     assert [d["summary"] for e, d in events if e == "pending_change"] == [
         "New task: Task from image"
     ]
-    assert client.get("/api/agent/conversation").json()[0]["image_count"] == 1
+    convo_id = events[-1][1]["conversation_id"]
+    assert _messages(client, convo_id)[0]["image_count"] == 1
+    assert client.get(f"/api/agent/conversations/{convo_id}").json()["title"] == "An image"
     bad = _send(client, "x", files=[("images", ("x.png", b"not an image", "image/png"))])
     assert bad.status_code == 422
+
+
+def test_first_send_starts_a_conversation_and_the_next_continues_it_for_two_hours(client):
+    clock = client.app.state.container.clock
+    _set(client, enabled=True)
+    first = _done(_send(client, "  What is   due\nthis week, and what can wait until later on?"))
+    convo_id = first["conversation_id"]
+    assert first["message_id"] and first["pending_change_ids"] == []
+    listed = client.get("/api/agent/conversations").json()
+    assert listed["resume"] == convo_id
+    [summary] = listed["conversations"]
+    assert summary == {
+        "id": convo_id,
+        "title": "What is due this week, and what can wait until later on?",
+        "created_at": summary["created_at"],
+        "last_message_at": summary["last_message_at"],
+        "message_count": 2,
+        "archived": False,
+    }
+    clock.advance(hours=1, minutes=59)
+    assert _done(_send(client, "And next week?"))["conversation_id"] == convo_id
+    clock.advance(hours=2)
+    assert client.get("/api/agent/conversations").json()["resume"] is None
+    fresh = _done(_send(client, "Start over"))["conversation_id"]
+    assert fresh != convo_id
+    listed = client.get("/api/agent/conversations").json()
+    assert listed["resume"] == fresh
+    assert [(c["id"], c["title"], c["message_count"]) for c in listed["conversations"]] == [
+        (fresh, "Start over", 2),
+        (convo_id, "What is due this week, and what can wait until later on?", 4),
+    ]
+    got = client.get(f"/api/agent/conversations/{convo_id}").json()
+    assert (got["id"], got["archived"]) == (convo_id, False)
+    assert [m["content"] for m in got["messages"] if m["role"] == "owner"] == [
+        "What is   due\nthis week, and what can wait until later on?",
+        "And next week?",
+    ]
+
+
+def test_a_client_chosen_id_starts_then_continues_a_conversation(client):
+    from uuid import uuid4
+
+    _set(client, enabled=True)
+    chosen = str(uuid4())
+    assert _done(_send(client, "hi", conversation_id=chosen))["conversation_id"] == chosen
+    other = _done(_send(client, "elsewhere", conversation_id=str(uuid4())))["conversation_id"]
+    assert _done(_send(client, "again", conversation_id=chosen))["conversation_id"] == chosen
+    assert [m["content"] for m in _messages(client, chosen)][::2] == ["hi", "again"]
+    assert len(_messages(client, other)) == 2
+    assert _send(client, "x", conversation_id="not-a-uuid").status_code == 422
+    assert client.get("/api/agent/conversations/not-a-uuid").status_code == 422
+    assert client.get(f"/api/agent/conversations/{uuid4()}").status_code == 404
+
+
+def test_the_model_sees_only_this_conversations_history(client):
+    import asyncio
+    from uuid import UUID
+
+    from pydantic_ai.messages import ModelRequest
+
+    from slate.auth import User
+
+    _set(client, enabled=True)
+    a = _done(_send(client, "about tiles"))["conversation_id"]
+    b = _done(_send(client, "about taxes", conversation_id=str(UUID(int=7))))["conversation_id"]
+    me = client.get("/api/me").json()
+    user = User(id=UUID(me["id"]), workspace_id=UUID(me["workspace_id"]), name="Me")
+    turns = client.app.state.agent_turns
+
+    def history(conversation_id: str) -> list[str]:
+        turn = asyncio.run(
+            turns.admit(user, "next", images=[], screen=None, conversation_id=UUID(conversation_id))
+        )
+        turns.release(turn)
+        return [
+            part.content for m in turn.history if isinstance(m, ModelRequest) for part in m.parts
+        ]
+
+    assert history(a) == ["about tiles"]
+    assert history(b) == ["about taxes"]
+
+
+def test_archiving_hides_a_conversation_and_unarchiving_restores_it(client):
+    _set(client, enabled=True)
+    convo_id = _done(_send(client, "Plan the week"))["conversation_id"]
+    url = f"/api/agent/conversations/{convo_id}"
+    archived = client.patch(url, json={"archived": True})
+    assert archived.status_code == 200 and archived.json()["archived"] is True
+    assert client.get("/api/agent/conversations").json() == {"conversations": [], "resume": None}
+    assert client.get(url).json()["archived"] is True  # still readable, nothing deleted
+    refused = _send(client, "more", conversation_id=convo_id)
+    assert refused.status_code == 404
+    assert refused.json()["detail"]["code"] == "conversation_not_found"
+    # A send without an id does not resume an archived conversation.
+    client.app.state.container.clock.advance(minutes=1)
+    assert _done(_send(client, "new topic"))["conversation_id"] != convo_id
+    restored = client.patch(url, json={"archived": False, "title": "  Weekly plan  "}).json()
+    assert (restored["archived"], restored["title"], restored["message_count"]) == (
+        False,
+        "Weekly plan",
+        2,
+    )
+    titles = [c["title"] for c in client.get("/api/agent/conversations").json()["conversations"]]
+    assert titles == ["new topic", "Weekly plan"]
+    assert _done(_send(client, "more", conversation_id=convo_id))["conversation_id"] == convo_id
+    assert client.patch(url, json={"title": "   "}).status_code == 422
+    assert client.patch(url, json={"title": "x" * 121}).status_code == 422
+    assert client.patch(url, json={}, headers=_key(client)).status_code == 403
+
+
+def test_another_users_conversation_is_not_found():
+    other = Identity(issuer=ISSUER, subject="google-oauth2|you", name="You")
+    container = _container(agent_model="stub")
+    oauth = container.oauth
+    assert isinstance(oauth, FakeOAuthProvider)
+    with TestClient(create_app(container, serve_frontend=False)) as c:
+        _sign_in(c)
+        _set(c, enabled=True)
+        mine = _done(_send(c, "my plans"))["conversation_id"]
+        out = c.post("/auth/signout", follow_redirects=False)
+        oauth.end_session(out.headers["location"])
+        oauth.identity = other
+        _sign_in(c)
+        _set(c, enabled=True)
+        url = f"/api/agent/conversations/{mine}"
+        assert c.get(url).status_code == 404
+        assert c.patch(url, json={"archived": True}).status_code == 404
+        assert _send(c, "peek", conversation_id=mine).status_code == 404
+        assert c.get("/api/agent/conversations").json() == {"conversations": [], "resume": None}
+        # A reply is not left in flight by the refusal.
+        assert _done(_send(c, "my own"))["conversation_id"] != mine
 
 
 def test_stub_model_is_refused_on_a_public_origin():

@@ -1,8 +1,9 @@
 """Sidebar assistant turns: admit, stream, settle.
 
 ``admit`` checks everything before the first byte: the assistant is on, one
-reply per user at a time, and the process-wide reply limit. It stores the
-owner's message at once. ``stream`` runs the agent with the
+reply per user at a time, the process-wide reply limit, and the conversation.
+It stores the owner's message at once, in the conversation the send names or the
+one the resume rule picks (``slate.conversations``). ``stream`` runs the agent with the
 model injected and yields SSE frames; each tool call opens its own short unit
 of work. ``settle`` stores the reply.
 
@@ -19,14 +20,14 @@ import os
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import structlog
 
 from slate.agents.model import STUB, AgentUnavailableError, resolve_model, stub_allowed
-from slate.domain import AgentMessage
+from slate.conversations import resume_target, title_for
+from slate.domain import AgentConversation, AgentMessage
 from slate.services.tasks import TaskService
 from slate.services.tools import ToolContext, call_tool, pending_json
 
@@ -48,7 +49,6 @@ REPLY_TIMEOUT = 120.0
 HEARTBEAT = 15.0
 MAX_MESSAGE = 200_000  # pasted exports can be long
 HISTORY_TURNS = 10
-RETENTION = timedelta(days=30)
 CONCURRENT_REPLIES = 2
 
 
@@ -64,10 +64,14 @@ def sse(name: str, data: dict) -> str:
     return f"event: {name}\ndata: {json.dumps(data, separators=(',', ':'))}\n\n"
 
 
+CONVERSATION_NOT_FOUND = ("conversation_not_found", "That conversation is not there.", 404)
+
+
 @dataclass
 class Turn:
     user: User
     content: str
+    conversation_id: UUID
     images: list[bytes] = field(default_factory=list)
     screen: str | None = None
     deps: dict[str, Any] = field(default_factory=dict)
@@ -113,16 +117,14 @@ class AgentTurns:
         except AgentUnavailableError as e:
             raise AgentError("agent_unavailable", str(e), 503) from None
 
-    async def _expire(self, uow: Any, user: User) -> list[AgentMessage]:
-        messages = await uow.agent_messages.list_for_user(user.id)
-        last = messages[-1].created_at if messages else None
-        if last and last < self.c.clock.now() - RETENTION:
-            await uow.agent_messages.clear(user.id)
-            return []
-        return messages
-
     async def admit(
-        self, user: User, content: str, *, images: list[bytes], screen: str | None
+        self,
+        user: User,
+        content: str,
+        *,
+        images: list[bytes],
+        screen: str | None,
+        conversation_id: UUID | None = None,
     ) -> Turn:
         content = content.strip()
         if not content and not images:
@@ -136,7 +138,7 @@ class AgentTurns:
             raise AgentError("agent_busy", "The assistant is busy. Try again in a moment.", 429)
         self.in_flight.add(user.id)
         try:
-            turn = await self._admit(user, content, images, screen)
+            turn = await self._admit(user, content, images, screen, conversation_id)
             turn.model = model
             return turn
         except BaseException:
@@ -144,23 +146,52 @@ class AgentTurns:
             raise
 
     async def _admit(
-        self, user: User, content: str, images: list[bytes], screen: str | None
+        self,
+        user: User,
+        content: str,
+        images: list[bytes],
+        screen: str | None,
+        conversation_id: UUID | None,
     ) -> Turn:
+        now = self.c.clock.now()
         async with self.c.uow_factory(user.workspace_id) as uow:
             settings = await uow.settings.get()
             if not settings.agent_enabled:
                 raise AgentError("agent_disabled", "Turn on the assistant in Settings.", 409)
-            messages = await self._expire(uow, user)
+            if conversation_id is not None:
+                convo = await uow.agent_conversations.get(conversation_id)
+                if convo is not None and (
+                    convo.user_id != user.id or convo.archived_at is not None
+                ):
+                    raise AgentError(*CONVERSATION_NOT_FOUND)
+            else:
+                convo = resume_target(await uow.agent_conversations.list_for_user(user.id), now)
+            if convo is None:
+                new = AgentConversation(user_id=user.id, title=title_for(content, len(images)))
+                if conversation_id is not None:
+                    new.id = conversation_id
+                try:
+                    convo = await uow.agent_conversations.add(new)
+                except ValueError:  # the id is someone else's, in another workspace
+                    raise AgentError(*CONVERSATION_NOT_FOUND) from None
+            messages = await uow.agent_messages.list_for_conversation(convo.id)
             await uow.agent_messages.add(
                 AgentMessage(
-                    user_id=user.id, role="owner", content=content, image_count=len(images)
+                    user_id=user.id,
+                    conversation_id=convo.id,
+                    role="owner",
+                    content=content,
+                    image_count=len(images),
                 )
             )
+            convo.last_message_at = now
+            await uow.agent_conversations.update(convo)
             today = await TaskService(uow, self.c.clock).today()
             await uow.commit()
         return Turn(
             user=user,
             content=content,
+            conversation_id=convo.id,
             images=images,
             screen=screen,
             deps={
@@ -203,14 +234,26 @@ class AgentTurns:
                 saved = await uow.agent_messages.add(
                     AgentMessage(
                         user_id=turn.user.id,
+                        conversation_id=turn.conversation_id,
                         role="agent",
                         content=text,
                         pending_change_ids=pending,
                     )
                 )
+                convo = await uow.agent_conversations.get(turn.conversation_id)
+                if convo is not None:
+                    convo.last_message_at = saved.created_at
+                    await uow.agent_conversations.update(convo)
                 await uow.commit()
             await queue.put(
-                sse("done", {"message_id": str(saved.id), "pending_change_ids": pending})
+                sse(
+                    "done",
+                    {
+                        "message_id": str(saved.id),
+                        "conversation_id": str(turn.conversation_id),
+                        "pending_change_ids": pending,
+                    },
+                )
             )
             log.info(
                 "agent_turn",
@@ -320,16 +363,44 @@ class AgentTurns:
             raise AgentError("upstream_error", "The model did not answer.", 502)
         return text, pending, usage
 
-    async def read(self, user: User) -> list[AgentMessage]:
-        async with self.c.uow_factory(user.workspace_id) as uow:
-            messages = await self._expire(uow, user)
-            await uow.commit()
-            return messages
 
-    async def clear(self, user: User) -> None:
+class Conversations:
+    """A user's conversations: list, read, rename, archive. Kept until archived;
+    archiving hides one from the list and deletes nothing."""
+
+    def __init__(self, container: Container) -> None:
+        self.c = container
+
+    async def listing(self, user: User) -> tuple[list[AgentConversation], UUID | None]:
+        """Unarchived, newest first, and the one a send without an id would continue."""
         async with self.c.uow_factory(user.workspace_id) as uow:
-            await uow.agent_messages.clear(user.id)
+            found = await uow.agent_conversations.list_for_user(user.id)
+        resume = resume_target(found, self.c.clock.now())
+        return found, resume.id if resume else None
+
+    async def _mine(self, uow: Any, user: User, id: UUID) -> AgentConversation:
+        convo = await uow.agent_conversations.get(id)
+        if convo is None or convo.user_id != user.id:
+            raise AgentError(*CONVERSATION_NOT_FOUND)
+        return convo
+
+    async def read(self, user: User, id: UUID) -> tuple[AgentConversation, list[AgentMessage]]:
+        async with self.c.uow_factory(user.workspace_id) as uow:
+            convo = await self._mine(uow, user, id)
+            return convo, await uow.agent_messages.list_for_conversation(id)
+
+    async def change(
+        self, user: User, id: UUID, *, title: str | None, archived: bool | None
+    ) -> AgentConversation:
+        async with self.c.uow_factory(user.workspace_id) as uow:
+            convo = await self._mine(uow, user, id)
+            if title is not None:
+                convo.title = title
+            if archived is not None and archived != (convo.archived_at is not None):
+                convo.archived_at = self.c.clock.now() if archived else None
+            await uow.agent_conversations.update(convo)
             await uow.commit()
+            return convo
 
 
 def provider_said(status: object) -> str:

@@ -319,7 +319,13 @@ async def test_database_refuses_cross_workspace_links(raw_factory):
 
 
 async def test_agent_settings_pending_changes_and_messages(raw_factory):
-    from slate.domain import AgentMessage, AgentMode, PendingChange, PendingStatus
+    from slate.domain import (
+        AgentConversation,
+        AgentMessage,
+        AgentMode,
+        PendingChange,
+        PendingStatus,
+    )
 
     ws_a = await new_workspace(raw_factory, "a")
     ws_b = await new_workspace(raw_factory, "b")
@@ -339,7 +345,10 @@ async def test_agent_settings_pending_changes_and_messages(raw_factory):
                 created_by=owner,
             )
         )
-        await uow.agent_messages.add(AgentMessage(user_id=owner, role="owner", content="hi"))
+        convo = await uow.agent_conversations.add(AgentConversation(user_id=owner, title="hi"))
+        await uow.agent_messages.add(
+            AgentMessage(user_id=owner, conversation_id=convo.id, role="owner", content="hi")
+        )
         await uow.commit()
     async with raw_factory(ws_a) as uow:
         s = await uow.settings.get()
@@ -354,15 +363,74 @@ async def test_agent_settings_pending_changes_and_messages(raw_factory):
         assert await uow.pending_changes.list(PendingStatus.PENDING) == []
         [done] = await uow.pending_changes.list()
         assert (done.status, done.result, done.resolved_at) == ("applied", {"ok": 1}, NOW)
-        assert [m.content for m in await uow.agent_messages.list_for_user(owner)] == ["hi"]
+        messages = await uow.agent_messages.list_for_conversation(convo.id)
+        assert [m.content for m in messages] == ["hi"]
     async with raw_factory(ws_b) as uow:
         assert await uow.pending_changes.get(p.id) is None
-        assert await uow.agent_messages.list_for_user(owner) == []
+        assert await uow.agent_messages.list_for_conversation(convo.id) == []
         assert (await uow.settings.get()).agent_enabled is False
+
+
+async def test_agent_conversations(raw_factory):
+    """Newest first, unarchived only, counted; per workspace; ids unique everywhere."""
+    from slate.domain import AgentConversation, AgentMessage
+
+    ws_a = await new_workspace(raw_factory, "a")
+    ws_b = await new_workspace(raw_factory, "b")
+    async with raw_factory() as uow:
+        me = (await uow.workspaces.get(ws_a)).owner_id
+        you = (await uow.workspaces.get(ws_b)).owner_id
+    hour = timedelta(hours=1)
     async with raw_factory(ws_a) as uow:
-        await uow.agent_messages.clear(owner)
+        old = await uow.agent_conversations.add(
+            AgentConversation(user_id=me, title="Old", created_at=NOW - 3 * hour)
+        )
+        new = await uow.agent_conversations.add(AgentConversation(user_id=me, title="New"))
+        gone = await uow.agent_conversations.add(AgentConversation(user_id=me, title="Gone"))
+        assert (old.created_at, old.last_message_at) == (NOW - 3 * hour, NOW - 3 * hour)
+        assert (new.created_at, new.last_message_at, new.message_count) == (NOW, NOW, 0)
+        for i, (convo, role) in enumerate([(old, "owner"), (old, "agent"), (new, "owner")]):
+            await uow.agent_messages.add(
+                AgentMessage(
+                    user_id=me,
+                    conversation_id=convo.id,
+                    role=role,
+                    content=str(i),
+                    created_at=NOW - 3 * hour + i * hour,
+                )
+            )
+        new.last_message_at = NOW - hour
+        await uow.agent_conversations.update(new)
+        gone.archived_at = NOW
+        await uow.agent_conversations.update(gone)
         await uow.commit()
-        assert await uow.agent_messages.list_for_user(owner) == []
+    async with raw_factory(ws_a) as uow:
+        listed = await uow.agent_conversations.list_for_user(me)
+        assert [(c.title, c.message_count) for c in listed] == [("New", 1), ("Old", 2)]
+        assert listed[0].last_message_at == NOW - hour
+        assert await uow.agent_conversations.list_for_user(you) == []
+        got = await uow.agent_conversations.get(gone.id)
+        assert got is not None and got.archived_at == NOW and got.message_count == 0
+        got.archived_at, got.title = None, "Back"
+        await uow.agent_conversations.update(got)
+        await uow.commit()
+        messages = await uow.agent_messages.list_for_conversation(old.id)
+        assert [(m.content, m.role, m.conversation_id) for m in messages] == [
+            ("0", "owner", old.id),
+            ("1", "agent", old.id),
+        ]
+    async with raw_factory(ws_a) as uow:
+        listed = await uow.agent_conversations.list_for_user(me)
+        assert [c.title for c in listed] == ["Back", "New", "Old"]
+    async with raw_factory(ws_b) as uow:
+        assert await uow.agent_conversations.get(old.id) is None
+        assert await uow.agent_messages.list_for_conversation(old.id) == []
+        with pytest.raises(NotFoundError):
+            await uow.agent_conversations.update(old)
+        with pytest.raises(ValueError):
+            await uow.agent_conversations.add(
+                AgentConversation(id=old.id, user_id=you, title="Mine?")
+            )
 
 
 @pytest.mark.skipif(not os.environ.get("TEST_POSTGRES_URL"), reason="needs Postgres")
@@ -955,3 +1023,129 @@ async def test_completions_by_time_and_tasks_by_id(uow_factory):
         assert [(x.task_id, x.kind) for x in got] == [(a.id, "completed_run"), (b.id, "completed")]
         found = await uow.tasks.list(TaskFilter(ids=(a.id, b.id), include_closed=True))
         assert sorted(t.title for t in found) == ["A", "B"]
+
+
+@pytest.mark.parametrize("backend", [b for b in BACKENDS if b != "memory"])
+async def test_conversations_migration_keeps_each_users_messages(backend, tmp_path):
+    """0020 makes each user's message list one conversation, titled from the first owner
+    message, and downgrading puts the messages back in one list."""
+    from uuid import UUID
+
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import Uuid, column, insert, table
+
+    from slate.db import MIGRATIONS_DIR
+    from slate.models import TS
+
+    url = (
+        f"sqlite+aiosqlite:///{tmp_path / 'm.db'}"
+        if backend == "sqlite"
+        else os.environ["TEST_POSTGRES_URL"]
+    )
+    engine = make_engine(url)
+
+    def migrate(conn, target: str, down: bool = False) -> None:
+        cfg = Config()
+        cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
+        cfg.attributes["connection"] = conn
+        (command.downgrade if down else command.upgrade)(cfg, target)
+
+    me, you, quiet = new_id(), new_id(), new_id()
+    spaces = {me: new_id(), you: new_id(), quiet: new_id()}
+    hour = timedelta(hours=1)
+    try:
+        if backend == "postgres":
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.drop_all)
+                await conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
+        async with engine.begin() as conn:
+            await conn.run_sync(migrate, "0020_task_trash")
+
+            async def put(table_name: str, /, **values) -> None:
+                cols = [
+                    column(k, Uuid() if isinstance(v, UUID) else TS if k.endswith("_at") else None)
+                    for k, v in values.items()
+                ]
+                await conn.execute(insert(table(table_name, *cols)).values(**values))
+
+            for user, ws in spaces.items():
+                await put(
+                    "users",
+                    id=user,
+                    issuer="i",
+                    subject=str(user),
+                    name="U",
+                    created_at=NOW,
+                    last_login_at=NOW,
+                )
+                await put(
+                    "workspaces",
+                    id=ws,
+                    owner_id=user,
+                    name="P",
+                    timezone="UTC",
+                    next_task_number=1,
+                    agent_enabled=True,
+                    agent_mode="suggest",
+                    agent_instructions="",
+                    created_at=NOW,
+                )
+            long = "Plan   the\nkitchen remodel: tiles, cabinets, lighting, and the plumber visit"
+            for user, role, content, images, at in [
+                (me, "agent", "Hello", 0, NOW - 50 * hour),  # before any owner message
+                (me, "owner", long, 0, NOW - 49 * hour),
+                (me, "agent", "Done", 0, NOW - 48 * hour),
+                (you, "owner", "", 2, NOW - 2 * hour),
+                (you, "agent", "Two receipts", 0, NOW - hour),
+            ]:
+                await put(
+                    "agent_messages",
+                    id=new_id(),
+                    workspace_id=spaces[user],
+                    user_id=user,
+                    role=role,
+                    content=content,
+                    image_count=images,
+                    pending_change_ids="[]",
+                    created_at=at,
+                )
+        await run_migrations(engine)
+
+        factory = SqlUnitOfWorkFactory(make_sessionmaker(engine), FixedClock(NOW))
+        expected = {
+            me: ("Plan the kitchen remodel: tiles, cabinets, lighting, and…", 3, 50, 48),
+            you: ("2 images", 2, 2, 1),
+        }
+        for user, (title, count, first, last) in expected.items():
+            async with factory(spaces[user]) as uow:
+                [convo] = await uow.agent_conversations.list_for_user(user)
+                assert (convo.title, convo.message_count, convo.archived_at) == (
+                    title,
+                    count,
+                    None,
+                )
+                assert (convo.created_at, convo.last_message_at) == (
+                    NOW - first * hour,
+                    NOW - last * hour,
+                )
+                messages = await uow.agent_messages.list_for_conversation(convo.id)
+                assert len(messages) == count
+        async with factory(spaces[quiet]) as uow:
+            assert await uow.agent_conversations.list_for_user(quiet) == []
+
+        async with engine.connect() as conn:
+            if backend == "sqlite":
+                await conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            await conn.run_sync(migrate, "0020_task_trash", True)
+            await conn.commit()
+        async with engine.connect() as conn:
+            names = await conn.run_sync(lambda c: sa.inspect(c).get_table_names())
+            cols = await conn.run_sync(
+                lambda c: [x["name"] for x in sa.inspect(c).get_columns("agent_messages")]
+            )
+            kept = await conn.scalar(sa.text("SELECT count(*) FROM agent_messages"))
+        assert "agent_conversations" not in names and "conversation_id" not in cols
+        assert kept == 5
+    finally:
+        await engine.dispose()
