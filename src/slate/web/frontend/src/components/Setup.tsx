@@ -220,12 +220,10 @@ export function SetupSteps() {
   const allDone = steps !== null && left.length === 0;
   const after = (key: string | null | undefined) => left.find((s) => s.key !== key)?.key ?? null;
   const current = steps?.find((s) => s.key === open);
-  // A step done with one action makes way for the next one.
+  // A step done with one action makes way for the next one. Set while rendering, not in
+  // an effect, so the list is never shown with no step open.
   const moveOn = steps !== null && (open === undefined || (current?.done && !current.stays));
-  // biome-ignore lint/correctness/useExhaustiveDependencies: after reads this render's steps
-  useEffect(() => {
-    if (moveOn) setOpen(after(open));
-  }, [moveOn, open]);
+  if (moveOn) setOpen(after(open));
   useEffect(() => {
     if (allDone && !current?.stays) useDesk.getState().setSetupHidden(true);
   }, [allDone, current?.stays]);
