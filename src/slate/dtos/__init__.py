@@ -480,10 +480,23 @@ class GhostOut(Model):
     date: date
 
 
+class FinishedOut(Model):
+    task: TaskOut
+    completed_at: datetime = Field(description="When it was finished.")
+    due: date | None = Field(
+        description="The date this run was due; a repeating item has moved on since."
+    )
+
+
 class AgendaDayOut(Model):
     date: date
     tasks: list[TaskOut]
     ghosts: list[GhostOut]
+    done: list[FinishedOut] = Field(
+        default=[],
+        description="Finished this day, by the day it was finished, including runs of "
+        "repeating items and habits.",
+    )
 
 
 class AgendaOut(Model):

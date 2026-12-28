@@ -42,6 +42,7 @@ from slate.dtos import (
     CommentIn,
     CommentOut,
     CompleteOut,
+    FinishedOut,
     GhostOut,
     ItemTypeIn,
     ItemTypeOut,
@@ -69,7 +70,7 @@ from slate.dtos import (
 from slate.repositories.base import NotFoundError
 from slate.services import agents as agent_service
 from slate.services.accounts import issue_key, rename_key, revoke_key
-from slate.services.agenda import build_agenda, project_progress
+from slate.services.agenda import build_agenda, finished_by_day, project_progress
 from slate.services.tasks import TaskService, ValidationError
 
 ERRORS: dict[int | str, dict] = {
@@ -832,9 +833,15 @@ async def agenda(
     if end < start or (end - start).days > 92:
         raise HTTPException(422, "Range must be 0 to 92 days")
     ag = await build_agenda(svc.uow, today, start, end)
+    done = await finished_by_day(svc.uow, start, end, await svc.tz())
     # Present every task in one pass: presenting reads the whole workspace, so doing
     # it per day cost dozens of queries on the first screen the app loads.
-    listed = [*ag.overdue, *(t for d in ag.days for t in d.tasks)]
+    unique = {t.id: t for t in ag.overdue}
+    for d in ag.days:
+        unique.update((t.id, t) for t in d.tasks)
+    for items in done.values():
+        unique.update((f.task.id, f.task) for f in items)
+    listed = list(unique.values())
     shown = {t.id: out for t, out in zip(listed, await present_tasks(svc, listed), strict=True)}
     return AgendaOut(
         today=ag.today,
@@ -844,6 +851,10 @@ async def agenda(
                 date=d.date,
                 tasks=[shown[t.id] for t in d.tasks],
                 ghosts=[GhostOut(task_id=g.task.id, date=g.date) for g in d.ghosts],
+                done=[
+                    FinishedOut(task=shown[f.task.id], completed_at=f.at, due=f.due)
+                    for f in done.get(d.date, [])
+                ],
             )
             for d in ag.days
         ],

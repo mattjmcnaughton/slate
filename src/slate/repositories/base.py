@@ -155,6 +155,12 @@ class ActivityRepository(Protocol):
         """Oldest first."""
         ...
 
+    async def list_between(
+        self, kinds: tuple[str, ...], start: datetime, end: datetime
+    ) -> list[Activity]:
+        """Entries of these kinds made in [start, end), across the workspace, oldest first."""
+        ...
+
 
 class SettingsRepository(Protocol):
     """The current workspace's settings."""

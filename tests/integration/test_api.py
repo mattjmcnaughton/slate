@@ -460,3 +460,36 @@ def test_a_capture_longer_than_a_title_keeps_every_word(client):
     assert len(saved["title"]) <= 125 and saved["title"].endswith("…")
     assert saved["description"] == dump.strip()
     assert dump.startswith(saved["title"].rstrip("…"))
+
+
+def test_the_agenda_lists_what_got_done_on_the_day_it_was_finished():
+    container = _container()
+    clock = container.clock
+    assert isinstance(clock, FixedClock)
+    with _client(container) as client:
+        _sign_in(client)
+        client.patch("/api/settings", json={"timezone": "America/New_York"})
+        late = client.post("/api/tasks", json={"title": "Taxes", "due_date": "2026-11-18"}).json()
+        undated = client.post("/api/tasks", json={"title": "Call mom"}).json()
+        undone = client.post("/api/tasks", json={"title": "Oops"}).json()
+        habit = client.post(
+            "/api/tasks", json={"title": "Stretch", "kind": "habit", "due_string": "every day"}
+        ).json()
+        # 23:30 Friday in New York is already Saturday in UTC: it counts on Friday.
+        clock.set(datetime(2026, 11, 21, 4, 30, tzinfo=UTC))
+        client.post(f"/api/tasks/{late['id']}/complete")
+        clock.set(NOW)  # Saturday 09:00
+        client.post(f"/api/tasks/{undated['id']}/complete")
+        client.post(f"/api/tasks/{habit['id']}/complete")
+        client.post(f"/api/tasks/{undone['id']}/complete")
+        client.patch(f"/api/tasks/{undone['id']}", json={"status": "todo"})
+
+        days = client.get(
+            "/api/agenda", params={"start": "2026-11-20", "end": "2026-11-22"}
+        ).json()["days"]
+        done = {d["date"]: [(f["task"]["title"], f["due"]) for f in d["done"]] for d in days}
+        assert done["2026-11-20"] == [("Taxes", "2026-11-18")]
+        assert sorted(done["2026-11-21"]) == [("Call mom", None), ("Stretch", "2026-11-21")]
+        assert done["2026-11-22"] == []
+        stretch = next(d for d in days if d["date"] == "2026-11-22")["tasks"]
+        assert [t["title"] for t in stretch] == ["Stretch"], "the habit's next run stays open"

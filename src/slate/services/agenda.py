@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING
+from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from slate.domain import Project, Task, TaskFilter, TaskStatus
 from slate.scheduling import occurrences
 from slate.services.tasks import lapse_missed
 
 if TYPE_CHECKING:
-    from uuid import UUID
-
     from slate.repositories.base import UnitOfWork
 
 
@@ -29,6 +29,57 @@ class AgendaDay:
     date: date
     tasks: list[Task] = field(default_factory=list)
     ghosts: list[Ghost] = field(default_factory=list)
+
+
+@dataclass
+class Finished:
+    """An item finished on a day: done for good, or one run of a repeating item.
+    ``due`` is the date that run was due, or None when it had none."""
+
+    task: Task
+    at: datetime
+    due: date | None
+
+
+async def finished_by_day(
+    uow: UnitOfWork, start: date, end: date, tz: ZoneInfo
+) -> dict[date, list[Finished]]:
+    """What got done on each day of [start, end], by the day it was finished.
+
+    Read from the activity log, so runs of repeating items and habits count too.
+    An item done for good counts once, on the day it was last completed, and not at
+    all once reopened.
+    """
+    lo = datetime.combine(start, time(), tz)
+    hi = datetime.combine(end + timedelta(days=1), time(), tz)
+    entries = await uow.activity.list_between(("completed", "completed_run"), lo, hi)
+    if not entries:
+        return {}
+    ids = tuple({a.task_id for a in entries})
+    tasks = {t.id: t for t in await uow.tasks.list(TaskFilter(ids=ids, include_closed=True))}
+    last_closed: dict[UUID, datetime] = {}
+    for a in entries:
+        if a.kind == "completed" and a.created_at is not None:
+            last_closed[a.task_id] = a.created_at
+    out: dict[date, list[Finished]] = {}
+    seen: set[tuple[UUID, date]] = set()
+    for a in entries:
+        task = tasks.get(a.task_id)
+        if task is None or a.created_at is None:
+            continue
+        if a.kind == "completed":
+            if task.status != TaskStatus.DONE or last_closed[a.task_id] != a.created_at:
+                continue
+            due = task.due_date
+        else:
+            raw = a.data.get("due")
+            due = date.fromisoformat(raw) if isinstance(raw, str) else None
+        day = a.created_at.astimezone(tz).date()
+        if (task.id, day) in seen:  # a series' last run logs a run and a completion
+            continue
+        seen.add((task.id, day))
+        out.setdefault(day, []).append(Finished(task, a.created_at, due))
+    return out
 
 
 @dataclass

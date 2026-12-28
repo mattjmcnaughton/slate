@@ -499,6 +499,7 @@ class TaskFilter:
     kinds: tuple[str, ...] = ()
     due_before: date | None = None  # inclusive
     due_after: date | None = None  # inclusive
+    ids: tuple[UUID, ...] | None = None  # only these tasks
     has_due: bool | None = None
     recurring: bool | None = None
     assignee_user_id: UUID | None = None
