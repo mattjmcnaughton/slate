@@ -152,10 +152,10 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 
 | Method | Path | Summary |
 | --- | --- | --- |
-| GET | `/api/pending-changes` | List Pending changes: Changes drafted by the assistant or MCP clients. Newest last. |
+| GET | `/api/pending-changes` | List Pending changes: Changes agents drafted, and those they applied without asking. Newest last: the latest 200, and before them everything still pending. |
 | POST | `/api/pending-changes/{pending_id}/apply` | Apply a Pending change: Runs the drafted write once. Applying again returns the same result. |
 | POST | `/api/pending-changes/{pending_id}/dismiss` | Dismiss a Pending change |
-| POST | `/api/pending-changes/{pending_id}/undo` | Undo a change a background agent applied |
+| POST | `/api/pending-changes/{pending_id}/undo` | Undo an applied change |
 
 ## Projects
 

@@ -328,7 +328,11 @@ class WriteResult(Out):
 
     outcome: Literal["applied", "pending"]
     summary: Untrusted
-    pending_change_ids: list[UUID] = []
+    pending_change_ids: list[UUID] = Field(
+        default=[],
+        description="The Review entries for this write. pending: they wait for the owner. "
+        "applied: they record what ran, and review_pending_change can undo one.",
+    )
     tasks: list[TaskRow] = []
     failed: list[ItemError] = []
     detail: dict[str, int] = {}
@@ -454,6 +458,9 @@ class TaskFields(In):
         "schedule; leave it out to keep the current one.",
     )
     clear_repeat: bool = Field(default=False, description="Stop repeating; the due date stays.")
+    clear_parent: bool = Field(
+        default=False, description="Make a subtask an item of its own again."
+    )
     assignee: str | None = Field(
         default=None,
         max_length=120,
@@ -535,8 +542,8 @@ class MergeTasks(In):
 class ListPendingChanges(In):
     status: Literal["pending", "applied", "dismissed", "failed", "undone", "all"] = Field(
         default="pending",
-        description="pending: what waits in Review. applied includes what background agents "
-        "applied on their own, which can be undone.",
+        description="pending: what waits in Review. applied includes what agents applied "
+        "without asking, which can be undone.",
     )
     limit: int = Field(default=50, ge=1, le=200)
 

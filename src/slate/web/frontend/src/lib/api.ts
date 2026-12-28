@@ -533,8 +533,8 @@ export interface FieldChange {
 }
 
 /**
- * A write drafted by the chat agent, a background agent, or an MCP client. Pending ones
- * wait for you; applied ones from background agents were made on their own and can be undone.
+ * A write by the chat agent, a background agent, or an MCP client. Pending ones wait for
+ * you; `auto_applied` ones ran without asking and are kept so you can undo them.
  */
 export interface PendingChange {
   id: string;
@@ -556,7 +556,7 @@ export interface PendingChange {
   duplicate_id?: string | null;
   changes?: FieldChange[];
   undoable?: boolean;
-  /** A background agent applied it without asking. */
+  /** An agent applied it without asking. */
   auto_applied?: boolean;
 }
 

@@ -387,6 +387,13 @@ class MemoryPendingChangeRepository(_Owned):
         rows = [r for r in self.mine(self.name) if status is None or r.status == status]
         return [copy.deepcopy(r) for r in sorted(rows, key=lambda r: (r.created_at, r.id))]
 
+    async def forget(self, before: datetime) -> None:
+        table = self.db.table(self.name)
+        for r in self.mine(self.name):
+            old = r.resolved_at is not None and r.resolved_at < before
+            if old and r.origin in ("agent", "mcp") and r.status in ("applied", "undone"):
+                del table[r.id]
+
     async def resolve(self, change: PendingChange, expect: PendingStatus | None = None) -> bool:
         row = self.db.table(self.name).get(change.id)
         if row is None or row.workspace_id != self.ws:

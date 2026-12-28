@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import structlog
 from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 
@@ -65,6 +66,8 @@ if TYPE_CHECKING:
     from slate.clock import Clock
     from slate.repositories.base import UnitOfWorkFactory
 
+log = structlog.get_logger(__name__)
+
 Kind = Literal["read", "write", "delete"]
 
 
@@ -89,6 +92,11 @@ class ToolContext:
 
 
 Draft = tuple[str, BaseModel]  # (summary, input for one Pending change)
+# What a Review entry keeps about a write that ran: ``undo`` ([{tool, input}], run in
+# order; empty when it cannot be taken back) and, for an item, ``task_id`` and ``changes``.
+Detail = dict[str, Any]
+# A write that makes something new answers with a function of the write's result.
+Plan = Detail | Callable[[Any], Awaitable[Detail]]
 
 
 @dataclass(frozen=True)
@@ -108,6 +116,9 @@ class CatalogTool:
     always_review: bool = False
     # Runs instead of the Agent-mode dispatch, with its own rules and transactions.
     direct: Callable[[ToolContext, Any], Awaitable[BaseModel]] | None = None
+    # Writes: called before the write runs, says what takes it back (see "undo" below).
+    # Without one the write is still kept in Review, with no Undo.
+    undo: Callable[[TaskService, Any], Awaitable[Plan]] | None = None
 
 
 class ToolService(TaskService):
@@ -407,6 +418,8 @@ async def _prepare_task(svc: TaskService, f: t.TaskFields) -> t.TaskFields:
     elif not (f.title or "").strip():
         raise ValidationError("A new task needs a title")
     if f.parent is not None:
+        if f.clear_parent:
+            raise ValidationError("Send parent or clear_parent, not both")
         parent = await svc.get(f.parent)
         if parent.parent_id is not None:
             raise ValidationError("Subtasks can only be one level deep")
@@ -483,7 +496,7 @@ async def _save_one(svc: TaskService, f: t.TaskFields) -> Task:
     for flag in ("needs_triage", "habit"):
         if changes.get(flag, False) is None:
             del changes[flag]
-    if f.parent:
+    if f.parent or f.clear_parent:
         changes["parent_id"] = parent_id
     if "due_date" in sent:
         changes["due_date"] = f.due_date
@@ -1178,6 +1191,9 @@ class _Event:
     etag: str | None = None
     title: str | None = None  # the event's title on the calendar now
     when: str | None = None  # and when it is, in words
+    day: date | None = None
+    start: time | None = None
+    minutes: int = 0
 
 
 async def _calendar(svc: TaskService, account_id: Any, url: str | None, href: str | None) -> _Event:
@@ -1207,7 +1223,18 @@ async def _event(svc: TaskService, event_id: str) -> _Event:
     if now.repeating:
         raise ValidationError("Change repeating events in their own calendar app")
     when = _day(now.date) + (f" {now.start:%H:%M}" if now.start else ", all day")
-    return _Event(at.account_id, at.calendar_url, at.calendar_name, href, etag, now.title, when)
+    return _Event(
+        at.account_id,
+        at.calendar_url,
+        at.calendar_name,
+        href,
+        etag,
+        now.title,
+        when,
+        now.date,
+        now.start,
+        now.minutes,
+    )
 
 
 def _day(day: date) -> str:
@@ -1278,6 +1305,298 @@ async def _drafts_delete_event(svc: TaskService, a: t.EventRef) -> list[Draft]:
     return [(f"Delete the event {at.title} ({at.when}) from {at.calendar_name}", a)]
 
 
+# --- undo: what takes a write back ------------------------------------------------------
+#
+# Each function is a write's ``CatalogTool.undo``. It is called before the write runs,
+# while what the write replaces can still be read, and answers with a ``Plan``. Steps are
+# catalog tools, so an undo is checked and logged like any other write.
+
+
+def _step(tool: str, input: BaseModel) -> dict[str, Any]:
+    return {"tool": tool, "input": _input_json(input)}
+
+
+def _key(task: Task) -> str:
+    return task_key(task.number or 0)
+
+
+def _old_fields(task: Task, f: t.TaskFields, parent: str | None) -> t.TaskFields:
+    """The fields that put ``task`` back after the update ``f``."""
+    sent = f.model_fields_set
+    simple = ("title", "description", "needs_triage", "habit", "status", "priority", "label_ids")
+    old: dict[str, Any] = {k: getattr(task, k) for k in simple if k in sent}
+    if sent & {"project_id", "area_id"}:  # a project replaces the area, so both go back
+        old |= {"project_id": task.project_id, "area_id": task.area_id}
+    repeat = bool(f.repeat_string) or f.clear_repeat
+    if repeat:
+        old |= (
+            {"repeat_string": task.recurrence.text} if task.recurrence else {"clear_repeat": True}
+        )
+    if repeat or "due_date" in sent or f.clear_due:  # a new repeat also moves the date
+        old |= (
+            {"due_date": task.due_date, "due_time": task.due_time}
+            if task.due_date
+            else {"clear_due": True}
+        )
+    if "duration_minutes" in sent:
+        old["duration_minutes"] = task.duration_minutes or 0
+    if "assignee" in sent:
+        old["assignee"] = assignee_ref(task) or "none"
+    if f.parent or f.clear_parent:
+        old |= {"parent": parent} if parent else {"clear_parent": True}
+    return t.TaskFields(ref=_key(task), **old)
+
+
+async def _changes(svc: TaskService, old: Task, f: t.TaskFields, new: t.TaskRow) -> list[Detail]:
+    """What an update changed on an item, as [{field, from, to}] in words for Review."""
+    was = task_row(old)
+    uow = svc.uow
+
+    def due(r: t.TaskRow) -> str | None:
+        if r.due_date is None:
+            return None
+        return _day(r.due_date) + (f" {r.due_time:%H:%M}" if r.due_time else "")
+
+    async def names(repo: Any, ids: list[UUID]) -> str | None:
+        found = [await repo.get(i) for i in ids]
+        return ", ".join(x.name for x in found if x is not None) or None
+
+    async def who(ref: str | None) -> str | None:
+        kind, _, value = (ref or "").partition(":")
+        if kind != "agent":
+            return "you" if kind == "user" else None
+        agent = await uow.agents.get(UUID(value))
+        return agent.name if agent else "an agent"
+
+    yes = {True: "yes", False: "no"}
+    level = {0: None, 1: "Urgent", 2: "High", 3: "Medium", 4: "Low"}
+    out: list[tuple[str, Any, Any]] = [
+        ("title", was.title, new.title),
+        ("status", str(was.status), str(new.status)),
+        ("priority", level[was.priority], level[new.priority]),
+        ("due", due(was), due(new)),
+        ("minutes", was.duration_minutes, new.duration_minutes),
+        ("repeat", was.repeat, new.repeat),
+        ("triage", yes[was.needs_triage], yes[new.needs_triage]),
+        ("habit", yes[was.habit], yes[new.habit]),
+    ]
+    if was.project_id != new.project_id:
+        ids = [[x] if x else [] for x in (was.project_id, new.project_id)]
+        out.append(
+            ("project", await names(uow.projects, ids[0]), await names(uow.projects, ids[1]))
+        )
+    if was.area_id != new.area_id:
+        ids = [[x] if x else [] for x in (was.area_id, new.area_id)]
+        out.append(("area", await names(uow.areas, ids[0]), await names(uow.areas, ids[1])))
+    if sorted(was.label_ids) != sorted(new.label_ids):
+        out.append(
+            (
+                "labels",
+                await names(uow.labels, was.label_ids),
+                await names(uow.labels, new.label_ids),
+            )
+        )
+    if was.assignee != new.assignee:
+        out.append(("assignee", await who(was.assignee), await who(new.assignee)))
+    if "description" in f.model_fields_set:
+        out.append(("description", old.description or None, f.description or None))
+    return [
+        {"field": k, "from": None if a is None else str(a), "to": None if b is None else str(b)}
+        for k, a, b in out
+        if a != b
+    ]
+
+
+async def _undo_save_tasks(svc: TaskService, a: t.SaveTasks) -> Plan:
+    before = [await svc.get(f.ref) if f.ref else None for f in a.tasks]
+    olds = []
+    for f, task in zip(a.tasks, before, strict=True):
+        if task is not None:
+            parent = await svc.uow.tasks.get(task.parent_id) if task.parent_id else None
+            olds.append(_old_fields(task, f, _key(parent) if parent else None))
+
+    async def after(result: t.WriteResult) -> Detail:
+        steps = [_step("save_tasks", t.SaveTasks(tasks=olds))] if olds else []
+        steps += [  # a new item goes to the Trash
+            _step("delete_task", t.TaskRef(ref=row.key))
+            for row, task in zip(result.tasks, before, strict=True)
+            if task is None
+        ]
+        detail: Detail = {"undo": steps}
+        if len(before) == 1 and before[0] is not None:
+            detail["changes"] = await _changes(svc, before[0], a.tasks[0], result.tasks[0])
+        return detail
+
+    return after
+
+
+def _status_back(task: Task, **more: Any) -> list[Detail]:
+    """Puts an item's status back. A repeating item is only ever finished by run, so one
+    that was done for good cannot be set back to done."""
+    if task.status == TaskStatus.DONE and task.recurrence is not None:
+        return []
+    fields = t.TaskFields(ref=_key(task), status=task.status, **more)
+    return [_step("save_tasks", t.SaveTasks(tasks=[fields]))]
+
+
+async def _undo_complete(svc: TaskService, a: t.TaskRef) -> Plan:
+    task = await svc.get(a.ref)
+    # Finishing a run of a repeating item moves it on to its next date and counts the
+    # run. Nothing takes that back, as in the app.
+    return {"undo": [] if task.recurrence is not None else _status_back(task)}
+
+
+async def _undo_reopen(svc: TaskService, a: t.TaskRef) -> Plan:
+    return {"undo": _status_back(await svc.get(a.ref))}
+
+
+async def _undo_claim(svc: TaskService, a: t.TaskRef) -> Plan:
+    task = await svc.get(a.ref)
+    return {"undo": _status_back(task, assignee=assignee_ref(task) or "none")}
+
+
+async def _undo_merge(svc: TaskService, a: t.MergeTasks) -> Plan:
+    keep, dup = await svc.get(a.keep), await svc.get(a.duplicate)
+    return {
+        "undo": [await merge_undo(svc, a)],
+        "task_id": str(keep.id),
+        "duplicate_id": str(dup.id),
+    }
+
+
+async def _undo_delete(svc: TaskService, a: t.TaskRef) -> Plan:
+    return {"undo": [_step("restore_task", a)], "task_id": str((await svc.get(a.ref)).id)}
+
+
+async def _undo_restore(svc: TaskService, a: t.TaskRef) -> Plan:
+    return {"undo": [_step("delete_task", a)]}
+
+
+async def _undo_comment(svc: TaskService, a: t.AddComment) -> Plan:
+    task = await svc.get(a.ref)
+
+    async def after(_: t.WriteResult) -> Detail:
+        made = (await svc.uow.comments.list_for_task(task.id))[-1]
+        back = t.DeleteRecord(type="comment", id=made.id)
+        return {"undo": [_step("delete_record", back)], "task_id": str(task.id)}
+
+    return after
+
+
+async def _undo_edit_comment(svc: TaskService, a: t.EditComment) -> Plan:
+    c = await _comment(svc, a.id)
+    return {
+        "undo": [_step("edit_comment", t.EditComment(id=c.id, body=c.body))],
+        "task_id": str(c.task_id),
+    }
+
+
+def _next(rows: list[Any], me: Any, field: str) -> Any | None:
+    """The record just after ``me`` in an order of rank keys: where it goes back before."""
+    at = getattr(me, field)
+    later = [x for x in rows if x.id != me.id and (getattr(x, field) or "") > at]
+    return min(later, key=lambda x: getattr(x, field), default=None)
+
+
+async def _undo_rank_task(svc: TaskService, a: t.RankTask) -> Plan:
+    task = await svc.get(a.ref)
+    field = "project_rank" if a.order == "project" else "rank"
+    if not getattr(task, field):
+        return {"undo": []}
+    rows = await svc.list(
+        TaskFilter(
+            include_closed=True, project_id=task.project_id if a.order == "project" else None
+        )
+    )
+    after = _next(rows, task, field)
+    where: Detail = {"before": _key(after)} if after else {"place": "bottom"}
+    return {"undo": [_step("rank_task", t.RankTask(ref=_key(task), order=a.order, **where))]}
+
+
+async def _undo_rank_project(svc: TaskService, a: t.RankProject) -> Plan:
+    rows = await svc.uow.projects.list()
+    project = next((p for p in rows if p.id == a.id), None)
+    if project is None or not project.rank:
+        return {"undo": []}
+    after = _next(rows, project, "rank")
+    where: Detail = {"before": after.id} if after else {"place": "bottom"}
+    return {"undo": [_step("rank_project", t.RankProject(id=a.id, **where))]}
+
+
+def _undo_named(
+    repo_name: str, kind: Literal["project", "area", "label"], model: type[BaseModel]
+) -> Callable[[TaskService, Any], Awaitable[Plan]]:
+    """For save_project, save_area, and save_label: the old values of what was sent, or
+    for a new record, its delete."""
+
+    async def undo(svc: TaskService, a: Any) -> Plan:
+        repo = getattr(svc.uow, repo_name)
+        if a.id is not None:
+            e = await repo.get(a.id)
+            old: Detail = {k: getattr(e, k) for k in a.model_fields_set - {"id"}}
+            # Areas and labels keep a value sent as null, so one that was empty before
+            # cannot be emptied again.
+            if kind != "project" and any(v is None for v in old.values()):
+                return {"undo": []}
+            return {"undo": [_step(f"save_{kind}", model.model_validate({"id": a.id, **old}))]}
+        had = {x.id for x in await repo.list()}
+
+        async def after(_: t.WriteResult) -> Detail:
+            made = [x.id for x in await repo.list() if x.id not in had]
+            return {"undo": [_step("delete_record", t.DeleteRecord(type=kind, id=i)) for i in made]}
+
+        return after
+
+    return undo
+
+
+async def _undo_settings(svc: TaskService, a: t.SaveSettings) -> Plan:
+    s = await svc.uow.settings.get()
+    old: Detail = {
+        "how_i_work": s.agent_instructions,
+        "timezone": s.timezone,
+        "assistant_enabled": s.agent_enabled,
+    }
+    back = t.SaveSettings(**{k: v for k, v in old.items() if getattr(a, k) is not None})
+    return {"undo": [_step("save_settings", back)]}
+
+
+async def _undo_event(svc: TaskService, a: t.SaveEvent) -> Plan:
+    at = await _event_target(svc, a)
+
+    def here(href: str) -> str:
+        # Where the event is once the write has run. No ETag: the write changes it, and
+        # an undo reads the event again before it writes.
+        return _token(str(at.account_id), href, None, a.date.isoformat())
+
+    if at.href is not None:
+        if at.day is None or at.title is None or (at.start is not None and at.minutes > 1440):
+            return {"undo": []}
+        was = t.SaveEvent(
+            event_id=here(at.href),
+            title=at.title,
+            date=at.day,
+            start=at.start,
+            minutes=at.minutes if at.start is not None else 60,
+        )
+        return {"undo": [_step("save_event", was)]}
+    calendars, container = _calendars(), _container(svc)
+    had = {e.href for e in (await calendars.list_events(container, svc.uow, a.date, a.date))[0]}
+
+    async def after(_: t.WriteResult) -> Detail:
+        found, _errors = await calendars.list_events(container, svc.uow, a.date, a.date)
+        made = [
+            e
+            for e in found
+            if e.href not in had and e.calendar_url == at.calendar_url and e.title == a.title
+        ]
+        if len(made) != 1:
+            return {"undo": []}
+        return {"undo": [_step("delete_event", t.EventRef(event_id=here(made[0].href)))]}
+
+    return after
+
+
 # --- the Review queue ----------------------------------------------------------------------
 
 
@@ -1287,7 +1606,8 @@ async def review_pending_change(ctx: ToolContext, a: t.ReviewPendingChange) -> t
     An agent can always dismiss its own drafts. Everything else needs Agent mode
     ``apply``: in ``suggest`` mode the owner decides, and an agent that could apply
     would approve its own suggestions. Deletes and ``always_review`` changes are
-    the owner's in every mode.
+    the owner's in every mode, and so is an undo that runs one: taking back a new
+    project deletes it.
     """
     async with ctx.uow_factory(ctx.user.workspace_id) as uow:
         p = await uow.pending_changes.get(a.id)
@@ -1305,6 +1625,13 @@ async def review_pending_change(ctx: ToolContext, a: t.ReviewPendingChange) -> t
         raise ToolError("owner_only", "Deletes and settings changes are applied by the owner.")
     if a.action != "apply" and a.input is not None:
         raise ValidationError("input is only for apply")
+    if a.action == "undo" and any(
+        TOOLS[s["tool"]].kind == "delete" or TOOLS[s["tool"]].always_review
+        for s in _undo_recipe(p.detail)
+    ):
+        raise ToolError(
+            "owner_only", "Undoing this deletes or changes settings; the owner does that in Slate."
+        )
     before = p.status
     if a.action == "apply":
         p = await apply_pending(ctx, a.id, dict(a.input) if a.input is not None else None)
@@ -1398,8 +1725,8 @@ CATALOG: tuple[CatalogTool, ...] = (
         "list_pending_changes",
         "read",
         "The Review queue, newest first: changes agents drafted that wait for the owner "
-        "(status pending), or past ones by status. undoable marks applied changes "
-        "review_pending_change can undo.",
+        "(status pending), or past ones by status. applied includes every write an agent "
+        "made without asking; undoable marks those review_pending_change can undo.",
         t.ListPendingChanges,
         list_pending_changes,
     ),
@@ -1419,6 +1746,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         _prepare_save_tasks,
         _drafts_save_tasks,
         items="tasks",
+        undo=_undo_save_tasks,
     ),
     CatalogTool(
         "complete_task",
@@ -1428,6 +1756,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         complete_task,
         _prepare_ref,
         _one_task("Complete"),
+        undo=_undo_complete,
     ),
     CatalogTool(
         "claim",
@@ -1438,6 +1767,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         claim,
         _prepare_claim,
         _one_task("Claim"),
+        undo=_undo_claim,
     ),
     CatalogTool(
         "reopen_task",
@@ -1447,6 +1777,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         reopen_task,
         _prepare_ref,
         _one_task("Reopen"),
+        undo=_undo_reopen,
     ),
     CatalogTool(
         "merge_tasks",
@@ -1457,6 +1788,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         merge_tasks,
         _prepare_merge,
         _drafts_merge,
+        undo=_undo_merge,
     ),
     CatalogTool(
         "delete_task",
@@ -1467,6 +1799,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         delete_task,
         _prepare_ref,
         _drafts_delete,
+        undo=_undo_delete,
     ),
     CatalogTool(
         "restore_task",
@@ -1477,6 +1810,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         restore_task,
         _prepare_restore,
         _drafts_restore,
+        undo=_undo_restore,
     ),
     CatalogTool(
         "add_comment",
@@ -1486,6 +1820,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         add_comment,
         _prepare_comment,
         _drafts_comment,
+        undo=_undo_comment,
     ),
     CatalogTool(
         "rank_task",
@@ -1498,6 +1833,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         rank_task,
         _prepare_rank_task,
         _drafts_rank_task,
+        undo=_undo_rank_task,
     ),
     CatalogTool(
         "rank_project",
@@ -1508,6 +1844,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         rank_project,
         _prepare_rank_project,
         _drafts_rank_project,
+        undo=_undo_rank_project,
     ),
     CatalogTool(
         "save_project",
@@ -1518,6 +1855,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         save_project,
         _prepare_project,
         _drafts_named("project"),
+        undo=_undo_named("projects", "project", t.SaveProject),
     ),
     CatalogTool(
         "save_area",
@@ -1528,6 +1866,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         _save_named("areas", Area, "area"),
         lambda svc, a: _prepare_named("areas", svc, a),
         _drafts_named("area"),
+        undo=_undo_named("areas", "area", t.SaveArea),
     ),
     CatalogTool(
         "save_label",
@@ -1537,6 +1876,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         _save_named("labels", Label, "label"),
         lambda svc, a: _prepare_named("labels", svc, a),
         _drafts_named("label"),
+        undo=_undo_named("labels", "label", t.SaveLabel),
     ),
     CatalogTool(
         "edit_comment",
@@ -1546,6 +1886,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         edit_comment,
         _prepare_edit_comment,
         _drafts_edit_comment,
+        undo=_undo_edit_comment,
     ),
     CatalogTool(
         "delete_record",
@@ -1567,6 +1908,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         _prepare_settings,
         _drafts_settings,
         always_review=True,
+        undo=_undo_settings,
     ),
     CatalogTool(
         "save_background_agent",
@@ -1599,6 +1941,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         save_event,
         _prepare_event,
         _drafts_event,
+        undo=_undo_event,
     ),
     CatalogTool(
         "delete_event",
@@ -1614,7 +1957,8 @@ CATALOG: tuple[CatalogTool, ...] = (
         "write",
         "Act on a Review item from list_pending_changes: apply it (optionally with edited "
         "input), dismiss it, or undo an applied one. Needs Agent mode apply, except "
-        "dismissing your own drafts. Deletes and settings changes are the owner's to apply.",
+        "dismissing your own drafts. Deletes and settings changes are the owner's to apply, "
+        "and so is an undo that deletes what a write made.",
         t.ReviewPendingChange,
         _not_queued,
         direct=review_pending_change,
@@ -1734,11 +2078,67 @@ async def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any]) -> B
                     summary=f"{len(ids)} change(s) wait for the owner to apply them in Slate",
                     pending_change_ids=ids,
                 )
-            result = await tool.run(svc, args)
+            summary = (await tool.drafts(svc, args))[0][0]
+            result, detail = await _run(svc, tool, args)
+            kept = await _keep(uow, ctx, tool, args, summary, result, detail)
+            await uow.pending_changes.forget(ctx.clock.now() - timedelta(days=KEEP_DAYS))
             await uow.commit()
-            return result
+            return result.model_copy(update={"pending_change_ids": [kept.id]})
     except Exception as e:
         raise _reject(e) from None
+
+
+# How long Review keeps what the assistant and MCP clients did, applied or undone.
+KEEP_DAYS = 30
+
+
+async def _run(
+    svc: TaskService, tool: CatalogTool, args: BaseModel
+) -> tuple[t.WriteResult, Detail]:
+    """Run a write, and work out the Review detail that takes it back."""
+    plan: Plan = {"undo": []}
+    try:
+        if tool.undo is not None:
+            plan = await tool.undo(svc, args)
+    except Exception as e:  # the write matters more than its undo
+        log.warning("undo_plan_failed", tool=tool.name, error=type(e).__name__)
+    result = await tool.run(svc, args)
+    assert isinstance(result, t.WriteResult)
+    if not isinstance(plan, dict):
+        try:
+            plan = await plan(result)
+        except Exception as e:
+            log.warning("undo_plan_failed", tool=tool.name, error=type(e).__name__)
+            plan = {"undo": []}
+    return result, plan
+
+
+async def _keep(
+    uow: Any,
+    ctx: ToolContext,
+    tool: CatalogTool,
+    args: BaseModel,
+    summary: str,
+    result: t.WriteResult,
+    detail: Detail,
+) -> PendingChange:
+    """Keep a write that ran without asking in Review, where the owner can undo it."""
+    if result.tasks:
+        detail.setdefault("task_id", str(result.tasks[0].id))
+    return await uow.pending_changes.add(
+        PendingChange(
+            tool=tool.name,
+            input=_input_json(args),
+            summary=summary,
+            origin=ctx.origin,
+            created_by=ctx.user.id,
+            agent_id=ctx.agent_id,
+            status=PendingStatus.APPLIED,
+            result=result.model_dump(mode="json"),
+            detail=detail,
+            resolved_at=ctx.clock.now(),
+        )
+    )
 
 
 def _item_error(field: str, index: int, item: Any, e: Exception) -> t.ItemError:
@@ -1801,16 +2201,19 @@ async def _call_each(ctx: ToolContext, tool: CatalogTool, raw: list[Any]) -> t.W
                 failed=failed,
             )
         tasks: list[t.TaskRow] = []
+        kept: list[UUID] = []
         made = 0
         for i, one in ready:
             try:
-                result = await tool.run(svc, one)
+                item_summary = (await tool.drafts(svc, one))[0][0]
+                result, detail = await _run(svc, tool, one)
             except Exception as e:
                 failed.append(_item_error(field, i, raw[i], e))
                 continue
-            assert isinstance(result, t.WriteResult)
+            kept.append((await _keep(uow, ctx, tool, one, item_summary, result, detail)).id)
             tasks += result.tasks
             made += sum(1 for f in getattr(one, field) if getattr(f, "ref", None) is None)
+        await uow.pending_changes.forget(ctx.clock.now() - timedelta(days=KEEP_DAYS))
         await uow.commit()
     failed.sort(key=lambda f: f.index)
     if not tasks:
@@ -1821,7 +2224,9 @@ async def _call_each(ctx: ToolContext, tool: CatalogTool, raw: list[Any]) -> t.W
     summary = f"Saved {len(tasks)} task(s): {made} new, {len(tasks) - made} updated"
     if failed:
         summary += f"; {len(failed)} not saved"
-    return t.WriteResult(outcome="applied", summary=summary, tasks=tasks, failed=failed)
+    return t.WriteResult(
+        outcome="applied", summary=summary, tasks=tasks, failed=failed, pending_change_ids=kept
+    )
 
 
 async def apply_pending(
@@ -1847,12 +2252,16 @@ async def apply_pending(
         tool = TOOLS[p.tool]
         try:
             args = tool.input.model_validate(edited if edited is not None else p.input)
-            result = await tool.run(_service(uow, ctx, p.origin, p.agent_id), args)
+            result, detail = await _run(_service(uow, ctx, p.origin, p.agent_id), tool, args)
         except Exception as e:
             raise _reject(e) from None
         p.status = PendingStatus.APPLIED
         p.input = _input_json(args)
         p.result = result.model_dump(mode="json")
+        # What reverts it is worked out now, from the item as it was just before: the
+        # owner may have edited the item or the input since a background agent proposed.
+        if detail["undo"]:
+            p.detail = (p.detail or {}) | {"revert": detail["undo"]}
         if not await uow.pending_changes.resolve(p):
             raise ToolError("conflict", "This change was already resolved.")
         await uow.commit()
@@ -1885,17 +2294,19 @@ async def dismiss_pending(ctx: ToolContext, pending_id: UUID) -> PendingChange:
 
 
 async def undo_applied(ctx: ToolContext, pending_id: UUID) -> PendingChange:
-    """Revert a change a background agent applied on its own, once."""
+    """Take an applied change back, once, by running its undo steps in order."""
     async with ctx.uow_factory(ctx.user.workspace_id) as uow:
         p = await uow.pending_changes.get(pending_id)
         if p is None:
             raise NotFoundError("pending change")
-        undo = _undo_recipe(p.detail)
-        if p.status != PendingStatus.APPLIED or not undo:
+        steps = _undo_recipe(p.detail)
+        if p.status != PendingStatus.APPLIED or not steps:
             return p
-        tool = TOOLS[undo["tool"]]
+        svc = _service(uow, ctx, p.origin)
         try:
-            await tool.run(_service(uow, ctx, p.origin), tool.input.model_validate(undo["input"]))
+            for step in steps:
+                tool = TOOLS[step["tool"]]
+                await tool.run(svc, tool.input.model_validate(step["input"]))
         except Exception as e:
             raise _reject(e) from None
         p.status = PendingStatus.UNDONE
@@ -1905,11 +2316,13 @@ async def undo_applied(ctx: ToolContext, pending_id: UUID) -> PendingChange:
         return await uow.pending_changes.get(pending_id) or p
 
 
-def _undo_recipe(detail: dict[str, Any] | None) -> dict[str, Any] | None:
-    """How to revert a background agent's change: ``undo`` when the agent applied it
-    on its own, ``revert`` when it proposed it and the owner applied it."""
+def _undo_recipe(detail: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The steps ([{tool, input}]) that revert an applied change: ``undo`` when an agent
+    applied it without asking, ``revert`` when the owner applied a proposal. Empty when
+    it cannot be taken back."""
     d = detail or {}
-    return d.get("undo") or d.get("revert")
+    steps = d.get("undo") or d.get("revert") or []
+    return [steps] if isinstance(steps, dict) else steps  # background agents keep one step
 
 
 def tool_schema(tool: CatalogTool) -> dict[str, Any]:
@@ -1934,7 +2347,7 @@ def pending_json(p: PendingChange) -> dict[str, Any]:
         "duplicate_id": d.get("duplicate_id"),
         "changes": d.get("changes", []),
         "undoable": p.status == PendingStatus.APPLIED and bool(_undo_recipe(d)),
-        "auto_applied": bool(d.get("undo")),
+        "auto_applied": "undo" in d,
         "input": p.input,
         "result": p.result,
         "error": p.error,

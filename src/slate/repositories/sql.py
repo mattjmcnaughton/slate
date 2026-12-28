@@ -781,6 +781,16 @@ class SqlPendingChangeRepository(_Owned):
         q = q.order_by(PendingChangeRow.created_at, PendingChangeRow.id)
         return [self._entity(r) for r in (await self.s.execute(q)).scalars()]
 
+    async def forget(self, before: datetime) -> None:
+        await self.s.execute(
+            delete(PendingChangeRow).where(
+                PendingChangeRow.workspace_id == self.ws,
+                PendingChangeRow.origin.in_(("agent", "mcp")),
+                PendingChangeRow.status.in_(("applied", "undone")),
+                PendingChangeRow.resolved_at < before,
+            )
+        )
+
     async def resolve(self, change: PendingChange, expect: PendingStatus | None = None) -> bool:
         """Move a change on from ``expect`` (default pending); False if it was not there."""
         q = (

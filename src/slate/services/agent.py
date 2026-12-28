@@ -294,14 +294,15 @@ class AgentTurns:
             log.info("agent_tool", tool=name, ms=round((time.perf_counter() - started) * 1000))
             payload = result.model_dump(mode="json")
             await queue.put(sse("tool", {"name": name, "status": "done"}))
-            if payload.get("outcome") == "pending":
-                async with self.c.uow_factory(turn.user.workspace_id) as uow:
-                    for pid in payload["pending_change_ids"]:
-                        p = await uow.pending_changes.get(UUID(pid))
-                        if p is not None:
+            # Drafts to answer, and what ran with its Undo: both stay with the reply.
+            async with self.c.uow_factory(turn.user.workspace_id) as uow:
+                for pid in payload.get("pending_change_ids", []):
+                    p = await uow.pending_changes.get(UUID(pid))
+                    if p is not None:
+                        if pid not in pending:
                             pending.append(pid)
-                            await queue.put(sse("pending_change", pending_json(p)))
-            elif payload.get("outcome") == "applied":
+                        await queue.put(sse("pending_change", pending_json(p)))
+            if payload.get("outcome") == "applied":
                 await queue.put(
                     sse(
                         "applied",

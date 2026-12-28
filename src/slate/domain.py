@@ -221,10 +221,13 @@ class PendingChange:
 
     ``tool`` and ``input`` are a catalog write tool and its arguments; applying
     re-validates and runs them. ``origin`` is ``agent`` (the sidebar), ``mcp``, or a
-    background agent's key; ``agent_id`` names the MCP client's ``Agent``. Background
-    agents fill ``detail``: ``reason``, ``task_id``, ``duplicate_id``, ``changes``
-    ([{field, from, to}]), and for a change they applied themselves, ``undo``
-    ({tool, input}).
+    background agent's key; ``agent_id`` names the MCP client's ``Agent``.
+
+    A write an agent applied without asking is kept here too, already ``applied``.
+    ``detail`` says what Review shows and how to take the change back: ``reason``,
+    ``task_id``, ``duplicate_id``, ``changes`` ([{field, from, to}]), ``undo`` (the
+    steps [{tool, input}] that revert a change applied without asking; empty when
+    nothing can), and ``revert`` (the same for a proposal, once the owner applies it).
     """
 
     tool: str

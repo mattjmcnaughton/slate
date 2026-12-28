@@ -215,6 +215,12 @@ class PendingChangeRepository(Protocol):
         """Oldest first."""
         ...
 
+    async def forget(self, before: datetime) -> None:
+        """Delete what the assistant and MCP clients did (applied or undone) and was
+        resolved before ``before``. Background agents' changes stay: they remember what
+        was already proposed."""
+        ...
+
     async def resolve(self, change: PendingChange, expect: PendingStatus | None = None) -> bool:
         """Set status, error, result, input, and detail if its status is still
         ``expect`` (default pending); False otherwise."""

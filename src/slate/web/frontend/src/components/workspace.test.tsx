@@ -200,6 +200,21 @@ describe("the agent beside the lists", () => {
     await waitFor(() => expect(mark()).toHaveLength(0));
   });
 
+  it("what Slate changed on its own sits under its reply, and Undo takes one change back", async () => {
+    render(<StoryApp params={{ route: "/today" }}>{null}</StoryApp>);
+    const row = async () =>
+      (await screen.findByText("Update SLT-4: Buy birthday card for Sam")).closest(
+        "li",
+      ) as HTMLElement;
+    expect(within(await row()).getByText(/^priority: none → 2, due: /)).toBeTruthy();
+    fireEvent.click(within(await row()).getByRole("button", { name: "Undo" }));
+    await waitFor(async () => expect(within(await row()).getByText("Undone.")).toBeTruthy());
+    expect(within(await row()).queryByRole("button", { name: "Undo" })).toBeNull();
+    // The other change of the same reply still has its own.
+    const other = (await screen.findByText("Complete SLT-20: Find a training plan")).closest("li");
+    expect(within(other as HTMLElement).getByRole("button", { name: "Undo" })).toBeTruthy();
+  });
+
   it("history lists earlier conversations, and opening one shows its messages", async () => {
     render(<StoryApp params={{ route: "/today" }}>{null}</StoryApp>);
     await screen.findByText(/Two things are overdue/);

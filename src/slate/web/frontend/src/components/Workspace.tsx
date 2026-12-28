@@ -414,7 +414,10 @@ function ModeLink() {
     : settings.enabled === false
       ? ["Off", "The agent is off. Turn it on in Settings."]
       : settings.mode === "apply"
-        ? ["Applies changes", "Slate applies changes at once. Deletes still wait for you."]
+        ? [
+            "Applies changes",
+            "Slate applies changes at once, each with an Undo. Deletes still wait for you.",
+          ]
         : ["Proposes changes", "Slate proposes changes and waits for you."];
   return (
     <button
@@ -698,7 +701,10 @@ function Dock() {
   const waiting = (live ?? [])
     .flatMap((x) => x.pendingIds)
     .filter((id) => pending?.find((p) => p.id === id)?.status === "pending").length;
-  const changed = (live ?? []).flatMap((x) => x.applied.flatMap((a) => a.tasks)).length;
+  const changed = (live ?? [])
+    .flatMap((x) => x.pendingIds)
+    .map((id) => pending?.find((p) => p.id === id))
+    .filter((p) => p?.auto_applied && p.status === "applied").length;
   const line = !live?.length
     ? null
     : [

@@ -399,6 +399,37 @@ async def test_agent_settings_pending_changes_and_messages(raw_factory):
         assert await uow.agent_messages.list_for_conversation(convo.id) == []
         assert (await uow.settings.get()).agent_enabled is False
 
+    # forget: what the assistant and MCP clients did, applied or undone, once it is old.
+    month = timedelta(days=30)
+    rows = [
+        ("mcp", PendingStatus.APPLIED, NOW - month - timedelta(days=1)),
+        ("agent", PendingStatus.UNDONE, NOW - month - timedelta(days=1)),
+        ("triage", PendingStatus.APPLIED, NOW - month - timedelta(days=1)),
+        ("mcp", PendingStatus.DISMISSED, NOW - month - timedelta(days=1)),
+        ("mcp", PendingStatus.APPLIED, NOW - month + timedelta(days=1)),
+        ("agent", PendingStatus.PENDING, None),
+    ]
+    for ws in (ws_a, ws_b):
+        async with raw_factory(ws) as uow:
+            for origin, status, at in rows:
+                await uow.pending_changes.add(
+                    PendingChange("save_tasks", {}, origin, origin, owner, status, resolved_at=at)
+                )
+            await uow.commit()
+    async with raw_factory(ws_a) as uow:
+        await uow.pending_changes.forget(NOW - month)
+        await uow.commit()
+    async with raw_factory(ws_a) as uow:
+        left = [(x.origin, x.status) for x in await uow.pending_changes.list() if x.id != p.id]
+        assert sorted(left) == [
+            ("agent", "pending"),
+            ("mcp", "applied"),
+            ("mcp", "dismissed"),
+            ("triage", "applied"),
+        ]
+    async with raw_factory(ws_b) as uow:
+        assert len(await uow.pending_changes.list()) == len(rows)
+
 
 async def test_agent_conversations(raw_factory):
     """Newest first, unarchived only, counted; per workspace; ids unique everywhere."""

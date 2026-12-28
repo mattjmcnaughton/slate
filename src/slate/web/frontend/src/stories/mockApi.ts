@@ -660,6 +660,35 @@ function assistantData() {
       created_at: ago(1.4),
     },
   ];
+  // What Slate did on its own in the conversation (Agent mode apply), kept with an undo.
+  const ran: PendingChange[] = [
+    {
+      ...change(
+        20,
+        "save_tasks",
+        "Update SLT-4: Buy birthday card for Sam",
+        { tasks: [{ ref: "SLT-4", priority: 2, due_date: nextWeekday(6) }] },
+        "applied",
+      ),
+      auto_applied: true,
+      task_id: tid(4),
+      changes: [
+        { field: "priority", from: null, to: "2" },
+        { field: "due", from: d(3), to: nextWeekday(6) },
+      ],
+    },
+    {
+      ...change(
+        21,
+        "complete_task",
+        "Complete SLT-20: Find a training plan",
+        { ref: "SLT-20" },
+        "applied",
+      ),
+      auto_applied: true,
+      task_id: tid(20),
+    },
+  ];
   const msg = (n: number, role: AgentMessage["role"], content: string, ids: string[] = []) => ({
     id: uuid(8, n),
     role,
@@ -675,6 +704,13 @@ function assistantData() {
       "agent",
       "Two things are overdue: **Return library books** and **Buy paint and rollers**. The library run fits Saturday, so I drafted that move, plus a task to pick up the tile while you're out. I also drafted deleting the canceled cabinet-handles task.",
       pending.slice(0, 3).map((p) => p.id),
+    ),
+    msg(3, "owner", "Also move Sam's card to Saturday as High, and the training plan is found."),
+    msg(
+      4,
+      "agent",
+      "Done. The card is on Saturday at High, and **Find a training plan** is complete.",
+      ran.map((p) => p.id),
     ),
   ];
   const apiKeys: ApiKey[] = [
@@ -844,7 +880,7 @@ function assistantData() {
       "The offsite week has three free mornings. I moved the long run to Sunday and kept the two short runs.",
     ),
   ];
-  return { pending: [...pending, ...background], conversation, chats, apiKeys };
+  return { pending: [...pending, ...ran, ...background], conversation, chats, apiKeys };
 }
 
 const emptyDb = (): Db => ({

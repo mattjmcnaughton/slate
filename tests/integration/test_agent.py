@@ -767,3 +767,200 @@ def test_agents_edit_comments_delete_records_and_restore_from_the_trash(client):
     assert trashed["key"] == ref
     assert call(client, key, "restore_task", {"ref": ref})["outcome"] == "applied"
     assert [x["key"] for x in call(client, key, "find_tasks", {"q": "Sweep"})["tasks"]] == [ref]
+
+
+def _review(c: TestClient, pid: str) -> dict:
+    [p] = [
+        x for x in c.get("/api/pending-changes", params={"status": "all"}).json() if x["id"] == pid
+    ]
+    return p
+
+
+def _undo(c: TestClient, pid: str) -> dict:
+    r = c.post(f"/api/pending-changes/{pid}/undo")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_every_write_an_agent_applies_is_kept_in_review_and_undo_puts_it_back(client):
+    key, agent_id = _mcp_key(client)
+    _set(client, mode="apply")
+    area = client.post("/api/areas", json={"name": "Home"}).json()
+    project = client.post("/api/projects", json={"name": "Kitchen"}).json()
+    old, new = (client.post("/api/labels", json={"name": n}).json() for n in ("errand", "call"))
+    task = client.post(
+        "/api/tasks",
+        json={
+            "title": "Call the plumber",
+            "description": "About the sink",
+            "priority": 3,
+            "area_id": area["id"],
+            "label_ids": [old["id"]],
+            "status": "in_progress",
+        },
+    ).json()
+    ref = task["key"]
+    fields = ("title", "description", "priority", "project_id", "area_id", "label_ids")
+    fields += ("due_date", "due_time", "duration_minutes", "status")
+    before = {k: task[k] for k in fields}
+
+    # An update: every field sent goes back, an empty date is empty again, and the area
+    # the project replaced returns.
+    out = call(
+        client,
+        key,
+        "save_tasks",
+        {
+            "tasks": [
+                {
+                    "ref": ref,
+                    "title": "Ring the plumber",
+                    "description": "",
+                    "priority": 1,
+                    "project_id": project["id"],
+                    "label_ids": [new["id"]],
+                    "due_string": "dec 31 5pm",
+                    "duration_minutes": 30,
+                }
+            ]
+        },
+    )
+    [pid] = out["pending_change_ids"]
+    kept = _review(client, pid)
+    assert (kept["status"], kept["auto_applied"], kept["undoable"]) == ("applied", True, True)
+    assert (kept["origin"], kept["agent_id"], kept["task_id"]) == ("mcp", agent_id, task["id"])
+    assert kept["summary"] == "Update SLT-1: Ring the plumber"
+    shown = {c["field"]: (c["from"], c["to"]) for c in kept["changes"]}
+    assert shown["priority"] == ("Medium", "Urgent") and shown["labels"] == ("errand", "call")
+    assert shown["project"] == (None, "Kitchen") and shown["area"] == ("Home", None)
+    assert shown["due"] == (None, "Thu Dec 31 17:00")
+    assert client.get(f"/api/tasks/{ref}").json()["area_id"] is None
+    undone = _undo(client, pid)
+    assert (undone["status"], undone["undoable"], undone["auto_applied"]) == ("undone", False, True)
+    assert {k: client.get(f"/api/tasks/{ref}").json()[k] for k in fields} == before
+    # Once only: a second undo changes nothing.
+    client.patch(f"/api/tasks/{ref}", json={"priority": 2})
+    assert _undo(client, pid)["status"] == "undone"
+    assert client.get(f"/api/tasks/{ref}").json()["priority"] == 2
+
+    # Completing goes back to the status it had, not to todo.
+    [pid] = call(client, key, "complete_task", {"ref": ref})["pending_change_ids"]
+    assert client.get(f"/api/tasks/{ref}").json()["status"] == "done"
+    _undo(client, pid)
+    assert client.get(f"/api/tasks/{ref}").json()["status"] == "in_progress"
+
+    # New items go to the Trash, one Review entry each.
+    made = call(
+        client, key, "save_tasks", {"tasks": [{"title": "Buy tape"}, {"title": "Buy glue"}]}
+    )
+    tape, glue = made["pending_change_ids"]
+    assert _review(client, glue)["summary"] == "New task: Buy glue"
+    _undo(client, glue)
+    assert "Buy tape" in _tasks(client) and "Buy glue" not in _tasks(client)
+    assert [x["title"] for x in client.get("/api/trash").json()] == ["Buy glue"]
+
+    # A comment is removed again, and a subtask is an item of its own again.
+    [pid] = call(client, key, "add_comment", {"ref": ref, "body": "Left a message"})[
+        "pending_change_ids"
+    ]
+    _undo(client, pid)
+    assert call(client, key, "get_task", {"ref": ref})["comments"] == []
+    sub = made["tasks"][0]["key"]
+    [pid] = call(client, key, "save_tasks", {"tasks": [{"ref": sub, "parent": ref}]})[
+        "pending_change_ids"
+    ]
+    assert client.get(f"/api/tasks/{sub}").json()["parent_id"] == task["id"]
+    _undo(client, pid)
+    assert client.get(f"/api/tasks/{sub}").json()["parent_id"] is None
+
+    # A run of a repeating item moves on and is counted: kept in Review, with no Undo.
+    daily = client.post("/api/tasks", json={"title": "Water", "due_string": "every day"}).json()
+    [pid] = call(client, key, "complete_task", {"ref": daily["key"]})["pending_change_ids"]
+    kept = _review(client, pid)
+    assert (kept["auto_applied"], kept["undoable"]) == (True, False)
+    assert _undo(client, pid)["status"] == "applied"
+
+
+def test_undo_puts_an_item_back_in_its_place_and_an_agent_cannot_undo_into_a_delete(client):
+    key, _ = _mcp_key(client)
+    _set(client, mode="apply")
+    a, b, c = (client.post("/api/tasks", json={"title": x}).json()["key"] for x in "abc")
+
+    def order() -> list[str]:
+        rows = client.get("/api/tasks", params={"sort": "rank"}).json()
+        return [x["title"] for x in rows]
+
+    assert order() == ["a", "b", "c"]
+    [top] = call(client, key, "rank_task", {"ref": c, "place": "top"})["pending_change_ids"]
+    [low] = call(client, key, "rank_task", {"ref": a, "after": b})["pending_change_ids"]
+    assert order() == ["c", "b", "a"]
+    # An agent undoes an ordinary write through the Review tool.
+    call(client, key, "review_pending_change", {"id": low, "action": "undo"})
+    call(client, key, "review_pending_change", {"id": top, "action": "undo"})
+    assert order() == ["a", "b", "c"]
+
+    # Taking back a new project deletes it, and deletes are the owner's.
+    [pid] = call(client, key, "save_project", {"name": "Garden"})["pending_change_ids"]
+    args = {"id": pid, "action": "undo"}
+    assert fail(client, key, "review_pending_change", args).startswith("owner_only")
+    assert [p["name"] for p in client.get("/api/projects").json()] == ["Garden"]
+    _undo(client, pid)
+    assert client.get("/api/projects").json() == []
+
+    # A renamed label gets its name back.
+    label = client.post("/api/labels", json={"name": "errand"}).json()
+    [pid] = call(client, key, "save_label", {"id": label["id"], "name": "errands"})[
+        "pending_change_ids"
+    ]
+    _undo(client, pid)
+    assert [x["name"] for x in client.get("/api/labels").json()] == ["errand"]
+
+
+def test_a_change_the_owner_applies_can_be_undone_and_the_sidebar_keeps_its_own(client):
+    key, _ = _mcp_key(client)
+    ref = client.post("/api/tasks", json={"title": "Old", "priority": 4}).json()["key"]
+    drafts = [
+        call(client, key, "save_tasks", {"tasks": [{"ref": ref, "priority": 1}]}),
+        call(client, key, "delete_task", {"ref": ref}),
+    ]
+    edit, delete = (d["pending_change_ids"][0] for d in drafts)
+    applied = client.post(f"/api/pending-changes/{edit}/apply", json={}).json()
+    assert (applied["undoable"], applied["auto_applied"]) == (True, False)
+    _undo(client, edit)
+    assert client.get(f"/api/tasks/{ref}").json()["priority"] == 4
+    # An approved delete comes back out of the Trash.
+    assert client.post(f"/api/pending-changes/{delete}/apply", json={}).json()["undoable"] is True
+    assert "Old" not in _tasks(client)
+    _undo(client, delete)
+    assert "Old" in _tasks(client) and client.get("/api/trash").json() == []
+
+    # What the sidebar applies arrives with the reply, and stays with it.
+    _set(client, enabled=True, mode="apply")
+    events = _events(_send(client, f"please complete {ref}").text)
+    [card] = [d for e, d in events if e == "pending_change"]
+    assert (card["status"], card["auto_applied"], card["origin"]) == ("applied", True, "agent")
+    convo = _messages(client, events[-1][1]["conversation_id"])
+    assert convo[1]["pending_change_ids"] == [card["id"]]
+    _undo(client, card["id"])
+    assert client.get(f"/api/tasks/{ref}").json()["status"] == "todo"
+
+
+def test_review_forgets_what_agents_did_after_thirty_days_and_keeps_what_waits(client):
+    key, _ = _mcp_key(client)
+    clock = client.app.state.container.clock
+    waiting = call(client, key, "save_tasks", {"tasks": [{"title": "Waits"}]})
+    _set(client, mode="apply")
+    old = call(client, key, "save_tasks", {"tasks": [{"title": "Old"}]})
+    clock.advance(days=29)
+    call(client, key, "save_tasks", {"tasks": [{"title": "Newer"}]})
+    listed = {p["id"] for p in client.get("/api/pending-changes", params={"status": "all"}).json()}
+    assert old["pending_change_ids"][0] in listed
+    clock.advance(days=2)
+    call(client, key, "save_tasks", {"tasks": [{"title": "Newest"}]})
+    rows = client.get("/api/pending-changes", params={"status": "all"}).json()
+    assert [p["summary"] for p in rows] == [
+        "New task: Waits",
+        "New task: Newer",
+        "New task: Newest",
+    ]
+    assert rows[0]["id"] == waiting["pending_change_ids"][0] and rows[0]["status"] == "pending"

@@ -1,6 +1,6 @@
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
-import { type AppliedEvent, plain, sendMessage } from "../lib/agentStream";
+import { sendMessage } from "../lib/agentStream";
 import {
   type AgentMessage,
   ApiError,
@@ -23,6 +23,7 @@ import { type Exchange, useDesk } from "../stores/desk";
 import { useUI } from "../stores/ui";
 import { Markdown } from "./Markdown";
 import { ProposalCard, useProposalActions } from "./Proposals";
+import { ActionRow } from "./Review";
 import { IconArchive, IconCheck, IconMic } from "./icons";
 
 const TOOL_LABELS: Record<string, string> = {
@@ -55,7 +56,6 @@ export function fromHistory(messages: AgentMessage[]): Exchange[] {
         tools: [],
         text: "",
         pendingIds: [],
-        applied: [],
         streaming: false,
       });
     } else if (out.length) {
@@ -144,7 +144,6 @@ export async function sendToAgent(
       tools: [],
       text: "",
       pendingIds: [],
-      applied: [],
       streaming: true,
     },
   ]);
@@ -165,11 +164,14 @@ export async function sendToAgent(
         });
       else if (ev.type === "pending_change") {
         rememberPending(qc, ev.change);
-        update((x) => ({ ...x, pendingIds: [...x.pendingIds, ev.change.id] }));
+        update((x) =>
+          x.pendingIds.includes(ev.change.id)
+            ? x
+            : { ...x, pendingIds: [...x.pendingIds, ev.change.id] },
+        );
       } else if (ev.type === "applied") {
         refreshAfterAgent(qc);
         useDesk.getState().touch(ev.applied.tasks.map((t) => String(t.id)));
-        update((x) => ({ ...x, applied: [...x.applied, ev.applied] }));
       } else if (ev.type === "error") update((x) => ({ ...x, error: ev.message }));
     });
   } catch (err) {
@@ -293,34 +295,37 @@ function KeyLink() {
   );
 }
 
-/** What the agent changed on its own in a reply, as rows you can open. */
-function AppliedCard({ a }: { a: AppliedEvent }) {
+const APPLIED_SHOWN = 8;
+
+/**
+ * What the agent changed on its own in a reply: each change, with one tap to take it
+ * back. A long run shows its first rows; the rest are in Review.
+ */
+function AppliedCard({ changes }: { changes: PendingChange[] }) {
+  const go = useGo();
+  const more = changes.length - APPLIED_SHOWN;
   return (
     <section className="overflow-hidden rounded-lg border border-line bg-panel">
-      <h3 className="flex min-h-[32px] items-center gap-2 border-b border-line px-4 text-meta font-medium text-ink3">
-        <span className="text-done">
-          <IconCheck size={12} />
-        </span>
-        <span className="min-w-0 flex-1 truncate">{a.summary}</span>
-      </h3>
-      {a.tasks.slice(0, 6).map((t) => (
+      <ol>
+        {changes.slice(0, APPLIED_SHOWN).map((p) => (
+          <ActionRow key={p.id} change={p} compact />
+        ))}
+      </ol>
+      {more > 0 && (
         <button
           type="button"
-          key={String(t.id)}
-          onClick={() => useUI.getState().openDetail(String(t.id))}
-          className="flex min-h-[44px] w-full items-center gap-2 border-b border-line/70 px-4 text-left last:border-b-0 hover:bg-hover desk:min-h-[36px]"
+          onClick={() => go("/review")}
+          className="flex min-h-[44px] w-full items-center border-t border-line/70 px-4 text-left text-meta text-ink3 hover:bg-hover desk:min-h-[36px] desk:px-5"
         >
-          <span className="min-w-0 flex-1 truncate text-ui text-ink">{plain(t.title)}</span>
-          <span className="text-meta tabular-nums text-ink3">{String(t.key ?? "")}</span>
+          {more} more in Review
         </button>
-      ))}
+      )}
     </section>
   );
 }
 
-function ProposalsCard({ ids, byId }: { ids: string[]; byId: Map<string, PendingChange> }) {
+function ProposalsCard({ list }: { list: PendingChange[] }) {
   const { apply } = useProposalActions();
-  const list = ids.map((id) => byId.get(id)).filter((p): p is PendingChange => Boolean(p));
   const open = list.filter((p) => p.status === "pending" && p.tool !== "delete_task");
   if (!list.length) return null;
   return (
@@ -348,6 +353,12 @@ function ProposalsCard({ ids, byId }: { ids: string[]; byId: Map<string, Pending
 
 function ExchangeView({ x, byId }: { x: Exchange; byId: Map<string, PendingChange> }) {
   const steps = x.tools.filter((t) => t.status !== "started" || x.streaming);
+  const changes = x.pendingIds
+    .map((id) => byId.get(id))
+    .filter((p): p is PendingChange => Boolean(p));
+  // What it did on its own, then what it asks you about.
+  const ran = changes.filter((p) => p.auto_applied);
+  const asks = changes.filter((p) => !p.auto_applied);
   return (
     <div className="flex flex-col gap-4">
       <div className="max-w-[86%] self-end rounded-xl rounded-br bg-hover px-3.5 py-2.5 text-body text-ink">
@@ -412,11 +423,8 @@ function ExchangeView({ x, byId }: { x: Exchange; byId: Map<string, PendingChang
               {x.errorCode === "model_key_required" && <KeyLink />}
             </div>
           )}
-          {x.applied.map((a, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: applied events only append
-            <AppliedCard key={i} a={a} />
-          ))}
-          {x.pendingIds.length > 0 && <ProposalsCard ids={x.pendingIds} byId={byId} />}
+          {ran.length > 0 && <AppliedCard changes={ran} />}
+          <ProposalsCard list={asks} />
         </div>
       </div>
     </div>

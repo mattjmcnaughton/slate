@@ -15,7 +15,7 @@ Signing in to the hosted app is limited to an allowlist of email addresses. To t
 - **Projects with a list or a board**, grouped into areas, with target dates, progress, subtasks, and comments.
 - **Recurring tasks** with Todoist-style rules such as `every tue` or `every! 3 days`.
 - **Keyboard everywhere**: `C` to add, `J`/`K` to move, `G T` for Today, `Ctrl+K` for the command palette, `?` for every shortcut. Light and dark themes.
-- **An assistant that drafts, you decide.** Slate, the assistant, sits in a column beside your lists (`Ctrl+J` shows or hides it). Ask it to triage, reschedule, or turn a screenshot into tasks. Its writes land as Pending changes you apply or dismiss. AI clients such as Claude Code connect to the same tools over MCP at `/mcp`.
+- **An assistant that drafts, you decide.** Slate, the assistant, sits in a column beside your lists (`Ctrl+J` shows or hides it). Ask it to triage, reschedule, or turn a screenshot into tasks. Its writes land as Pending changes you apply or dismiss; set to apply on its own, each change it makes is kept in Review with an Undo. AI clients such as Claude Code connect to the same tools over MCP at `/mcp`.
 
 ## Screenshots
 

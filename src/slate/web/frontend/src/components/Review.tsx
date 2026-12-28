@@ -150,13 +150,28 @@ function AgentSection({
   );
 }
 
-/** A change an agent made on its own: what, why, and one tap to take it back. */
-function ActionRow({ change }: { change: PendingChange }) {
+/** What a change did to an item's fields, in a line: "priority: 3 → 1, due: none → Dec 31". */
+function changeLine(change: PendingChange): string {
+  return (change.changes ?? [])
+    .map((c) =>
+      c.field === "description"
+        ? "description"
+        : `${c.field.toLowerCase()}: ${c.from ?? "none"} → ${c.to ?? "none"}`,
+    )
+    .join(", ");
+}
+
+/**
+ * A change an agent made on its own: what, why, and one tap to take it back. `compact`
+ * is the row under a reply in the conversation, which already says who and when.
+ */
+export function ActionRow({ change, compact }: { change: PendingChange; compact?: boolean }) {
   const { undo } = usePendingActions();
   const name = useAgentName();
   const undone = change.status === "undone";
+  const line = changeLine(change);
   return (
-    <li className="flex gap-3 border-b border-line/70 px-4 py-3 desk:px-5">
+    <li className="flex gap-3 border-b border-line/70 px-4 py-3 last:border-b-0 desk:px-5">
       <span className={`mt-[3px] ${undone ? "text-ink3" : "text-done"}`}>
         {undone ? <IconUndo size={14} /> : <IconCheck size={14} />}
       </span>
@@ -170,24 +185,32 @@ function ActionRow({ change }: { change: PendingChange }) {
         >
           {change.summary}
         </button>
+        {line && <p className="mt-0.5 line-clamp-2 break-words text-ui text-ink2">{line}</p>}
         {change.reason && (
           <p className="mt-0.5 font-serif text-body leading-[22px] text-ink2">{change.reason}</p>
         )}
-        <p className="mt-1 text-meta text-ink3">
-          {name(change.origin, change.agent_id)}
-          {change.resolved_at ? `, ${formatRelative(change.resolved_at)}` : ""}
-          {undone && ". Undone."}
-        </p>
+        {compact ? (
+          undone && <p className="mt-1 text-meta text-ink3">Undone.</p>
+        ) : (
+          <p className="mt-1 text-meta text-ink3">
+            {name(change.origin, change.agent_id)}
+            {change.resolved_at ? `, ${formatRelative(change.resolved_at)}` : ""}
+            {undone && ". Undone."}
+          </p>
+        )}
       </div>
-      {!undone && change.undoable !== false && (
-        <button
-          type="button"
-          className="btn btn-sm w-[58px] shrink-0"
-          onClick={() => undo.mutate(change.id)}
-        >
-          Undo
-        </button>
-      )}
+      {!undone &&
+        (change.undoable !== false ? (
+          <button
+            type="button"
+            className="btn btn-sm w-[58px] shrink-0"
+            onClick={() => undo.mutate(change.id)}
+          >
+            Undo
+          </button>
+        ) : (
+          <span className="w-[58px] shrink-0 pt-1.5 text-center text-meta text-ink3">No undo</span>
+        ))}
     </li>
   );
 }
@@ -239,7 +262,7 @@ export function ReviewPanel() {
       ) : waiting === 0 && actions.length === 0 && agents.length === 0 ? (
         <Empty
           title="Nothing to review"
-          body="Agents put changes here when they want your say. Changes they make on their own show up here too, each with an undo."
+          body="Agents put changes here when they want your say. Changes they make on their own show up here too, each with an undo, for 30 days."
         />
       ) : (
         <div className="pb-10">
@@ -260,7 +283,7 @@ export function ReviewPanel() {
               <h2 className="flex flex-wrap items-baseline gap-x-2 border-b border-line px-4 pb-1.5 text-ui font-semibold desk:px-5">
                 Applied without asking
                 <span className="text-meta font-normal text-ink3">
-                  by agents in Auto-apply or Autonomous mode
+                  by Slate, MCP clients, and background agents
                 </span>
               </h2>
               <ol>

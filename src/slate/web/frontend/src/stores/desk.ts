@@ -3,7 +3,6 @@
 
 import { create } from "zustand";
 import { isPhone } from "../hooks/useMedia";
-import type { AppliedEvent } from "../lib/agentStream";
 
 /** One exchange in the conversation: what the owner sent and the agent's streamed reply. */
 export interface Exchange {
@@ -20,8 +19,8 @@ export interface Exchange {
   tools: { name: string; status: "started" | "done" | "failed" }[];
   /** Markdown. */
   text: string;
+  /** Changes it drafted for you to answer, and those it applied on its own. */
   pendingIds: string[];
-  applied: AppliedEvent[];
   error?: string;
   /** The server's error code, such as model_key_required. */
   errorCode?: string;

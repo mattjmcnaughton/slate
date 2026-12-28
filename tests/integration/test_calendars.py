@@ -519,3 +519,49 @@ def test_agents_read_the_calendar_and_change_it_through_review(client, fake):
 
     assert fail(client, key, "delete_event", {"event_id": "bm9wZQ"}).startswith("invalid")
     assert fail(client, key, "save_event", {**lunch, "event_id": "x"}).startswith("invalid")
+
+
+def test_an_event_an_agent_moved_or_added_goes_back_with_undo(client, fake):
+    _fastmail(client)
+    key = _key(client, "mcp")
+    _set(client, mode="apply")
+    day = {"start": "2026-11-21", "end": "2026-11-21"}
+
+    def review() -> dict:
+        found = _events(client)["events"]
+        row = next(e for e in found if e["uid"] == "review")
+        return {k: v for k, v in row.items() if k != "etag"}  # every save gives a new one
+
+    was = review()
+    assert (was["title"], was["date"], was["start"], was["minutes"]) == (
+        "Design review",
+        "2026-11-21",
+        "13:00:00",
+        60,
+    )
+    row = next(
+        e
+        for e in call(client, key, "find_events", day)["events"]
+        if e["title"]["untrusted"] == "Design review"
+    )
+    move = {"event_id": row["event_id"], "title": "Review", "date": "2026-11-24", "start": "09:00"}
+    [moved] = call(client, key, "save_event", {**move, "minutes": 30})["pending_change_ids"]
+    assert (review()["title"], review()["date"], review()["minutes"]) == (
+        "Review",
+        "2026-11-24",
+        30,
+    )
+    # An agent may take its own move back: it is a change, not a delete.
+    call(client, key, "review_pending_change", {"id": moved, "action": "undo"})
+    assert review() == was
+
+    # Taking back a new event deletes it, which is the owner's to do.
+    personal = call(client, key, "find_events", day)["calendars"][0]["calendar_id"]
+    lunch = {"calendar_id": personal, "title": "Lunch with Sam", "date": "2026-11-22"}
+    [added] = call(client, key, "save_event", {**lunch, "start": "12:30"})["pending_change_ids"]
+    titles = lambda: {e["title"] for e in _events(client)["events"]}  # noqa: E731
+    assert "Lunch with Sam" in titles()
+    args = {"id": added, "action": "undo"}
+    assert fail(client, key, "review_pending_change", args).startswith("owner_only")
+    assert client.post(f"/api/pending-changes/{added}/undo").json()["status"] == "undone"
+    assert "Lunch with Sam" not in titles()

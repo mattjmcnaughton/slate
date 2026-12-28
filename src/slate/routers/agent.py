@@ -95,11 +95,11 @@ class PendingChangeOut(BaseModel):
         default=[], description="Fields it changes: [{field, from, to}]."
     )
     auto_applied: bool = Field(
-        default=False, description="A background agent applied it without asking."
+        default=False,
+        description="An agent applied it without asking: the assistant or an MCP client in "
+        "Agent mode apply, or a background agent.",
     )
-    undoable: bool = Field(
-        default=False, description="Applied by a background agent on its own; can be undone."
-    )
+    undoable: bool = Field(default=False, description="Applied, and Undo can take it back.")
     input: dict[str, Any] = Field(description="The tool's arguments; editable before applying.")
     result: dict[str, Any] | None
     error: str | None
@@ -307,10 +307,12 @@ async def list_pending(
     container: ContainerDep,
     status: Annotated[PendingStatus | Literal["all"], Query()] = PendingStatus.PENDING,
 ) -> list[dict]:
-    """Changes drafted by the assistant or MCP clients. Newest last."""
+    """Changes agents drafted, and those they applied without asking. Newest last: the
+    latest 200, and before them everything still pending."""
     async with container.uow_factory(user.workspace_id) as uow:
         rows = await uow.pending_changes.list(None if status == "all" else status)
-    return [pending_json(p) for p in rows[-200:]]
+    waiting = [p for p in rows[:-200] if p.status == PendingStatus.PENDING]
+    return [pending_json(p) for p in waiting + rows[-200:]]
 
 
 @router.post(
@@ -603,7 +605,7 @@ async def run_background_agent(key: str, user: BrowserUserDep, container: Contai
     tags=["pending changes"],
     response_model=PendingChangeOut,
     responses={**ERRORS, 404: {"description": "No such Pending change"}},
-    summary="Undo a change a background agent applied",
+    summary="Undo an applied change",
 )
 async def undo_pending_change(
     pending_id: UUID, user: BrowserUserDep, container: ContainerDep

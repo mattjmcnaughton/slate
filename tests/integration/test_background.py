@@ -186,6 +186,21 @@ def fake_place(monkeypatch):
     return install
 
 
+def test_undoing_a_proposal_returns_the_item_to_how_it_was_when_you_applied_it(fake_model):
+    c = _app()
+    assert save_key(c).status_code == 200
+    chore = _add(c, "Order tiles")
+    fake_model(lambda: [Suggestion(ref=chore["key"], priority=2, reason="Kitchen work.")])
+    assert c.post("/api/agents/triage/run").json() == {"proposed": 1, "applied": 0}
+    [proposal] = _changes(c, "pending")
+    # The owner changes the item, then applies the proposal anyway.
+    c.patch(f"/api/tasks/{chore['id']}", json={"priority": 4})
+    assert c.post(f"/api/pending-changes/{proposal['id']}/apply", json={}).status_code == 200
+    assert c.get(f"/api/tasks/{chore['id']}").json()["priority"] == 2
+    c.post(f"/api/pending-changes/{proposal['id']}/undo")
+    assert c.get(f"/api/tasks/{chore['id']}").json()["priority"] == 4
+
+
 def _app_with_clock():
     container = _container(model_key_secret=SECRET)
     assert isinstance(container.clock, FixedClock)

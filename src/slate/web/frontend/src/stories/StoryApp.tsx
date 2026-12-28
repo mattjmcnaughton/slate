@@ -51,7 +51,6 @@ const STREAMING: Exchange = {
   ],
   text: "Saturday has three stops and they are close together. Start at the tile shop when it opens at 9, since the samples",
   pendingIds: [],
-  applied: [],
   streaming: true,
 };
 
