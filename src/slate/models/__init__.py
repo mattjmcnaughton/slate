@@ -30,6 +30,7 @@ from sqlalchemy import (
     Uuid,
     false,
     text,
+    true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
@@ -144,6 +145,7 @@ class WorkspaceRow(Base):
     agent_instructions: Mapped[str] = mapped_column(Text, default="")
     background_agents: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=dict)
     planning: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    projects_by_area: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(TS)
 
 

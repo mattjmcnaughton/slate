@@ -186,7 +186,9 @@ async def me(user: UserDep) -> UserOut:
 @router.get("/settings", response_model=SettingsOut, tags=["account"])
 async def get_settings(svc: ServiceDep) -> SettingsOut:
     s = await svc.uow.settings.get()
-    return SettingsOut(timezone=s.timezone, **planning.read(s).model_dump())
+    return SettingsOut(
+        timezone=s.timezone, projects_by_area=s.projects_by_area, **planning.read(s).model_dump()
+    )
 
 
 @router.patch("/settings", response_model=SettingsOut, tags=["account"])
@@ -200,6 +202,8 @@ async def patch_settings(
         except (ZoneInfoNotFoundError, ValueError) as e:
             raise HTTPException(422, f"Unknown time zone {body.timezone}") from e
         s.timezone = body.timezone
+    if body.projects_by_area is not None:
+        s.projects_by_area = body.projects_by_area
     hours = body.model_dump(include={"day_start", "day_end", "unavailable"}, exclude_none=True)
     try:
         plan = planning.Planning.model_validate(planning.read(s).model_dump() | hours)
@@ -211,7 +215,9 @@ async def patch_settings(
     if body.timezone is not None:
         # Daily agents run at an hour in this zone; their schedule is held in memory.
         await request.app.state.background.refresh(user.workspace_id)
-    return SettingsOut(timezone=s.timezone, **plan.model_dump())
+    return SettingsOut(
+        timezone=s.timezone, projects_by_area=s.projects_by_area, **plan.model_dump()
+    )
 
 
 # --- API keys (browser session only) ---------------------------------------------------

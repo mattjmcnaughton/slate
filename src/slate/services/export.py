@@ -45,6 +45,7 @@ async def export_workspace(uow: UnitOfWork, clock: Clock) -> dict[str, Any]:
                 "how_i_work": settings.agent_instructions,
                 "background_agents": settings.background_agents,
                 "planning": settings.planning,
+                "projects_by_area": settings.projects_by_area,
             },
             "areas": _rows(await uow.areas.list()),
             "projects": _rows(await uow.projects.list()),

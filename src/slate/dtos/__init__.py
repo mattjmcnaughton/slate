@@ -138,15 +138,20 @@ class ConsentResult(Model):
 
 
 class SettingsOut(Planning):
-    """The time zone, and the planning hours Plan and the agents look for free time in."""
+    """The time zone, the planning hours Plan and the agents look for free time in, and how
+    the sidebar lists projects."""
 
     timezone: str
+    projects_by_area: bool = Field(
+        description="The sidebar lists projects under their areas; false lists them as one list."
+    )
 
 
 class SettingsPatch(Model):
     """Unsent fields stay as they are. ``unavailable`` replaces the whole list."""
 
     timezone: str | None = None
+    projects_by_area: bool | None = None
     day_start: time | None = None
     day_end: time | None = None
     unavailable: list[Unavailable] | None = Field(default=None, max_length=20)

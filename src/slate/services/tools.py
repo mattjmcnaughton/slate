@@ -271,6 +271,7 @@ async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
             (t.AgentRow(id=a.id, name=a.name) for a in agents if a.id == svc.agent_id), None
         ),
         assistant_enabled=settings.agent_enabled,
+        projects_by_area=settings.projects_by_area,
         background_agents=[t.BackgroundAgentRow(**row) for row in _background().rows(settings)],
     )
 
@@ -900,7 +901,7 @@ async def _drafts_delete_record(svc: TaskService, a: t.DeleteRecord) -> list[Dra
 
 
 async def _prepare_settings(svc: TaskService, a: t.SaveSettings) -> t.SaveSettings:
-    if a.how_i_work is None and a.timezone is None and a.assistant_enabled is None:
+    if all(v is None for v in a.model_dump().values()):
         raise ValidationError("Send at least one setting")
     if a.timezone is not None:
         try:
@@ -919,6 +920,8 @@ async def save_settings(svc: TaskService, a: t.SaveSettings) -> t.WriteResult:
         s.timezone = a.timezone
     if a.assistant_enabled is not None:
         s.agent_enabled = a.assistant_enabled
+    if a.projects_by_area is not None:
+        s.projects_by_area = a.projects_by_area
     await svc.uow.settings.save(s)
     if a.timezone is not None:
         # Daily agents run at an hour in this zone; their schedule is held in memory.
@@ -936,6 +939,9 @@ async def _drafts_settings(svc: TaskService, a: t.SaveSettings) -> list[Draft]:
         parts.append(f"set the time zone to {a.timezone}")
     if a.assistant_enabled is not None:
         parts.append(f"turn the assistant {'on' if a.assistant_enabled else 'off'}")
+    if a.projects_by_area is not None:
+        grouped = "under their areas" if a.projects_by_area else "as one list"
+        parts.append(f"list sidebar projects {grouped}")
     return [("Settings: " + ", ".join(parts), a)]
 
 
@@ -1580,6 +1586,7 @@ async def _undo_settings(svc: TaskService, a: t.SaveSettings) -> Plan:
         "how_i_work": s.agent_instructions,
         "timezone": s.timezone,
         "assistant_enabled": s.agent_enabled,
+        "projects_by_area": s.projects_by_area,
     }
     back = t.SaveSettings(**{k: v for k, v in old.items() if getattr(a, k) is not None})
     return {"undo": [_step("save_settings", back)]}
@@ -1926,7 +1933,8 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "save_settings",
         "write",
-        "Change How I work (the whole text), the time zone, or the sidebar assistant's switch. "
+        "Change How I work (the whole text), the time zone, the sidebar assistant's switch, "
+        "or whether the sidebar lists projects under their areas. "
         "Always waits for the owner's approval, since it changes how every agent works.",
         t.SaveSettings,
         save_settings,

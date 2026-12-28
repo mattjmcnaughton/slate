@@ -951,6 +951,7 @@ const emptyDb = (): Db => ({
 // The time zone and planning hours. Work is unavailable on weekdays, as an owner might set.
 const workspaceSettings: Settings = {
   timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  projects_by_area: true,
   day_start: "08:00:00",
   day_end: "21:00:00",
   unavailable: [{ label: "Work", days: [0, 1, 2, 3, 4], start: "09:00:00", end: "17:00:00" }],

@@ -669,6 +669,24 @@ function GeneralTab() {
               </button>
             </div>
           </Row>
+          <Row label="Sidebar projects" hint="Your order is kept either way.">
+            <div className="seg" role="group" aria-label="Sidebar projects">
+              <button
+                type="button"
+                aria-pressed={settings?.projects_by_area !== false}
+                onClick={() => patch.mutate({ projects_by_area: true })}
+              >
+                By area
+              </button>
+              <button
+                type="button"
+                aria-pressed={settings?.projects_by_area === false}
+                onClick={() => patch.mutate({ projects_by_area: false })}
+              >
+                One list
+              </button>
+            </div>
+          </Row>
           <Row label="Time zone" hint="Due dates and Today follow this zone.">
             <div className="flex flex-wrap items-center gap-2">
               <select

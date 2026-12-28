@@ -236,6 +236,10 @@ class Overview(Out):
         "the Slate sidebar, which has no queue."
     )
     assistant_enabled: bool = Field(default=False, description="The Slate sidebar assistant.")
+    projects_by_area: bool = Field(
+        default=True,
+        description="The sidebar lists projects under their areas; false lists them as one list.",
+    )
     background_agents: list[BackgroundAgentRow] = Field(
         default=[], description="Agents that run in the background on the owner's AI key."
     )
@@ -597,6 +601,10 @@ class SaveSettings(In):
         default=None, max_length=64, description="IANA time zone, such as America/New_York."
     )
     assistant_enabled: bool | None = Field(default=None, description="The sidebar assistant.")
+    projects_by_area: bool | None = Field(
+        default=None,
+        description="true lists the sidebar's projects under their areas; false as one list.",
+    )
 
 
 class SaveBackgroundAgent(In):

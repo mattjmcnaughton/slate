@@ -207,6 +207,8 @@ class Settings:
     background_agents: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Planning hours and unavailable times, as stored (``services/planning.py``).
     planning: dict[str, Any] = field(default_factory=dict)
+    # The sidebar lists projects under their areas; False lists them as one list.
+    projects_by_area: bool = True
 
 
 class PendingStatus(StrEnum):
@@ -358,6 +360,7 @@ class Workspace:
     agent_instructions: str = ""
     background_agents: dict[str, dict[str, Any]] = field(default_factory=dict)
     planning: dict[str, Any] = field(default_factory=dict)
+    projects_by_area: bool = True
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None
 

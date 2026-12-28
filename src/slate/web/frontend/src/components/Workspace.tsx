@@ -14,6 +14,7 @@ import {
   useNeedsKey,
   usePendingChanges,
   useProjects,
+  useSettings,
 } from "../lib/queries";
 import {
   AGENT_WIDTH_DEFAULT,
@@ -179,16 +180,29 @@ function useTodayCount(): number | undefined {
     : undefined;
 }
 
-function Rail({ inert }: { inert: boolean }) {
+/**
+ * The open projects the rail and the phone's More sheet list, by area in the owner's order,
+ * and whether to show them under their areas or as one list (a setting in General).
+ */
+function useSidebarProjects() {
   const areas = useAreas().data ?? [];
   const projects = useProjects().data ?? [];
+  const byArea = useSettings().data?.projects_by_area !== false;
+  const live = projects.filter((p) => p.status !== "done" && p.status !== "canceled");
+  const groups = [...areas, null]
+    .map((area) => ({ area, projects: live.filter((p) => p.area_id === (area?.id ?? null)) }))
+    .filter((g) => g.projects.length);
+  return { byArea, groups };
+}
+
+function Rail({ inert }: { inert: boolean }) {
+  const sidebar = useSidebarProjects();
   const inbox = useInbox();
   const triage = useTriage();
   const waiting = useWaiting();
   const todayCount = useTodayCount();
   const theme = useTheme();
   const go = useGo();
-  const live = projects.filter((p) => p.status !== "done" && p.status !== "canceled");
 
   return (
     <nav
@@ -250,29 +264,37 @@ function Rail({ inert }: { inert: boolean }) {
           >
             Projects
           </button>
-          {[...areas, null].map((area) => {
-            const own = live.filter((p) => p.area_id === (area?.id ?? null));
-            if (!own.length) return null;
-            return (
-              <div key={area?.id ?? "none"} className="mb-1.5">
-                <div className="flex h-7 items-center gap-2.5 px-2.5 text-ui text-ink">
-                  <span className="flex w-4 justify-center">
-                    <Dot color={area?.color ?? "rgb(var(--ink3))"} />
-                  </span>
-                  <span className="truncate">{area?.name ?? "No area"}</span>
+          {sidebar.byArea
+            ? sidebar.groups.map(({ area, projects }) => (
+                <div key={area?.id ?? "none"} className="mb-1.5">
+                  <div className="flex h-7 items-center gap-2.5 px-2.5 text-ui text-ink">
+                    <span className="flex w-4 justify-center">
+                      <Dot color={area?.color ?? "rgb(var(--ink3))"} />
+                    </span>
+                    <span className="truncate">{area?.name ?? "No area"}</span>
+                  </div>
+                  {projects.map((p) => (
+                    <RailItem
+                      key={p.id}
+                      to={`/projects/${p.id}`}
+                      label={p.name}
+                      count={p.open_count}
+                      indent
+                    />
+                  ))}
                 </div>
-                {own.map((p) => (
+              ))
+            : sidebar.groups.flatMap(({ area, projects }) =>
+                projects.map((p) => (
                   <RailItem
                     key={p.id}
                     to={`/projects/${p.id}`}
+                    icon={<Dot color={p.color ?? area?.color ?? "rgb(var(--ink3))"} />}
                     label={p.name}
                     count={p.open_count}
-                    indent
                   />
-                ))}
-              </div>
-            );
-          })}
+                )),
+              )}
         </div>
       </div>
       <div className="flex items-center gap-1 border-t border-line px-2 py-2">
@@ -774,7 +796,7 @@ function Hints({ path }: { path: string }) {
 /** Phone: every view the rail offers, as a sheet above the tab bar. */
 function MoreSheet({ onClose }: { onClose: () => void }) {
   const go = useGo();
-  const projects = useProjects().data ?? [];
+  const sidebar = useSidebarProjects();
   const theme = useTheme();
   const open = (to: string) => {
     onClose();
@@ -809,12 +831,22 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
         {item("/triage", <IconTriage size={18} />, "Triage")}
         {item("/all", <IconAll size={18} />, "All items")}
         {item("/projects", <IconProjects size={18} />, "Projects")}
-        {projects
-          .filter((p) => p.status === "active")
-          .slice(0, 6)
-          .map((p) =>
-            item(`/projects/${p.id}`, <Dot color={p.color ?? "rgb(var(--ink3))"} />, p.name),
-          )}
+        {sidebar.groups.map(({ area, projects }) => (
+          <div key={area?.id ?? "none"}>
+            {sidebar.byArea && (
+              <div className="flex h-8 items-end gap-3 px-5 pb-1 text-meta font-medium text-ink3">
+                {area?.name ?? "No area"}
+              </div>
+            )}
+            {projects.map((p) =>
+              item(
+                `/projects/${p.id}`,
+                <Dot color={p.color ?? area?.color ?? "rgb(var(--ink3))"} />,
+                p.name,
+              ),
+            )}
+          </div>
+        ))}
         <div className="my-1 border-t border-line" />
         {item("/settings", <IconSettings size={18} />, "Settings")}
         <button

@@ -686,7 +686,12 @@ def test_review_queue_from_mcp_needs_apply_mode_and_leaves_owner_changes_to_the_
     ref = client.post("/api/tasks", json={"title": "Old"}).json()["key"]
     owner_only = [
         call(client, key, "delete_task", {"ref": ref}),
-        call(client, key, "save_settings", {"how_i_work": "File errands under Home."}),
+        call(
+            client,
+            key,
+            "save_settings",
+            {"how_i_work": "File errands under Home.", "projects_by_area": False},
+        ),
         call(
             client,
             key,
@@ -703,6 +708,8 @@ def test_review_queue_from_mcp_needs_apply_mode_and_leaves_owner_changes_to_the_
         assert client.post(f"/api/pending-changes/{pid}/apply", json={}).status_code == 200
     overview = call(client, key, "get_overview", {})
     assert overview["how_i_work"] == "File errands under Home."
+    assert overview["projects_by_area"] is False
+    assert client.get("/api/settings").json()["projects_by_area"] is False
     [dups] = [a for a in overview["background_agents"] if a["key"] == "duplicates"]
     assert (dups["mode"], dups["enabled"]) == ("autonomous", True)
 
@@ -987,6 +994,7 @@ def test_free_time_is_found_in_the_owners_hours_and_around_unavailable_times(cli
     key, _ = _mcp_key(client)
     assert client.get("/api/settings").json() == {
         "timezone": "America/New_York",
+        "projects_by_area": True,
         "day_start": "09:00:00",
         "day_end": "18:00:00",
         "unavailable": [],
