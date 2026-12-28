@@ -123,6 +123,7 @@ export function StoryApp({ params, children }: { params: SlateParams; children: 
       touched: desk.touched ?? [],
       seen: [],
       setupHidden: !desk.setup,
+      setupSkipped: [],
       board: Boolean(desk.board),
       reviewCursor: 0,
       live: desk.conversation === "streaming" ? [STREAMING] : desk.fresh ? [] : null,

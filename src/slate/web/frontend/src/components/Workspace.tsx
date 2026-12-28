@@ -46,7 +46,7 @@ import {
 import { useProposalActions } from "./Proposals";
 import { QuickAddModal } from "./QuickAdd";
 import { ReviewPanel, queueOrder, reviewOrder } from "./Review";
-import { SetupSteps } from "./Setup";
+import { SetupSteps, useFirstRun } from "./Setup";
 import { ModeLine, useGlobalKeys } from "./Shell";
 import { TaskDetail } from "./TaskDetail";
 import {
@@ -328,6 +328,7 @@ function Welcome({
   const waiting = useWaiting();
   const go = useGo();
   const settingUp = !useDesk((s) => s.setupHidden);
+  const firstRun = useFirstRun() && settingUp;
   const todo =
     agenda?.days
       .find((d) => d.date === agenda.today)
@@ -345,10 +346,16 @@ function Welcome({
     <div className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="mx-auto mt-auto w-full max-w-[680px] px-5 pb-5 pt-4">
         <h2 className={`min-h-[28px] ${large ? "headline" : "font-serif text-heading text-ink"}`}>
-          {agenda ? formatLong(agenda.today) : ""}
+          {firstRun ? "Welcome to Slate" : agenda ? formatLong(agenda.today) : ""}
         </h2>
         <p className="mt-2 min-h-[52px] max-w-[54ch] font-serif text-prose text-ink2">
-          {agenda ? (
+          {firstRun ? (
+            // A new account has nothing to count yet, so say how the screen works instead.
+            <>
+              Your items live in the lists, and I am Slate, working beside them. Type below to add
+              your first item. The steps underneath set up the rest, and each one can wait.
+            </>
+          ) : agenda ? (
             <>
               {link("/today", `${todo} to do today`)}
               {agenda.overdue.length > 0 && <>, and {agenda.overdue.length} overdue</>}.{" "}

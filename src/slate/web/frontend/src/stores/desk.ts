@@ -39,6 +39,7 @@ const AGENT_CLOSED = "slate-agent-closed";
 const AGENT_FULL = "slate-agent-full";
 const AGENT_WIDTH = "slate-agent-width";
 const SETUP_HIDDEN = "slate-setup-hidden";
+const SETUP_SKIPPED = "slate-setup-skipped";
 
 /** The agent column's width: what it opens at, and the least it can be dragged to. */
 export const AGENT_WIDTH_DEFAULT = 420;
@@ -76,6 +77,23 @@ function writeFlag(key: string, on: boolean) {
   }
 }
 
+function readList(key: string): string[] {
+  try {
+    const found = JSON.parse(localStorage.getItem(key) ?? "[]");
+    return Array.isArray(found) ? found.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeList(key: string, list: string[]) {
+  try {
+    localStorage.setItem(key, JSON.stringify(list));
+  } catch {
+    // Private mode: keep it for the session.
+  }
+}
+
 interface DeskState {
   /** The agent column is showing beside the list. Remembered on this device. */
   agentOpen: boolean;
@@ -104,9 +122,12 @@ interface DeskState {
   seen: string[];
   touch: (ids: string[]) => void;
   untouch: (id: string) => void;
-  /** Home's setup steps are done or hidden. Remembered on this device. */
+  /** The setup steps are done or hidden. Remembered on this device. */
   setupHidden: boolean;
   setSetupHidden: (hidden: boolean) => void;
+  /** Setup steps answered "not now": they count as dealt with. Remembered on this device. */
+  setupSkipped: string[];
+  skipSetup: (key: string) => void;
   /** Projects open as a board instead of a list. */
   board: boolean;
   setBoard: (board: boolean) => void;
@@ -167,6 +188,13 @@ export const useDesk = create<DeskState>((set) => ({
     writeFlag(SETUP_HIDDEN, setupHidden);
     set({ setupHidden });
   },
+  setupSkipped: readList(SETUP_SKIPPED),
+  skipSetup: (key) =>
+    set((s) => {
+      const setupSkipped = [...new Set([...s.setupSkipped, key])];
+      writeList(SETUP_SKIPPED, setupSkipped);
+      return { setupSkipped };
+    }),
   board: false,
   setBoard: (board) => set({ board }),
   reviewCursor: 0,
