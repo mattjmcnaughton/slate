@@ -127,6 +127,37 @@ describe("the agent beside the lists", () => {
     expect(screen.getByRole("region", { name: "Slate" })).toBeTruthy();
   });
 
+  it("the morning's plan is first in Slate's column, and one button accepts what waits", async () => {
+    render(<StoryApp params={{ route: "/", desk: { conversation: "none" } }}>{null}</StoryApp>);
+    const plan = () => within(screen.getByRole("region", { name: "Today's plan" }));
+    await screen.findByRole("region", { name: "Today's plan" });
+    await waitFor(() => expect(plan().getByText("Call the dentist to reschedule")).toBeTruthy());
+    // By time, then what moves to a later day, each with the agent's reason.
+    expect(
+      plan()
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      expect.stringMatching(/^8amCall the dentist to reschedule15m · Their line opens at 8/),
+      expect.stringMatching(/^5:15pmReturn library books30m · Two days overdue/),
+      expect.stringMatching(/^LaterBuy paint and rollersMoves to \w+ · Tonight has no room/),
+    ]);
+
+    // One item is left as it is; the rest are accepted together.
+    fireEvent.click(
+      plan().getByRole("button", { name: "Leave Return library books out of the plan" }),
+    );
+    await waitFor(() => expect(plan().queryByText("Return library books")).toBeNull());
+    fireEvent.click(plan().getByRole("button", { name: "Accept plan" }));
+    await waitFor(() => expect(plan().getByText("On your calendar")).toBeTruthy());
+    expect(plan().queryByRole("button", { name: "Accept plan" })).toBeNull();
+    expect(plan().getAllByRole("listitem")).toHaveLength(2);
+    // The moved item leaves Today; the one left out is still there, as it was.
+    const today = () => within(screen.getByRole("region", { name: "Today" }));
+    await waitFor(() => expect(today().queryByText("Buy paint and rollers")).toBeNull());
+    expect(today().getByText("Return library books")).toBeTruthy();
+  });
+
   it("Escape closes an open item and never leaves the list", async () => {
     render(
       <StoryApp params={{ route: "/inbox", desk: { conversation: "none" } }}>{null}</StoryApp>,
@@ -234,7 +265,14 @@ describe("phone layout", () => {
       const sent = watchSends();
       render(<StoryApp params={{ route: "/" }}>{null}</StoryApp>);
       const tabs = await screen.findByRole("navigation", { name: "Main" });
-      await screen.findByRole("region", { name: "Today" });
+      const today = await screen.findByRole("region", { name: "Today" });
+      // With no column for Slate, the morning's plan leads Today until it is answered.
+      const plan = () => within(today).getByRole("region", { name: "Today's plan" });
+      await waitFor(() => expect(within(plan()).getAllByRole("listitem")).toHaveLength(3));
+      fireEvent.click(within(plan()).getByRole("button", { name: "Accept plan" }));
+      await waitFor(() =>
+        expect(within(today).queryByRole("region", { name: "Today's plan" })).toBeNull(),
+      );
       // The agent is not a tab: it is the box on every list.
       expect(within(tabs).queryByRole("button", { name: /Ask/ })).toBeNull();
       expect(screen.queryByRole("region", { name: "Slate" })).toBeNull();
@@ -330,14 +368,14 @@ describe("first run", () => {
     expect(within(steps).getByText("Skipped")).toBeTruthy();
     expect(step(/Choose your background agents/).getAttribute("aria-expanded")).toBe("true");
     const switches = within(steps).getAllByRole("switch");
-    expect(switches.map((x) => x.getAttribute("aria-checked"))).toEqual(Array(4).fill("false"));
+    expect(switches.map((x) => x.getAttribute("aria-checked"))).toEqual(Array(5).fill("false"));
 
     fireEvent.click(within(steps).getByRole("switch", { name: "Turn on Duplicate detection" }));
     await waitFor(() =>
       expect(screen.getByRole("region", { name: /Set up Slate · 2 of 5 done/ })).toBeTruthy(),
     );
     // Choosing agents is several choices: the step stays open until Next.
-    expect(within(steps).getAllByRole("switch")).toHaveLength(4);
+    expect(within(steps).getAllByRole("switch")).toHaveLength(5);
     fireEvent.click(within(steps).getByRole("button", { name: "Next" }));
     expect(step(/Write how you work/).getAttribute("aria-expanded")).toBe("true");
     expect(within(steps).queryAllByRole("switch")).toHaveLength(0);

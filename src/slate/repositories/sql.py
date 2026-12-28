@@ -11,7 +11,7 @@ import builtins
 from dataclasses import fields as dataclass_fields
 from typing import TYPE_CHECKING, Any, Self
 
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import and_, case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from slate.domain import (
@@ -787,8 +787,13 @@ class SqlPendingChangeRepository(_Owned):
         await self.s.execute(
             delete(PendingChangeRow).where(
                 PendingChangeRow.workspace_id == self.ws,
-                PendingChangeRow.origin.in_(("agent", "mcp")),
-                PendingChangeRow.status.in_(("applied", "undone")),
+                or_(
+                    and_(
+                        PendingChangeRow.origin.in_(("agent", "mcp")),
+                        PendingChangeRow.status.in_(("applied", "undone")),
+                    ),
+                    PendingChangeRow.origin == "plan",
+                ),
                 PendingChangeRow.resolved_at < before,
             )
         )

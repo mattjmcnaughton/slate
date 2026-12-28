@@ -947,9 +947,13 @@ def _agent_info(key: str) -> Any:
 
 
 async def _prepare_background(svc: TaskService, a: t.SaveBackgroundAgent) -> t.SaveBackgroundAgent:
-    _agent_info(a.key)
+    info = _agent_info(a.key)
     if not a.model_fields_set - {"key"}:
-        raise ValidationError("Send enabled, mode, trigger, or hour")
+        raise ValidationError("Send enabled, mode, trigger, hour, or instructions")
+    if a.trigger == "save" and info.schedule_only:
+        raise ValidationError(f"{info.name} runs once a day only; send hour to change when")
+    if a.instructions is not None and not info.instructed:
+        raise ValidationError(f"{info.name} takes no instructions of its own; it reads How I work")
     return a
 
 
@@ -959,7 +963,14 @@ async def save_background_agent(svc: TaskService, a: t.SaveBackgroundAgent) -> t
     ws = svc.uow.workspace_id
     # configure() saves in its own transaction, as the Settings page does.
     await _background().configure(
-        container, ws, a.key, enabled=a.enabled, mode=a.mode, trigger=a.trigger, hour=a.hour
+        container,
+        ws,
+        a.key,
+        enabled=a.enabled,
+        mode=a.mode,
+        trigger=a.trigger,
+        hour=a.hour,
+        instructions=a.instructions,
     )
     await container.refresh_background(ws)
     return t.WriteResult(outcome="applied", summary=f"Saved {_agent_info(a.key).name}")
@@ -975,6 +986,8 @@ async def _drafts_background(svc: TaskService, a: t.SaveBackgroundAgent) -> list
         parts.append("runs after changes")
     elif a.trigger == "schedule" or a.hour is not None:
         parts.append("runs daily" + (f" at {a.hour}:00" if a.hour is not None else ""))
+    if a.instructions is not None:
+        parts.append("new instructions")
     return [(f"{_agent_info(a.key).name}: {', '.join(parts)}", a)]
 
 
@@ -1925,8 +1938,8 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "save_background_agent",
         "write",
-        "Turn a background agent on or off, or change its mode or when it runs. Always waits "
-        "for the owner's approval.",
+        "Turn a background agent on or off, or change its mode, when it runs, or its own "
+        "instructions. Always waits for the owner's approval.",
         t.SaveBackgroundAgent,
         save_background_agent,
         _prepare_background,
@@ -2358,6 +2371,7 @@ def pending_json(p: PendingChange) -> dict[str, Any]:
         "task_id": d.get("task_id"),
         "duplicate_id": d.get("duplicate_id"),
         "changes": d.get("changes", []),
+        "plan": d.get("plan"),
         "undoable": p.status == PendingStatus.APPLIED and bool(_undo_recipe(d)),
         "auto_applied": "undo" in d,
         "input": p.input,

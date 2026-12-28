@@ -756,6 +756,34 @@ function assistantData() {
     from,
     to,
   });
+  const planned = (
+    n: number,
+    task: number,
+    title: string,
+    start: string,
+    minutes: number,
+    fields: { reason: string },
+  ): PendingChange =>
+    bg(n, "plan", {
+      tool: "save_tasks",
+      summary: `${start} SLT-${task}: ${title}`,
+      task_id: tid(task),
+      input: {
+        tasks: [
+          {
+            ref: `SLT-${task}`,
+            due_date: today,
+            due_time: `${start}:00`,
+            duration_minutes: minutes,
+          },
+        ],
+      },
+      changes: [fc("due", "today", `today ${start}`)],
+      undoable: false,
+      plan: { date: today, start, minutes },
+      created_at: ago(0.5),
+      ...fields,
+    });
   const background: PendingChange[] = [
     bg(10, "duplicates", {
       tool: "merge_tasks",
@@ -850,6 +878,24 @@ function assistantData() {
       undoable: false,
       reason: "Compost for the raised beds is part of the Garden beds project.",
       created_at: ago(0.2),
+    }),
+    // This morning's plan: times outside Work, and one errand moved to the weekend.
+    planned(30, 1, "Call the dentist to reschedule", "08:00", 15, {
+      reason: "Their line opens at 8, and it is marked High.",
+    }),
+    planned(31, 2, "Return library books", "17:15", 30, {
+      reason: "Two days overdue, and the library is on the way home.",
+    }),
+    bg(32, "plan", {
+      tool: "save_tasks",
+      summary: "Move SLT-13 to Saturday: Buy paint and rollers",
+      task_id: tid(13),
+      input: { tasks: [{ ref: "SLT-13", due_date: nextWeekday(6) }] },
+      changes: [fc("due", "yesterday", "Saturday")],
+      undoable: false,
+      plan: { date: today, move_to: nextWeekday(6) },
+      reason: "Tonight has no room for a 45 minute trip, and the painting is on Saturday.",
+      created_at: ago(0.5),
     }),
   ];
   const earlier = (n: number, hours: number, title: string, reply: string) => ({
@@ -1933,6 +1979,21 @@ export const AGENTS: BackgroundAgent[] = [
     hour: 7,
     uses_model: true,
     last_run_at: ago(2),
+  },
+  {
+    key: "plan",
+    name: "Morning plan",
+    does: "Each morning, gives what is due today and overdue a time in your free time, and moves what does not fit to a later day.",
+    runs: "Daily at 7 AM",
+    enabled: true,
+    mode: "propose",
+    trigger: "schedule",
+    hour: 7,
+    uses_model: true,
+    schedule_only: true,
+    instructions:
+      "Errands on the way home from work. Nothing after 9pm. Low priority can move to Saturday.",
+    last_run_at: ago(0.5),
   },
 ];
 

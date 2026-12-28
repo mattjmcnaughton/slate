@@ -1,13 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
 import type { PendingChange, Task } from "../lib/api";
 import { api } from "../lib/api";
-import { formatRelative } from "../lib/dates";
+import { formatDue, formatDuration, formatRelative, formatTime } from "../lib/dates";
 import { later } from "../lib/later";
-import { findTask, qk, usePendingActions } from "../lib/queries";
+import { findTask, qk, usePendingActions, usePendingChanges } from "../lib/queries";
 import { useUI } from "../stores/ui";
 import { Markdown } from "./Markdown";
 import { Avatar, useAgentName } from "./People";
-import { StatusIcon } from "./icons";
+import { IconClose, StatusIcon } from "./icons";
 
 export { useAgentName } from "./People";
 
@@ -246,5 +247,144 @@ export function ProposalCard({
         )}
       </footer>
     </article>
+  );
+}
+
+/** What the morning plan made for `today`, by time, then what it moves to a later day. */
+function usePlan(today: string | undefined): PendingChange[] {
+  const all = usePendingChanges().data;
+  return useMemo(
+    () =>
+      (all ?? [])
+        .filter(
+          (p) =>
+            p.origin === "plan" &&
+            p.plan?.date === today &&
+            (p.status === "pending" || p.status === "applied"),
+        )
+        .sort((a, b) => (a.plan?.start ?? "99").localeCompare(b.plan?.start ?? "99")),
+    [all, today],
+  );
+}
+
+function PlanRow({ change: p, today }: { change: PendingChange; today: string }) {
+  const { dismiss, undo } = useProposalActions();
+  const task = useTaskLine(p.task_id);
+  const pending = p.status === "pending";
+  const title = task?.title ?? p.summary;
+  return (
+    <li className="flex min-h-[44px] items-start gap-2 rounded-md py-1.5 pl-2 pr-1 hover:bg-hover">
+      <span
+        className={`w-[52px] shrink-0 text-ui tabular-nums leading-5 ${
+          pending ? "font-medium text-accent-ink" : "text-ink2"
+        }`}
+      >
+        {p.plan?.start ? formatTime(p.plan.start) : "Later"}
+      </span>
+      <button
+        type="button"
+        onClick={() => p.task_id && useUI.getState().openDetail(p.task_id)}
+        className="min-w-0 flex-1 text-left"
+      >
+        <span className="block truncate text-ui leading-5 text-ink">
+          {task?.title ?? <span className="skel inline-block h-3 w-40 align-middle" />}
+        </span>
+        <span
+          className="block truncate text-meta leading-4 text-ink3"
+          title={p.reason ?? undefined}
+        >
+          {p.plan?.start
+            ? formatDuration(p.plan.minutes ?? 0)
+            : `Moves to ${formatDue(p.plan?.move_to ?? today, today)}`}
+          {p.reason ? ` · ${p.reason}` : ""}
+        </span>
+      </button>
+      {pending ? (
+        <button
+          type="button"
+          aria-label={`Leave ${title} out of the plan`}
+          title="Leave it as it is"
+          className="icon-btn h-8 w-8 shrink-0"
+          onClick={() => dismiss(p)}
+        >
+          <IconClose size={13} />
+        </button>
+      ) : p.undoable ? (
+        <button type="button" className="btn-ghost btn-sm shrink-0" onClick={() => undo(p)}>
+          Undo
+        </button>
+      ) : null}
+    </li>
+  );
+}
+
+/**
+ * Today's plan from the morning plan agent, first in Slate's column: each item with the
+ * time it gets, then the ones it moves to a later day. One button accepts what waits.
+ */
+export function PlanCard({
+  today,
+  waitingOnly,
+}: {
+  today: string | undefined;
+  /** Leave once every row is answered (a phone's Today, where the card heads the list). */
+  waitingOnly?: boolean;
+}) {
+  const rows = usePlan(today);
+  const qc = useQueryClient();
+  const { apply, dismiss } = usePendingActions();
+  if (!today || rows.length === 0) return null;
+  const waiting = rows.filter((p) => p.status === "pending");
+  if (waitingOnly && waiting.length === 0) return null;
+  const answer = async (accept: boolean) => {
+    const to = accept ? "applied" : "dismissed";
+    let answered = 0;
+    for (const p of waiting) {
+      // One after another, so two changes never write the same day at once.
+      const done = await (accept
+        ? apply.mutateAsync({ id: p.id })
+        : dismiss.mutateAsync(p.id)
+      ).catch(() => null);
+      if (done?.status === to) answered += 1;
+    }
+    if (answered < waiting.length) {
+      // A newer plan replaced this one, or an item changed: show what waits now.
+      qc.invalidateQueries({ queryKey: qk.pending });
+    }
+    useUI.getState().toast({
+      message: !accept
+        ? "Plan dismissed"
+        : answered === waiting.length
+          ? "Today is planned"
+          : `${answered} of ${waiting.length} planned. The rest had changed, so the plan was read again.`,
+    });
+  };
+  return (
+    <section
+      aria-label="Today's plan"
+      className="mt-3 rounded-lg border border-line bg-panel px-1.5 pb-1.5 pt-2.5"
+    >
+      {/* The answers sit in the header, so a long plan never pushes them below the fold. */}
+      <header className="flex min-h-[32px] flex-wrap items-center gap-1.5 pl-2 pr-1">
+        <h3 className="flex-1 text-ui font-semibold text-ink">Today's plan</h3>
+        {waiting.length > 0 ? (
+          <>
+            <button type="button" className="btn btn-sm" onClick={() => answer(false)}>
+              Dismiss
+            </button>
+            <button type="button" className="btn-agent btn-sm" onClick={() => answer(true)}>
+              Accept plan
+            </button>
+          </>
+        ) : (
+          <span className="pr-1 text-meta text-ink3">On your calendar</span>
+        )}
+      </header>
+      <ul className="mt-1">
+        {rows.map((p) => (
+          <PlanRow key={p.id} change={p} today={today} />
+        ))}
+      </ul>
+    </section>
   );
 }

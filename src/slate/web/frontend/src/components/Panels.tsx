@@ -27,6 +27,7 @@ import { useDesk } from "../stores/desk";
 import { useUI } from "../stores/ui";
 import { useAskAgent } from "./Composer";
 import { Markdown } from "./Markdown";
+import { PlanCard } from "./Proposals";
 import { QuickAdd } from "./QuickAdd";
 import { Grip, dropWithin, markDropped, swallowDropClick, useRankSensors } from "./Sortable";
 import { TriagedButton } from "./TaskDetail";
@@ -157,6 +158,13 @@ export function TodayPanel() {
   return (
     <PanelFrame title="Today" sub={data ? formatLong(data.today) : undefined}>
       <AddLine />
+      {/* A phone has no column for Slate beside the list, so the morning's plan leads Today
+          until it is answered. */}
+      {phone && (
+        <div className="px-3 pb-3 empty:hidden">
+          <PlanCard today={data?.today} waitingOnly />
+        </div>
+      )}
       {data ? (
         <TaskGroups
           compact={compact}

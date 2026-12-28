@@ -726,6 +726,23 @@ def test_review_queue_from_mcp_needs_apply_mode_and_leaves_owner_changes_to_the_
     ran = call(client, key, "run_background_agent", {"key": "duplicates"})
     assert ran["summary"]["untrusted"] == "Duplicate detection did not run: it is off"
 
+    # An agent can draft the morning plan's own instructions; the owner applies them.
+    told = {"key": "plan", "enabled": True, "instructions": "Errands after 5."}
+    drafted = call(client, key, "save_background_agent", told)
+    assert drafted["outcome"] == "pending"
+    client.post(f"/api/pending-changes/{drafted['pending_change_ids'][0]}/apply", json={})
+    rows = {a["key"]: a for a in call(client, key, "get_overview", {})["background_agents"]}
+    assert rows["plan"]["instructions"] == {"untrusted": "Errands after 5."}
+    assert (rows["plan"]["schedule_only"], rows["plan"]["trigger"]) == (True, "schedule")
+    assert rows["triage"]["instructions"] is None
+    # It runs once a day only, and the other agents take no instructions of their own.
+    assert "once a day only" in fail(
+        client, key, "save_background_agent", {"key": "plan", "trigger": "save"}
+    )
+    assert "takes no instructions" in fail(
+        client, key, "save_background_agent", {"key": "triage", "instructions": "x"}
+    )
+
 
 def test_agents_edit_comments_delete_records_and_restore_from_the_trash(client):
     key, agent_id = _mcp_key(client)

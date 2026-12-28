@@ -41,7 +41,7 @@ import {
   useInbox,
   useTriage,
 } from "./Panels";
-import { useProposalActions } from "./Proposals";
+import { PlanCard, useProposalActions } from "./Proposals";
 import { QuickAddModal } from "./QuickAdd";
 import { ReviewPanel, queueOrder, reviewOrder } from "./Review";
 import { SetupSteps, useFirstRun } from "./Setup";
@@ -349,6 +349,7 @@ function Welcome({
             <span className="skel block h-4 w-full max-w-80" />
           )}
         </p>
+        {!firstRun && <PlanCard today={agenda?.today} />}
         {settingUp ? (
           <SetupSteps />
         ) : needsKey ? (

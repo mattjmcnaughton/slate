@@ -12,6 +12,7 @@ from slate.services import background
 from slate.services.background import Suggestion, next_run, similar
 from tests.integration.test_api import _client, _container, _sign_in
 from tests.integration.test_model_keys import SECRET, provider, save_key
+from tests.integration.test_reminders import RecordingSender, _subscribe
 
 
 def _app(**kw):
@@ -24,8 +25,10 @@ def _app_from(container):
     c.app.state.model_key_transport = provider()  # ty: ignore[missing-attribute]
     _sign_in(c)
     # Agents start off; these tests are about what they do once the owner turns them on.
-    for key in background.AGENTS:
-        assert c.patch(f"/api/agents/{key}", json={"enabled": True}).status_code == 200
+    # The morning plan is on a daily schedule of its own; its tests turn it on.
+    for key, info in background.AGENTS.items():
+        if not info.schedule_only:
+            assert c.patch(f"/api/agents/{key}", json={"enabled": True}).status_code == 200
     return c
 
 
@@ -489,7 +492,12 @@ def test_a_run_keeps_a_mode_the_owner_changed_while_the_model_was_thinking(monke
     agents = {a["key"]: a for a in c.get("/api/agents").json()}
     assert agents["triage"]["mode"] == "propose"
     # Settings tells the owner which agents send what they read to the AI provider.
-    assert {k for k, a in agents.items() if a["uses_model"]} == {"triage", "categorize", "cleanup"}
+    assert {k for k, a in agents.items() if a["uses_model"]} == {
+        "triage",
+        "categorize",
+        "cleanup",
+        "plan",
+    }
     assert (agents["cleanup"]["mode"], agents["cleanup"]["trigger"]) == ("autonomous", "schedule")
 
 
@@ -596,3 +604,143 @@ def test_turning_an_agent_off_during_a_model_call_drops_what_the_model_answered(
     assert _changes(c) == [] and c.get(f"/api/tasks/{item['id']}").json()["priority"] != 2
     triage = next(a for a in c.get("/api/agents").json() if a["key"] == "triage")
     assert triage["enabled"] is False
+
+
+@pytest.fixture
+def fake_schedule(monkeypatch):
+    calls: list[str] = []
+
+    def install(make):
+        async def schedule(config, context):
+            calls.append(context)
+            return make()
+
+        monkeypatch.setattr(background, "schedule", schedule)
+        return calls
+
+    return install
+
+
+def _plan(c) -> dict:
+    return next(a for a in c.get("/api/agents").json() if a["key"] == "plan")
+
+
+def test_the_morning_plan_runs_once_a_day_and_takes_the_owners_instructions(fake_schedule):
+    c, _ = _app_with_clock()
+    runner = c.app.state.background
+    assert {k: _plan(c)[k] for k in ("enabled", "mode", "trigger", "hour", "runs")} == {
+        "enabled": False,
+        "mode": "propose",
+        "trigger": "schedule",
+        "hour": 7,
+        "runs": "Daily at 7 AM",
+    }
+    assert (_plan(c)["schedule_only"], _plan(c)["instructions"]) == (True, "")
+    assert runner.due == {}
+    on = c.patch("/api/agents/plan", json={"enabled": True, "instructions": " Errands first. "})
+    assert on.json()["instructions"] == "Errands first."
+    [(due, _, _)] = runner.due.values()
+    assert due == datetime(2026, 11, 22, 12, 0, tzinfo=UTC)  # 7 AM tomorrow in New York
+    # It never runs after a save, and only it takes instructions of its own.
+    assert c.patch("/api/agents/plan", json={"trigger": "save"}).status_code == 404
+    assert c.patch("/api/agents/triage", json={"instructions": "x"}).status_code == 404
+    assert c.patch("/api/agents/plan", json={"hour": 6}).json()["instructions"] == "Errands first."
+
+    # Nothing due: the model is not asked.
+    calls = fake_schedule(list)
+    _add(c, "Next week", due_date="2026-11-28")
+    assert c.post("/api/agents/plan/run").json() == {"proposed": 0, "applied": 0}
+    assert calls == []
+
+
+def test_the_morning_plan_puts_what_is_due_into_free_time_or_moves_it_and_undo_reverts(
+    fake_schedule,
+):
+    sender = RecordingSender()
+    c = _app_from(_container(model_key_secret=SECRET, push_sender=sender))
+    assert save_key(c).status_code == 200 and _subscribe(c).status_code < 300
+    # Saturday 9:00 in New York. The day runs 8 to 6, chores take 10 to 12, lunch is a block.
+    chores = {"label": "Chores", "days": [5], "start": "10:00", "end": "12:00"}
+    hours = {"day_start": "08:00", "day_end": "18:00", "unavailable": [chores]}
+    assert c.patch("/api/settings", json=hours).status_code == 200
+    c.patch("/api/agent/settings", json={"instructions": "Money things come first."})
+    c.patch("/api/agents/plan", json={"enabled": True, "instructions": "Errands before noon."})
+    today = "2026-11-21"
+    _add(c, "Lunch", due_date=today, due_time="12:30", duration_minutes=60)
+    rent = _add(c, "Pay rent", due_date="2026-11-19", priority=1, duration_minutes=45)
+    plumber = _add(c, "Call the plumber", due_date=today)
+    passport = _add(c, "Renew passport", due_date=today)
+    photos = _add(c, "Sort photos", due_date=today, priority=4)
+    desk = _add(c, "Tidy desk", due_date=today)
+    # Not the plan's: it repeats, it has a time today, or it is not due yet.
+    plants = c.post("/api/tasks/quick-add", json={"text": "Water plants every day"}).json()
+    assert plants["due_date"] == today and plants["recurrence"]
+    stretch = _add(c, "Stretch", due_date=today, due_time="07:00")
+    later = _add(c, "Book flights", due_date="2026-11-22")
+
+    slot = background.Slot
+    calls = fake_schedule(
+        lambda: [
+            slot(ref=rent["key"], start="09:00", reason="Overdue and urgent."),
+            # 15 minutes are left before chores, so this goes to the next free time.
+            slot(ref=plumber["key"], start="09:45", minutes=20, reason="Short call."),
+            # Inside chores: moved to the first free time after it that is long enough.
+            slot(ref=passport["key"], start="10:30", reason="Errand."),
+            slot(ref=photos["key"], move_to="2026-11-23", reason="Can wait."),
+            # Dropped: a move to today, an item it was not given, and one it made up.
+            slot(ref=desk["key"], move_to=today, reason="No."),
+            slot(ref=later["key"], start="14:00", reason="No."),
+            slot(ref="SLT-999", start="15:00", reason="No."),
+        ]
+    )
+    assert c.post("/api/agents/plan/run").json() == {"proposed": 4, "applied": 0}
+    [sent] = calls
+    assert "<how_i_work>\nMoney things come first." in sent
+    assert "<plan_instructions>\nErrands before noon." in sent
+    assert "<today>Saturday 2026-11-21, now 09:00</today>" in sent
+    assert "<free_times>\n- 09:00 to 10:00\n- 12:00 to 12:30\n- 13:30 to 18:00\n" in sent
+    assert "- 10:00 to 12:00 Chores" in sent
+    assert f"- {rent['key']} priority 1, 2 days overdue, 45 minutes, project none: Pay rent" in sent
+    assert f"- {plumber['key']} priority 0, due today, no duration" in sent
+    for other in (plants, stretch, later):
+        assert other["key"] not in sent
+
+    pending = [p for p in _changes(c, "pending") if p["origin"] == "plan"]
+    assert [(p["task_id"], p["plan"]) for p in pending] == [
+        (rent["id"], {"date": today, "start": "09:00", "minutes": 45}),
+        (plumber["id"], {"date": today, "start": "12:00", "minutes": 20}),
+        (passport["id"], {"date": today, "start": "13:30", "minutes": 30}),
+        (photos["id"], {"date": today, "move_to": "2026-11-23"}),
+    ]
+    assert pending[0]["summary"] == f"9am {rent['key']}: Pay rent"
+    assert pending[0]["changes"] == [{"field": "due", "from": "Nov 19", "to": "today 9am"}]
+    assert pending[3]["summary"] == f"Move {photos['key']} to Mon Nov 23: Sort photos"
+    [(_, push)] = sender.sent
+    assert (push.title, push.target) == ("Today's plan", "/")
+    assert push.body == (
+        "Your plan for today is ready to look over: 3 with a time and 1 moved to a later day."
+    )
+
+    # Accepting gives the item its time; Undo puts it back as it was.
+    def item(x) -> tuple:
+        got = c.get(f"/api/tasks/{x['id']}").json()
+        return got["due_date"], got["due_time"], got["duration_minutes"]
+
+    for p in pending[:2]:
+        assert c.post(f"/api/pending-changes/{p['id']}/apply", json={}).json()["undoable"]
+    assert item(rent) == (today, "09:00:00", 45)
+    assert item(plumber) == (today, "12:00:00", 20)
+    for p in pending[:2]:
+        assert c.post(f"/api/pending-changes/{p['id']}/undo").json()["status"] == "undone"
+    assert item(rent) == ("2026-11-19", None, 45)
+    assert item(plumber) == (today, None, None)
+
+    # A new plan replaces what was not answered. Set to apply, it changes the items itself.
+    c.patch("/api/agents/plan", json={"mode": "autonomous"})
+    fake_schedule(lambda: [slot(ref=passport["key"], start="14:00", reason="After lunch.")])
+    assert c.post("/api/agents/plan/run").json() == {"proposed": 0, "applied": 1}
+    assert [p for p in _changes(c, "pending") if p["origin"] == "plan"] == []
+    assert item(passport) == (today, "14:00:00", 30) and item(photos) == (today, None, None)
+    [applied] = [p for p in _changes(c, "applied") if p["origin"] == "plan"]
+    assert applied["undoable"] and applied["plan"]["start"] == "14:00"
+    assert sender.sent[-1][1].body == "Your plan for today is on your calendar: 1 with a time."

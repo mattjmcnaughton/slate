@@ -534,7 +534,7 @@ export interface ModelKeyIn {
 export type PendingStatus = "pending" | "applied" | "dismissed" | "failed" | "undone";
 
 /** Background agents; "agent" is the chat agent and "mcp" an MCP client. */
-export type BackgroundAgentKey = "duplicates" | "triage" | "categorize" | "cleanup";
+export type BackgroundAgentKey = "duplicates" | "triage" | "categorize" | "cleanup" | "plan";
 export type PendingOrigin = "agent" | "mcp" | BackgroundAgentKey;
 
 /** One field a change sets, as before and after. */
@@ -570,6 +570,11 @@ export interface PendingChange {
   undoable?: boolean;
   /** An agent applied it without asking. */
   auto_applied?: boolean;
+  /**
+   * The morning plan's: the day it planned, and either the time it gives the item
+   * (`start` as HH:MM, and `minutes`) or the day it moves it to.
+   */
+  plan?: { date: string; start?: string; minutes?: number; move_to?: string } | null;
 }
 
 /** Propose: waits for you. Auto-apply: applies what is easy to undo. Autonomous: applies everything. */
@@ -579,7 +584,7 @@ export type BackgroundTrigger = "save" | "schedule";
 
 /** What can change about a background agent: whether it is on, its mode, and when it runs. */
 export type BackgroundAgentPatch = Partial<
-  Pick<BackgroundAgent, "enabled" | "mode" | "trigger" | "hour">
+  Pick<BackgroundAgent, "enabled" | "mode" | "trigger" | "hour"> & { instructions: string }
 >;
 
 export interface BackgroundAgent {
@@ -598,6 +603,10 @@ export interface BackgroundAgent {
   hour: number;
   /** It sends what it reads to your AI provider. */
   uses_model: boolean;
+  /** It runs once a day only, never after a save. */
+  schedule_only?: boolean;
+  /** What you told this agent, on top of How I work. null: it takes none. */
+  instructions?: string | null;
   last_run_at: string | null;
 }
 

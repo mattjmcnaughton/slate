@@ -393,7 +393,8 @@ class MemoryPendingChangeRepository(_Owned):
         table = self.db.table(self.name)
         for r in self.mine(self.name):
             old = r.resolved_at is not None and r.resolved_at < before
-            if old and r.origin in ("agent", "mcp") and r.status in ("applied", "undone"):
+            done = r.origin in ("agent", "mcp") and r.status in ("applied", "undone")
+            if old and (done or r.origin == "plan"):
                 del table[r.id]
 
     async def resolve(self, change: PendingChange, expect: PendingStatus | None = None) -> bool:

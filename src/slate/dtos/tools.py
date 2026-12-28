@@ -201,6 +201,10 @@ class BackgroundAgentRow(Out):
     )
     hour: int = Field(description="Hour of the day, 0-23 in the workspace time zone.")
     uses_model: bool = Field(description="It sends what it reads to the owner's AI provider.")
+    schedule_only: bool = Field(description="It runs once a day only: trigger stays schedule.")
+    instructions: Untrusted | None = Field(
+        description="What the owner told this agent, on top of How I work. null: it takes none."
+    )
     last_run_at: str | None
 
 
@@ -601,6 +605,13 @@ class SaveBackgroundAgent(In):
     mode: Literal["propose", "auto", "autonomous"] | None = None
     trigger: Literal["save", "schedule"] | None = None
     hour: int | None = Field(default=None, ge=0, le=23, description="For trigger schedule.")
+    instructions: str | None = Field(
+        default=None,
+        max_length=4000,
+        description="What the owner tells this agent, on top of How I work. Replaces the "
+        "whole text, so send the current text with your change. Only for an agent whose "
+        "instructions in get_overview are not null.",
+    )
 
 
 class BackgroundAgentRef(In):

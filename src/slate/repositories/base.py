@@ -217,8 +217,9 @@ class PendingChangeRepository(Protocol):
 
     async def forget(self, before: datetime) -> None:
         """Delete what the assistant and MCP clients did (applied or undone) and was
-        resolved before ``before``. Background agents' changes stay: they remember what
-        was already proposed."""
+        resolved before ``before``, and the morning plan's from before then whatever
+        became of them. Other background agents' changes stay: they remember what was
+        already proposed."""
         ...
 
     async def resolve(self, change: PendingChange, expect: PendingStatus | None = None) -> bool:

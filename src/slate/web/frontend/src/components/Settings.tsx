@@ -176,22 +176,26 @@ function RunsWhen({
 }) {
   return (
     <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-ui text-ink2">
-      <div className="seg" role="group" aria-label={`When ${a.name} runs`}>
-        <button
-          type="button"
-          aria-pressed={a.trigger === "save"}
-          onClick={() => onChange({ trigger: "save" })}
-        >
-          On save
-        </button>
-        <button
-          type="button"
-          aria-pressed={a.trigger === "schedule"}
-          onClick={() => onChange({ trigger: "schedule" })}
-        >
-          Daily
-        </button>
-      </div>
+      {a.schedule_only ? (
+        <span>Every day</span>
+      ) : (
+        <div className="seg" role="group" aria-label={`When ${a.name} runs`}>
+          <button
+            type="button"
+            aria-pressed={a.trigger === "save"}
+            onClick={() => onChange({ trigger: "save" })}
+          >
+            On save
+          </button>
+          <button
+            type="button"
+            aria-pressed={a.trigger === "schedule"}
+            onClick={() => onChange({ trigger: "schedule" })}
+          >
+            Daily
+          </button>
+        </div>
+      )}
       {a.trigger === "schedule" ? (
         <select
           aria-label={`${a.name} runs daily at`}
@@ -210,6 +214,39 @@ function RunsWhen({
         {a.trigger === "schedule" ? "Your time zone, set in General." : a.runs}
       </span>
     </div>
+  );
+}
+
+/** What you tell one agent on top of How I work. Saved when you leave the box. */
+function OwnInstructions({
+  agent: a,
+  onSave,
+}: {
+  agent: BackgroundAgent;
+  onSave: (instructions: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft ?? a.instructions ?? "";
+  return (
+    <label className="mt-3 block max-w-[62ch]">
+      <span className="text-ui font-medium text-ink">Instructions for {a.name}</span>
+      <textarea
+        value={text}
+        maxLength={4000}
+        rows={4}
+        spellCheck={false}
+        placeholder="For example: deep work before lunch, errands after 5, never more than four hours planned, and anything low priority can move to Saturday."
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          if (draft !== null && draft.trim() !== (a.instructions ?? "")) onSave(draft);
+          setDraft(null);
+        }}
+        className="mt-1.5 block w-full resize-y rounded-md border border-line2 bg-bg/60 px-3 py-2 font-serif text-body leading-[22px] text-ink outline-none placeholder:text-ink3 focus:border-ink/50"
+      />
+      <span className="mt-1 block text-meta text-ink3">
+        It reads these with How I work each time it runs. Saved when you leave the box.
+      </span>
+    </label>
   );
 }
 
@@ -330,6 +367,12 @@ function AgentsTab() {
             </p>
             {a.enabled && (
               <RunsWhen agent={a} onChange={(body) => patchAgent.mutate({ key: a.key, ...body })} />
+            )}
+            {a.enabled && a.instructions != null && (
+              <OwnInstructions
+                agent={a}
+                onSave={(instructions) => patchAgent.mutate({ key: a.key, instructions })}
+              />
             )}
             <div
               className={`mt-2 flex-wrap items-center gap-x-5 gap-y-1 text-meta text-ink3 ${a.enabled ? "flex" : "hidden"}`}

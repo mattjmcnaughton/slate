@@ -83,7 +83,7 @@ class PendingChangeOut(BaseModel):
     tool: str = Field(description="The catalog tool that will run, such as save_tasks.")
     origin: str = Field(
         description="agent (the sidebar), mcp, or a background agent's key "
-        "(duplicates, triage, categorize, cleanup)."
+        "(duplicates, triage, categorize, cleanup, plan)."
     )
     agent_id: UUID | None = Field(default=None, description="mcp: the client's named agent.")
     status: PendingStatus
@@ -93,6 +93,11 @@ class PendingChangeOut(BaseModel):
     duplicate_id: UUID | None = Field(default=None, description="merge_tasks: the duplicate.")
     changes: list[dict[str, Any]] = Field(
         default=[], description="Fields it changes: [{field, from, to}]."
+    )
+    plan: dict[str, Any] | None = Field(
+        default=None,
+        description="The morning plan's: the day it planned (date), and either the time it "
+        "gives the item (start, minutes) or the day it moves it to (move_to).",
     )
     auto_applied: bool = Field(
         default=False,
@@ -518,6 +523,10 @@ class BackgroundAgentOut(BaseModel):
     )
     hour: int = Field(description="Hour of the day (0-23, workspace time zone) for schedule.")
     uses_model: bool = Field(description="It sends what it reads to the owner's AI provider.")
+    schedule_only: bool = Field(description="It runs once a day only; trigger is schedule.")
+    instructions: str | None = Field(
+        description="What the owner told this agent, on top of How I work. null: it takes none."
+    )
     last_run_at: str | None
 
 
@@ -526,6 +535,7 @@ class BackgroundAgentPatch(BaseModel):
     mode: Literal["propose", "auto", "autonomous"] | None = None
     trigger: Literal["save", "schedule"] | None = None
     hour: int | None = Field(default=None, ge=0, le=23)
+    instructions: str | None = Field(default=None, max_length=4000)
 
 
 @router.get(
@@ -546,7 +556,8 @@ async def list_background_agents(user: BrowserUserDep, container: ContainerDep) 
     tags=["background agents"],
     response_model=BackgroundAgentOut,
     responses={**ERRORS, 404: {"description": "No such agent"}},
-    summary="Turn a background agent on or off, or change its mode or when it runs",
+    summary="Turn a background agent on or off, or change its mode, when it runs, or "
+    "its instructions",
 )
 async def patch_background_agent(
     key: str,
@@ -566,6 +577,7 @@ async def patch_background_agent(
             mode=body.mode,
             trigger=body.trigger,
             hour=body.hour,
+            instructions=body.instructions,
         )
     except KeyError as e:
         raise HTTPException(404, "No such agent") from e

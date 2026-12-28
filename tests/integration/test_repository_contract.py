@@ -1372,12 +1372,16 @@ async def test_agents_start_off_migration_keeps_what_existing_workspaces_run(bac
                 rows = background.rows(await uow.settings.get())
             return {r["key"]: (r["enabled"], r["mode"]) for r in rows}
 
-        assert await running(untouched) == dict.fromkeys(background.AGENTS, (True, "propose"))
+        # The morning plan came after that migration, so it starts off for everyone.
+        assert await running(untouched) == dict.fromkeys(
+            ("duplicates", "triage", "categorize", "cleanup"), (True, "propose")
+        ) | {"plan": (False, "propose")}
         assert await running(tuned) == {
             "duplicates": (True, "propose"),
             "triage": (False, "auto"),
             "categorize": (True, "propose"),
             "cleanup": (True, "autonomous"),
+            "plan": (False, "propose"),
         }
     finally:
         await engine.dispose()
