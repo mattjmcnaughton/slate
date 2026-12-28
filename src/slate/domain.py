@@ -478,6 +478,8 @@ class TaskFilter:
     trashed: bool = False
     # Also closed tasks completed at or after this time (Done in the last week).
     closed_after: datetime | None = None
+    # Only tasks last changed before this time (stale work).
+    updated_before: datetime | None = None
     sort: str = "due"  # due | priority | created | updated | rank | project_rank
     order: str = "asc"
     limit: int | None = None

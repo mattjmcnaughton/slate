@@ -1004,7 +1004,8 @@ export function rememberPending(qc: QueryClient, change: PendingChange) {
 
 /** Lists, agenda, and projects may all have changed after an agent write. */
 export function refreshAfterAgent(qc: QueryClient) {
-  for (const key of [["tasks"], ["agenda"], ["task"], qk.projects]) {
+  // The calendar too: an agent can add, move, and delete events.
+  for (const key of [["tasks"], ["agenda"], ["task"], qk.projects, ["calendar-events"]]) {
     qc.invalidateQueries({ queryKey: key });
   }
 }

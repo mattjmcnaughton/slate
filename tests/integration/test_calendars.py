@@ -21,7 +21,8 @@ from slate.db import make_engine, make_sessionmaker, run_migrations
 from slate.fakes.calendar import FASTMAIL_PASSWORD, FASTMAIL_USER, FakeCalendar, demo_server
 from slate.repositories.sql import SqlUnitOfWorkFactory
 from slate.services import ics
-from tests.integration.test_api import NOW, _client, _container, _sign_in
+from tests.integration.test_agent import _set, call, fail
+from tests.integration.test_api import NOW, _client, _container, _key, _sign_in
 
 TODAY = date(2026, 11, 21)  # the tests' clock: Sat 09:00 in New York
 FAKE = "http://fake"
@@ -435,3 +436,86 @@ def test_a_calendar_server_must_be_https_outside_local_work():
             json={"base_url": "http://caldav.example/dav/", "username": "me", "password": "pw"},
         )
         assert r.status_code == 422 and "https://" in r.json()["detail"]
+
+
+def test_agents_read_the_calendar_and_change_it_through_review(client, fake):
+    _fastmail(client)
+    key = _key(client, "mcp")
+    block = {"title": "Deep work", "due_time": "10:00", "duration_minutes": 90}
+    assert client.post("/api/tasks", json={**block, "due_date": "2026-11-21"}).status_code == 201
+    day = {"start": "2026-11-21", "end": "2026-11-21"}
+    found = call(client, key, "find_events", day)
+    assert [
+        (e["source"], e["title"]["untrusted"], e["start"], e["minutes"]) for e in found["events"]
+    ] == [
+        ("calendar", "Dentist", "08:30:00", 45),
+        ("slate", "Deep work", "10:00:00", 90),
+        ("calendar", "Design review", "13:00:00", 60),
+    ]
+    dentist, work, _ = found["events"]
+    assert work["task_key"] and work["event_id"] is None and dentist["task_key"] is None
+    assert [c["name"]["untrusted"] for c in found["calendars"]] == ["Personal", "Work"]
+
+    # Free time is what the day's events and Slate blocks leave between 9 and 6.
+    free = call(client, key, "get_free_busy", day)["days"][0]
+    spans = lambda rows: [(r["start"][:5], r["end"][:5]) for r in rows]  # noqa: E731
+    assert spans(free["busy"]) == [("08:30", "09:15"), ("10:00", "11:30"), ("13:00", "14:00")]
+    assert spans(free["free"]) == [("09:15", "10:00"), ("11:30", "13:00"), ("14:00", "18:00")]
+    week = call(client, key, "get_free_busy", {"start": "2026-11-24", "end": "2026-11-24"})
+    trip = week["days"][0]
+    assert [x["untrusted"] for x in trip["all_day"]] == ["Trip to Boston"]
+    assert ("00:00", "23:59") not in spans(trip["busy"])  # an all-day event is not busy time
+
+    # A repeating event is changed in its own app, so it has no id to change it by.
+    later = call(client, key, "find_events", {"start": "2026-11-23", "end": "2026-11-23"})
+    standup = next(e for e in later["events"] if e["title"]["untrusted"] == "Team standup")
+    assert standup["repeating"] and standup["event_id"] is None
+
+    # In suggest mode a change waits for the owner, described by what is on the calendar.
+    move = {
+        "event_id": dentist["event_id"],
+        "title": "Dentist (moved)",
+        "date": "2026-11-23",
+        "start": "10:00",
+        "minutes": 30,
+    }
+    out = call(client, key, "save_event", move)
+    assert out["outcome"] == "pending"
+    pending = client.get("/api/pending-changes").json()
+    assert [p["summary"] for p in pending] == [
+        "Change the event Dentist (Sat Nov 21 08:30) to Dentist (moved), "
+        "Mon Nov 23 10:00 for 30 min"
+    ]
+    assert {e["title"] for e in _events(client)["events"]} >= {"Dentist"}
+    assert client.post(f"/api/pending-changes/{pending[0]['id']}/apply", json={}).status_code == 200
+    moved = next(e for e in _events(client)["events"] if e["uid"] == "dentist")
+    assert (moved["title"], moved["date"], moved["start"]) == (
+        "Dentist (moved)",
+        "2026-11-23",
+        "10:00:00",
+    )
+    # The id names the version that was read: the event has changed since.
+    _set(client, mode="apply")
+    assert fail(client, key, "save_event", move).startswith("invalid")
+
+    # With the owner's leave an event is added at once; a delete still waits.
+    personal = found["calendars"][0]["calendar_id"]
+    lunch = {"calendar_id": personal, "title": "Lunch with Sam", "date": "2026-11-22"}
+    added = call(client, key, "save_event", {**lunch, "start": "12:30", "minutes": 45})
+    assert added["outcome"] == "applied"
+    sunday = call(client, key, "find_events", {"start": "2026-11-22", "end": "2026-11-22"})
+    lunch_row = next(e for e in sunday["events"] if e["title"]["untrusted"] == "Lunch with Sam")
+    assert (lunch_row["start"], lunch_row["minutes"]) == ("12:30:00", 45)
+
+    gone = call(client, key, "delete_event", {"event_id": lunch_row["event_id"]})
+    assert gone["outcome"] == "pending"
+    waiting = [p for p in client.get("/api/pending-changes").json() if p["status"] == "pending"]
+    assert [p["summary"] for p in waiting] == [
+        "Delete the event Lunch with Sam (Sun Nov 22 12:30) from Personal"
+    ]
+    assert client.post(f"/api/pending-changes/{waiting[0]['id']}/apply", json={}).status_code == 200
+    after = call(client, key, "find_events", {"start": "2026-11-22", "end": "2026-11-22"})
+    assert "Lunch with Sam" not in {e["title"]["untrusted"] for e in after["events"]}
+
+    assert fail(client, key, "delete_event", {"event_id": "bm9wZQ"}).startswith("invalid")
+    assert fail(client, key, "save_event", {**lunch, "event_id": "x"}).startswith("invalid")

@@ -109,6 +109,7 @@ class TaskRow(Out):
     project_rank: str | None = Field(
         default=None, description="Within its project; null outside one. " + RANK
     )
+    updated_at: dt.datetime | None = Field(default=None, description="When it last changed.")
 
 
 class CommentRow(Out):
@@ -241,6 +242,72 @@ class TaskList(Out):
     truncated: bool
 
 
+class FinishedRow(Out):
+    task: TaskRow
+    finished_at: dt.datetime
+    due: date | None = Field(default=None, description="The date that run was due, if any.")
+
+
+class FinishedList(Out):
+    finished: list[FinishedRow]
+    truncated: bool
+
+
+class CalendarRow(Out):
+    calendar_id: str = Field(description="What save_event takes to add an event here.")
+    name: Untrusted
+
+
+class EventRow(Out):
+    source: Literal["calendar", "slate"] = Field(
+        description="calendar: an event on a connected calendar. slate: an item with a due "
+        "time and a duration, which is a block on the calendar."
+    )
+    title: Untrusted
+    date: date
+    start: time | None = Field(description="Local start time; null when it lasts all day.")
+    minutes: int = Field(description="How long it lasts on this date.")
+    all_day: bool = False
+    repeating: bool = False
+    calendar: Untrusted | None = None
+    event_id: str | None = Field(
+        default=None,
+        description="calendar events: what save_event and delete_event take. It names the "
+        "version you read, so a change made elsewhere since then is refused.",
+    )
+    task_key: str | None = Field(
+        default=None, description="slate items: change these with save_tasks, not save_event."
+    )
+
+
+class EventList(Out):
+    events: list[EventRow]
+    truncated: bool
+    calendars: list[CalendarRow] = Field(description="The connected calendars that are shown.")
+    errors: list[Untrusted] = Field(
+        default=[], description="Calendar accounts that could not be read; the rest came back."
+    )
+
+
+class Interval(Out):
+    start: time
+    end: time
+
+
+class FreeBusyDay(Out):
+    date: date
+    busy: list[Interval] = Field(description="Timed events and Slate blocks, merged.")
+    free: list[Interval] = Field(description="The gaps between day_start and day_end.")
+    all_day: list[Untrusted] = Field(
+        default=[], description="All-day events that day. They do not count as busy."
+    )
+
+
+class FreeBusy(Out):
+    days: list[FreeBusyDay]
+    errors: list[Untrusted] = []
+
+
 class PendingList(Out):
     pending_changes: list[PendingRow]
 
@@ -290,6 +357,11 @@ class FindTasks(In):
     include_closed: bool = False
     recurring: bool | None = Field(default=None, description="Only repeating (or one-off) items.")
     has_due: bool | None = Field(default=None, description="Only items with (or without) a date.")
+    updated_before: date | None = Field(
+        default=None,
+        description="Only items nothing has changed since before this date: stale work. "
+        "Pair it with sort 'updated'.",
+    )
     parent: str | None = Field(default=None, description="Only the subtasks of this item.")
     trashed: bool = Field(default=False, description="Only items in the Trash.")
     assignee: str | None = Field(
@@ -297,12 +369,40 @@ class FindTasks(In):
         max_length=120,
         description="Only items assigned to 'me', 'owner', an agent (id or name), or 'unassigned'.",
     )
-    sort: Literal["due", "rank", "project_rank"] = Field(
+    sort: Literal["due", "rank", "project_rank", "updated"] = Field(
         default="due",
         description="due: by due date. rank: the owner's order across every item. "
-        "project_rank: the owner's order within a project (use with project_id).",
+        "project_rank: the owner's order within a project (use with project_id). "
+        "updated: longest unchanged first.",
     )
     limit: int = Field(default=50, ge=1, le=200)
+
+
+class DateRange(In):
+    start: date
+    end: date = Field(description="The last day, included. At most 92 days after start.")
+
+
+class FreeBusyIn(DateRange):
+    day_start: time = Field(default=time(9), description="Free time is looked for from here.")
+    day_end: time = Field(default=time(18), description="And up to here.")
+
+
+class SaveEvent(In):
+    """A new event (``calendar_id``) or a change to one (``event_id``)."""
+
+    event_id: str | None = Field(default=None, description="From find_events, to change one.")
+    calendar_id: str | None = Field(
+        default=None, description="From find_events' calendars, to add an event there."
+    )
+    title: str = Field(min_length=1, max_length=500)
+    date: date
+    start: time | None = Field(default=None, description="Local start time; omit for all day.")
+    minutes: int = Field(default=60, ge=1, le=1440, description="Length; ignored for all day.")
+
+
+class EventRef(In):
+    event_id: str = Field(description="From find_events.")
 
 
 class TaskRef(In):

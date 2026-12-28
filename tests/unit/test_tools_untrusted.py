@@ -46,6 +46,10 @@ SAFE = {
     ("Overview", "agent_mode"),
     ("WriteResult", "outcome"),
     ("WriteResult", "detail"),  # counter names such as created_tasks
+    # Encoded by Slate (tools._token): the calendar server's names are inside, unreadable.
+    ("CalendarRow", "calendar_id"),
+    ("EventRow", "event_id"),
+    ("EventRow", "task_key"),
 }
 
 

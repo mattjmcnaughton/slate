@@ -68,6 +68,10 @@ def matches(task: Task, f: TaskFilter, projects: dict[UUID, Project]) -> bool:
         return False
     if f.due_after is not None and (task.due_date is None or task.due_date < f.due_after):
         return False
+    if f.updated_before is not None and not (
+        task.updated_at and task.updated_at < f.updated_before
+    ):
+        return False
     if f.q:
         needle = f.q.lower()
         if needle not in task.title.lower() and needle not in task.description.lower():

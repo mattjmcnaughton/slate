@@ -27,9 +27,11 @@ the Agent mode itself: each would let an agent widen its own access.
 
 from __future__ import annotations
 
+import base64
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -52,8 +54,10 @@ from slate.domain import (
 )
 from slate.dtos import tools as t
 from slate.repositories.base import NotFoundError
-from slate.scheduling import next_due
+from slate.scheduling import next_due, occurrences
 from slate.scheduling.types import RecurrenceMode
+from slate.services.agenda import finished_by_day
+from slate.services.calendar_provider import CalendarError
 from slate.services.tasks import TaskService, ValidationError, assignee_ref, parse_task_ref
 
 if TYPE_CHECKING:
@@ -115,7 +119,7 @@ class ToolService(TaskService):
 def _container(svc: TaskService) -> Any:
     container = getattr(svc, "container", None)
     if container is None:
-        raise ToolError("unavailable", "Background agents are not reachable from here.")
+        raise ToolError("unavailable", "Background agents and calendars cannot be reached here.")
     return container
 
 
@@ -143,6 +147,7 @@ def task_row(task: Task, numbers: dict[UUID, int] | None = None) -> t.TaskRow:
         assignee=assignee_ref(task),
         rank=task.rank,
         project_rank=task.project_rank,
+        updated_at=task.updated_at,
     )
 
 
@@ -285,6 +290,9 @@ async def find_tasks(svc: TaskService, a: t.FindTasks) -> t.TaskList:
             due_after=a.due_after,
             has_due=a.has_due,
             recurring=a.recurring,
+            updated_before=datetime.combine(a.updated_before, time(), await svc.tz())
+            if a.updated_before
+            else None,
             parent_id=(await svc.get(a.parent)).id if a.parent else None,
             trashed=a.trashed,
             include_closed=a.include_closed,
@@ -987,6 +995,289 @@ async def _drafts_run(svc: TaskService, a: t.BackgroundAgentRef) -> list[Draft]:
     return [(f"Run {_agent_info(a.key).name} now", a)]
 
 
+# --- the calendar, and what got done -----------------------------------------------------
+
+
+MAX_RANGE_DAYS = 92
+MAX_ROWS = 300
+
+
+def _calendars() -> Any:
+    # Imported late: services.calendars reaches the Container, which imports this catalog.
+    from slate.services import calendars
+
+    return calendars
+
+
+def _range(a: t.DateRange) -> None:
+    if a.end < a.start:
+        raise ValidationError("end is before start")
+    if (a.end - a.start).days > MAX_RANGE_DAYS:
+        raise ValidationError(f"Ask for at most {MAX_RANGE_DAYS} days at a time")
+
+
+def _token(*parts: str | None) -> str:
+    """An id for a calendar or an event. What the calendar server calls it is inside,
+    encoded, so an agent hands it back without reading it."""
+    return base64.urlsafe_b64encode(json.dumps(parts).encode()).decode().rstrip("=")
+
+
+def _untoken(value: str, size: int, what: str) -> list[Any]:
+    try:
+        parts = json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
+    except ValueError:
+        parts = None
+    if not isinstance(parts, list) or len(parts) != size:
+        raise ValidationError(f"Unknown {what}")
+    return parts
+
+
+async def _slate_blocks(svc: TaskService, start: date, end: date) -> list[tuple[Task, date]]:
+    """Open items that are blocks on the calendar in [start, end]: those with a due time
+    and a duration, on their due date and on the later dates a fixed repeat falls on."""
+    today = await svc.today()
+    out: list[tuple[Task, date]] = []
+    for task in await svc.list(TaskFilter(has_due=True, due_before=end)):
+        if task.due_date is None or not (task.due_time and task.duration_minutes):
+            continue
+        if task.due_date >= start:
+            out.append((task, task.due_date))
+        if task.recurrence is not None:
+            later = max(start, task.due_date + timedelta(days=1), today + timedelta(days=1))
+            out += [(task, d) for d in occurrences(task.recurrence, start=later, end=end)]
+    return out
+
+
+async def find_events(svc: TaskService, a: t.DateRange) -> t.EventList:
+    _range(a)
+    found, errors = await _calendars().list_events(_container(svc), svc.uow, a.start, a.end)
+    rows = [
+        t.EventRow(
+            source="calendar",
+            title=e.title,
+            date=e.date,
+            start=e.start,
+            minutes=e.minutes,
+            all_day=e.all_day,
+            repeating=e.repeating,
+            calendar=e.calendar_name,
+            # A repeating event is changed in its own calendar app, not from here.
+            event_id=None
+            if e.repeating
+            else _token(str(e.account_id), e.href, e.etag, e.date.isoformat()),
+        )
+        for e in found
+    ]
+    rows += [
+        t.EventRow(
+            source="slate",
+            title=task.title,
+            date=day,
+            start=task.due_time,
+            minutes=task.duration_minutes or 0,
+            repeating=task.recurrence is not None,
+            task_key=task_key(task.number or 0),
+        )
+        for task, day in await _slate_blocks(svc, a.start, a.end)
+    ]
+    rows.sort(key=lambda r: (r.date, r.start or time.min))
+    calendars = [
+        t.CalendarRow(calendar_id=_token(str(account.id), cal["url"]), name=cal.get("name", ""))
+        for account in await svc.uow.calendar_accounts.list()
+        for cal in account.calendars
+        if cal.get("show", True)
+    ]
+    return t.EventList(
+        events=rows[:MAX_ROWS],
+        truncated=len(rows) > MAX_ROWS,
+        calendars=calendars,
+        errors=[e["message"] for e in errors],
+    )
+
+
+def _clock(minute: int) -> time:
+    minute = min(minute, 24 * 60 - 1)  # a time cannot say 24:00
+    return time(minute // 60, minute % 60)
+
+
+def _merged(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for lo, hi in sorted(s for s in spans if s[1] > s[0]):
+        if out and lo <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], hi))
+        else:
+            out.append((lo, hi))
+    return out
+
+
+async def get_free_busy(svc: TaskService, a: t.FreeBusyIn) -> t.FreeBusy:
+    _range(a)
+    if a.day_end <= a.day_start:
+        raise ValidationError("day_end is not after day_start")
+    found, errors = await _calendars().list_events(_container(svc), svc.uow, a.start, a.end)
+    spans: dict[date, list[tuple[int, int]]] = {}
+    all_day: dict[date, list[str]] = {}
+
+    def block(day: date, at: time, minutes: int) -> None:
+        lo = at.hour * 60 + at.minute
+        spans.setdefault(day, []).append((lo, min(24 * 60, lo + minutes)))
+
+    for e in found:
+        if e.start is None:
+            all_day.setdefault(e.date, []).append(e.title)
+        else:
+            block(e.date, e.start, e.minutes)
+    for task, day in await _slate_blocks(svc, a.start, a.end):
+        if task.due_time and task.duration_minutes:
+            block(day, task.due_time, task.duration_minutes)
+    first = a.day_start.hour * 60 + a.day_start.minute
+    last = a.day_end.hour * 60 + a.day_end.minute
+    days = []
+    for i in range((a.end - a.start).days + 1):
+        day = a.start + timedelta(days=i)
+        busy = _merged(spans.get(day, []))
+        free, at = [], first
+        for lo, hi in busy:
+            if lo > at and at < last:
+                free.append((at, min(lo, last)))
+            at = max(at, hi)
+        if at < last:
+            free.append((at, last))
+        days.append(
+            t.FreeBusyDay(
+                date=day,
+                busy=[t.Interval(start=_clock(lo), end=_clock(hi)) for lo, hi in busy],
+                free=[t.Interval(start=_clock(lo), end=_clock(hi)) for lo, hi in free],
+                all_day=all_day.get(day, []),
+            )
+        )
+    return t.FreeBusy(days=days, errors=[e["message"] for e in errors])
+
+
+async def find_finished(svc: TaskService, a: t.DateRange) -> t.FinishedList:
+    _range(a)
+    by_day = await finished_by_day(svc.uow, a.start, a.end, await svc.tz())
+    rows = sorted((f for day in by_day.values() for f in day), key=lambda f: f.at)
+    return t.FinishedList(
+        finished=[
+            t.FinishedRow(task=task_row(f.task), finished_at=f.at, due=f.due)
+            for f in rows[:MAX_ROWS]
+        ],
+        truncated=len(rows) > MAX_ROWS,
+    )
+
+
+@dataclass(frozen=True)
+class _Event:
+    """Where a calendar write goes, and what is there now."""
+
+    account_id: UUID
+    calendar_url: str
+    calendar_name: str
+    href: str | None = None
+    etag: str | None = None
+    title: str | None = None  # the event's title on the calendar now
+    when: str | None = None  # and when it is, in words
+
+
+async def _calendar(svc: TaskService, account_id: Any, url: str | None, href: str | None) -> _Event:
+    """The shown calendar ``url`` names, or the one ``href`` is in."""
+    for account in await svc.uow.calendar_accounts.list():
+        if str(account.id) != account_id:
+            continue
+        for cal in account.calendars:
+            if cal["url"] == url or (isinstance(href, str) and href.startswith(cal["url"])):
+                return _Event(account.id, cal["url"], cal.get("name", ""))
+    raise ValidationError("Unknown calendar")
+
+
+async def _event(svc: TaskService, event_id: str) -> _Event:
+    """The event an ``event_id`` names, read again from the calendar. The title an owner
+    is shown in Review is the one on the calendar, never one an agent supplied."""
+    account_id, href, etag, day = _untoken(event_id, 4, "event")
+    try:
+        on = date.fromisoformat(day)
+    except (TypeError, ValueError):
+        raise ValidationError("Unknown event") from None
+    at = await _calendar(svc, account_id, None, href)
+    found, _ = await _calendars().list_events(_container(svc), svc.uow, on, on)
+    now = next((e for e in found if e.href == href and e.account_id == at.account_id), None)
+    if now is None:
+        raise ValidationError("That event is no longer on the calendar")
+    if now.repeating:
+        raise ValidationError("Change repeating events in their own calendar app")
+    when = _day(now.date) + (f" {now.start:%H:%M}" if now.start else ", all day")
+    return _Event(at.account_id, at.calendar_url, at.calendar_name, href, etag, now.title, when)
+
+
+def _day(day: date) -> str:
+    return f"{day:%a %b} {day.day}"
+
+
+def _when(a: t.SaveEvent) -> str:
+    day = _day(a.date)
+    return f"{day}, all day" if a.start is None else f"{day} {a.start:%H:%M} for {a.minutes} min"
+
+
+async def _event_target(svc: TaskService, a: t.SaveEvent) -> _Event:
+    if (a.event_id is None) == (a.calendar_id is None):
+        raise ValidationError("Send event_id to change an event, or calendar_id to add one")
+    if a.event_id is not None:
+        return await _event(svc, a.event_id)
+    account_id, url = _untoken(a.calendar_id or "", 2, "calendar")
+    return await _calendar(svc, account_id, url, None)
+
+
+async def _prepare_event(svc: TaskService, a: t.SaveEvent) -> t.SaveEvent:
+    await _event_target(svc, a)
+    return a
+
+
+async def save_event(svc: TaskService, a: t.SaveEvent) -> t.WriteResult:
+    at = await _event_target(svc, a)
+    await _calendars().save_event(
+        _container(svc),
+        svc.uow,
+        account_id=at.account_id,
+        calendar_url=at.calendar_url,
+        href=at.href,
+        etag=at.etag,
+        title=a.title,
+        day=a.date,
+        at=a.start,
+        minutes=a.minutes if a.start is not None else 24 * 60,
+    )
+    did = "Changed the event to" if at.href else f"Added to {at.calendar_name}:"
+    return t.WriteResult(outcome="applied", summary=f"{did} {a.title}, {_when(a)}")
+
+
+async def _drafts_event(svc: TaskService, a: t.SaveEvent) -> list[Draft]:
+    at = await _event_target(svc, a)
+    if at.href and at.title == a.title:
+        return [(f"Move the event {at.title} from {at.when} to {_when(a)}", a)]
+    if at.href:
+        return [(f"Change the event {at.title} ({at.when}) to {a.title}, {_when(a)}", a)]
+    return [(f"Add to {at.calendar_name}: {a.title}, {_when(a)}", a)]
+
+
+async def _prepare_event_ref(svc: TaskService, a: t.EventRef) -> t.EventRef:
+    await _event(svc, a.event_id)
+    return a
+
+
+async def delete_event(svc: TaskService, a: t.EventRef) -> t.WriteResult:
+    at = await _event(svc, a.event_id)
+    await _calendars().delete_event(
+        _container(svc), svc.uow, account_id=at.account_id, href=at.href, etag=at.etag
+    )
+    return t.WriteResult(outcome="applied", summary=f"Deleted the event {at.title}")
+
+
+async def _drafts_delete_event(svc: TaskService, a: t.EventRef) -> list[Draft]:
+    at = await _event(svc, a.event_id)
+    return [(f"Delete the event {at.title} ({at.when}) from {at.calendar_name}", a)]
+
+
 # --- the Review queue ----------------------------------------------------------------------
 
 
@@ -1058,7 +1349,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         "read",
         "Search and filter tasks. Open tasks only unless include_closed or status says otherwise. "
         "assignee filters by who works on it; needs_triage: true lists the Triage queue; "
-        "parent lists one item's subtasks.",
+        "parent lists one item's subtasks; updated_before finds stale work.",
         t.FindTasks,
         find_tasks,
     ),
@@ -1077,6 +1368,31 @@ CATALOG: tuple[CatalogTool, ...] = (
         "Work these top down, claim to start one, and complete_task when done.",
         t.Empty,
         my_queue,
+    ),
+    CatalogTool(
+        "find_events",
+        "read",
+        "What is on the calendar from start to end: events on the connected calendars, and "
+        "Slate items that have a time and a duration. Also lists the calendars save_event can "
+        "add to.",
+        t.DateRange,
+        find_events,
+    ),
+    CatalogTool(
+        "get_free_busy",
+        "read",
+        "When the owner is busy and free on each day from start to end, from the same events "
+        "and Slate blocks as find_events. Use it before giving an item a time.",
+        t.FreeBusyIn,
+        get_free_busy,
+    ),
+    CatalogTool(
+        "find_finished",
+        "read",
+        "What got done from start to end, by when it was finished: items done for good, and "
+        "each run of a repeating item or habit. For reviews of a day or a week.",
+        t.DateRange,
+        find_finished,
     ),
     CatalogTool(
         "list_pending_changes",
@@ -1274,6 +1590,26 @@ CATALOG: tuple[CatalogTool, ...] = (
         _drafts_run,
     ),
     CatalogTool(
+        "save_event",
+        "write",
+        "Add an event to a connected calendar (calendar_id), or change one's title and time "
+        "(event_id). Not for Slate items: give those a due time and duration with save_tasks, "
+        "and Slate puts them on the calendar itself.",
+        t.SaveEvent,
+        save_event,
+        _prepare_event,
+        _drafts_event,
+    ),
+    CatalogTool(
+        "delete_event",
+        "delete",
+        "Delete an event from a connected calendar. Always waits for the owner.",
+        t.EventRef,
+        delete_event,
+        _prepare_event_ref,
+        _drafts_delete_event,
+    ),
+    CatalogTool(
         "review_pending_change",
         "write",
         "Act on a Review item from list_pending_changes: apply it (optionally with edited "
@@ -1298,6 +1634,8 @@ def _reject(e: Exception) -> ToolError:
         return ToolError("not_found", "No such record in this workspace.")
     if isinstance(e, ValidationError):
         return ToolError("invalid", str(e))
+    if isinstance(e, CalendarError):
+        return ToolError("calendar", e.message)
     if isinstance(e, PydanticValidationError):
         fields = sorted({".".join(map(str, x["loc"])) or "input" for x in e.errors()})
         return ToolError("invalid_arguments", f"Check {', '.join(fields)[:300]}.")

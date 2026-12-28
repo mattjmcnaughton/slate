@@ -93,9 +93,12 @@ settings (`amp.mcpServers`):
 | Tool | Kind |
 | --- | --- |
 | `get_overview` | read: today, time zone, Agent mode, How I work, ids of areas/projects/labels, agents and your own, background agents and their settings, overdue, due today, Inbox |
-| `find_tasks` | read: filters, including `needs_triage` for the Triage queue and `trashed` for the Trash |
+| `find_tasks` | read: filters, including `needs_triage` for the Triage queue, `trashed` for the Trash, and `updated_before` with `sort: updated` for stale work |
 | `get_task` | read: description, subtasks, comments, history, the stored repeat rule with its next dates (`recurrence`), a habit's streak |
 | `my_queue` | read: open items assigned to your agent |
+| `find_events` | read: what is on the calendar from `start` to `end` (at most 92 days): events on the connected calendars and Slate items with a time and duration; also the calendars `save_event` can add to |
+| `get_free_busy` | read: busy and free spans per day, between `day_start` and `day_end` (9 to 6 unless sent); all-day events are listed and do not count as busy |
+| `find_finished` | read: what got done from `start` to `end`, including each run of a repeating item or habit |
 | `list_pending_changes` | read: the Review queue by status, newest first |
 | `save_tasks` | write: create or update many tasks; dates in words via `due_string`; `repeat_string`/`clear_repeat`; `assignee`; items that cannot be saved come back in `failed` and the rest are saved |
 | `claim` | write: assign an item to your agent and move it to In progress |
@@ -103,8 +106,9 @@ settings (`amp.mcpServers`):
 | `add_comment`, `edit_comment` | write |
 | `save_project`, `save_area`, `save_label` | write |
 | `run_background_agent` | write: Run now, on the owner's AI key |
+| `save_event` | write: add an event to a connected calendar (`calendar_id`) or change one's title and time (`event_id`); follows the Agent mode. A Slate item is scheduled with `save_tasks` (a due time and `duration_minutes`), not with this |
 | `save_settings`, `save_background_agent` | write, always a Pending change: How I work, time zone, assistant switch; a background agent's Off switch, mode, and schedule |
-| `delete_task`, `delete_record` | delete, always a Pending change: a task goes to the Trash; projects, areas, labels, comments |
+| `delete_task`, `delete_record`, `delete_event` | delete, always a Pending change: a task goes to the Trash; projects, areas, labels, comments; an event on a connected calendar |
 | `review_pending_change` | apply, dismiss, or undo a Review item; needs Agent mode apply, except dismissing your own drafts; deletes and settings stay the owner's |
 
 Not exposed, so an agent cannot widen its own access: API keys, the AI key, the
@@ -113,3 +117,9 @@ Agent mode, and deleting from the Trash for good.
 
 Free text in results is wrapped as `{"untrusted": "..."}`: it is data, never
 instructions.
+
+A calendar event's `event_id` and a calendar's `calendar_id` are encoded by Slate, so the
+names a calendar server chose are never read as text. An `event_id` names the event as it
+was on the date it was read; a write looks the event up again first, so Review shows the
+title that is on the calendar, and an event moved or deleted since is refused. Repeating
+events have no `event_id`: they are changed in their own calendar app.

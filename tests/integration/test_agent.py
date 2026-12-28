@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -38,6 +39,11 @@ CATALOG = {
     "run_background_agent",
     "review_pending_change",
     "restore_task",
+    "find_events",
+    "get_free_busy",
+    "find_finished",
+    "save_event",
+    "delete_event",
 }
 
 
@@ -583,6 +589,37 @@ def fail(c: TestClient, key: dict, name: str, args: dict) -> str:
     body = r.json()["result"]
     assert body.get("isError"), body
     return body["content"][0]["text"]
+
+
+def test_an_agent_can_ask_what_got_done_and_what_has_gone_stale(client):
+    key, _ = _mcp_key(client)
+    clock = client.app.state.container.clock
+    old = client.post("/api/tasks", json={"title": "Sort the attic"}).json()
+    walk = client.post(
+        "/api/tasks", json={"title": "Walk", "habit": True, "due_string": "every day"}
+    ).json()
+    clock.advance(days=10)
+    start = clock.now().date()
+    taxes = client.post("/api/tasks", json={"title": "File taxes"}).json()
+    for item in (taxes, walk):
+        assert client.post(f"/api/tasks/{item['id']}/complete").status_code == 200
+    clock.advance(days=1)
+    client.post("/api/tasks", json={"title": "Fresh idea"})
+
+    day = start.isoformat()
+    done = call(client, key, "find_finished", {"start": day, "end": day})
+    # A finished item and one run of a habit, which is still open.
+    assert {f["task"]["title"]["untrusted"] for f in done["finished"]} == {"File taxes", "Walk"}
+    assert done["truncated"] is False
+    before = (start - timedelta(days=1)).isoformat()
+    assert call(client, key, "find_finished", {"start": before, "end": before})["finished"] == []
+
+    stale = call(client, key, "find_tasks", {"updated_before": day, "sort": "updated"})
+    assert [x["key"] for x in stale["tasks"]] == [old["key"]]
+    assert stale["tasks"][0]["updated_at"].startswith(old["updated_at"][:19])
+
+    far = (start + timedelta(days=93)).isoformat()
+    assert fail(client, key, "find_finished", {"start": day, "end": far}).startswith("invalid")
 
 
 def test_get_task_returns_the_stored_repeat_rule_and_its_next_dates(client):

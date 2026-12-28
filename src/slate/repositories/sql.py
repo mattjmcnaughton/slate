@@ -609,6 +609,8 @@ class SqlTaskRepository(_Owned):
         if f.recurring is not None:
             col = TaskRow.recurrence_rrule
             q = q.where(col.is_not(None) if f.recurring else col.is_(None))
+        if f.updated_before is not None:
+            q = q.where(TaskRow.updated_at < f.updated_before)
         if f.due_before is not None:
             q = q.where(TaskRow.due_date <= f.due_before)
         if f.due_after is not None:

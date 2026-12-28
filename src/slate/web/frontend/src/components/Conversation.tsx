@@ -38,6 +38,11 @@ const TOOL_LABELS: Record<string, string> = {
   save_project: "Saved a project",
   save_area: "Saved an area",
   save_label: "Saved a label",
+  find_events: "Read your calendar",
+  get_free_busy: "Checked when you are free",
+  find_finished: "Read what got done",
+  save_event: "Saved a calendar event",
+  delete_event: "Drafted a delete",
 };
 
 export function fromHistory(messages: AgentMessage[]): Exchange[] {

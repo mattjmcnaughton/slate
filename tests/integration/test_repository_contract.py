@@ -215,6 +215,22 @@ async def test_delete_cascades(uow_factory):
         assert (await uow.tasks.get(t["e"].id)).project_id is None
 
 
+async def test_updated_before_selects_tasks_nothing_has_changed_since(uow_factory):
+    async with uow_factory() as uow:
+        await uow.tasks.add(Task(title="Old"))
+        uow.tasks.clock.advance(days=3)
+        cut = uow.tasks.clock.now()
+        await uow.tasks.add(Task(title="New"))
+        await uow.commit()
+    async with uow_factory() as uow:
+        assert titles(await uow.tasks.list(TaskFilter(updated_before=cut))) == ["Old"]
+        later = cut + timedelta(seconds=1)
+        assert sorted(titles(await uow.tasks.list(TaskFilter(updated_before=later)))) == [
+            "New",
+            "Old",
+        ]
+
+
 async def test_a_task_id_is_taken_even_while_the_task_is_in_the_trash(uow_factory):
     async with uow_factory() as uow:
         mine = await uow.tasks.add(Task(title="Call Sam"))

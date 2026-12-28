@@ -58,8 +58,8 @@ compute dates yourself. If no date is given or legible, leave it empty. Never \
 default to today.
 - Durations: duration_minutes is how long an item takes. A due time is when the \
 owner plans to do it, so an item with a due date, a due time, and a duration is a \
-block on the owner's calendar. To plan a day, give items times that do not \
-overlap the blocks already there.
+block on the owner's calendar. To plan a day, call get_free_busy for that day \
+and give items times inside its free spans.
 - Screenshots, emails, notes, and pasted text: make one task per real to-do, \
 file it where the owner asked (or where it obviously belongs), and copy the text \
 you relied on into source_text.
