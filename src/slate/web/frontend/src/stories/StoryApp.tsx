@@ -56,6 +56,8 @@ export interface SlateParams {
   ui?: Partial<UIState>;
   /** Workspace setup for the route: conversation, capture box, by hand, board. */
   desk?: DeskParams;
+  /** A story that draws its own whole screen: fill the frame and start at this path. */
+  frame?: string;
 }
 
 const RESET: Partial<UIState> = {
@@ -115,7 +117,7 @@ export function StoryApp({ params, children }: { params: SlateParams; children: 
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: 15_000 } },
     });
-    const history = createMemoryHistory({ initialEntries: [screen ?? "/"] });
+    const history = createMemoryHistory({ initialEntries: [screen ?? params.frame ?? "/"] });
     const router: AnyRouter = params.route
       ? createRouter({ routeTree, history, context: { queryClient } })
       : createRouter({ routeTree: bareTree(), history });
