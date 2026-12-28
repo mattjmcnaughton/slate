@@ -876,7 +876,8 @@ const emptyDb = (): Db => ({
   apiKeys: [],
   mcpAgents: [],
   itemTypes: ITEM_TYPES.slice(0, 2).map((t) => ({ ...t })),
-  agents: AGENTS.map((a) => ({ ...a })),
+  // A new workspace: every background agent starts off.
+  agents: AGENTS.map((a) => ({ ...a, enabled: false, last_run_at: null })),
   seq: 1,
 });
 

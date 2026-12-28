@@ -3,7 +3,7 @@ import { api } from "../lib/api";
 import { type PushState, disablePush, enablePush, pushKey, pushState } from "../lib/push";
 import { useMe } from "../lib/queries";
 
-const EXPLAIN: Partial<Record<PushState, string>> = {
+export const EXPLAIN: Partial<Record<PushState, string>> = {
   unsupported: "This browser can’t show notifications.",
   needs_home_screen:
     "On iPhone, add Slate to your Home Screen (Share, then Add to Home Screen) and open it from there to turn on reminders.",

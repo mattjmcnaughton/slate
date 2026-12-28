@@ -278,6 +278,45 @@ describe("first run", () => {
     await waitFor(() => expect((slateBox() as HTMLTextAreaElement).value).toBe("Call Sam fri"));
   });
 
+  it("setup steps open in place: agents start off, turn on by switch, and a step can be skipped", async () => {
+    render(
+      <StoryApp
+        params={{
+          route: "/",
+          scenario: "empty",
+          desk: { conversation: "none", setup: true, modelKey: "none", calendars: false },
+        }}
+      >
+        {null}
+      </StoryApp>,
+    );
+    expect(await screen.findByText("Welcome to Slate")).toBeTruthy();
+    const steps = await screen.findByRole("region", { name: /Set up Slate · 0 of 5 done/ });
+    const step = (name: RegExp) => within(steps).getByRole("button", { name });
+    // The first step is open, with why it matters and the way to do it.
+    expect(step(/Add your AI key/).getAttribute("aria-expanded")).toBe("true");
+    expect(
+      within(steps).getByText(/nothing you write goes to a model until you add one/),
+    ).toBeTruthy();
+    expect(within(steps).getByRole("button", { name: "Add a key" })).toBeTruthy();
+
+    fireEvent.click(within(steps).getByRole("button", { name: "Skip" }));
+    expect(within(steps).getByText("Skipped")).toBeTruthy();
+    expect(step(/Choose your background agents/).getAttribute("aria-expanded")).toBe("true");
+    const switches = within(steps).getAllByRole("switch");
+    expect(switches.map((x) => x.getAttribute("aria-checked"))).toEqual(Array(4).fill("false"));
+
+    fireEvent.click(within(steps).getByRole("switch", { name: "Turn on Duplicate detection" }));
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: /Set up Slate · 2 of 5 done/ })).toBeTruthy(),
+    );
+    // Choosing agents is several choices: the step stays open until Next.
+    expect(within(steps).getAllByRole("switch")).toHaveLength(4);
+    fireEvent.click(within(steps).getByRole("button", { name: "Next" }));
+    expect(step(/Write how you work/).getAttribute("aria-expanded")).toBe("true");
+    expect(within(steps).queryAllByRole("switch")).toHaveLength(0);
+  });
+
   it("an empty workspace can make its first project and area by hand", async () => {
     render(
       <StoryApp params={{ route: "/projects", scenario: "empty", desk: { conversation: "none" } }}>

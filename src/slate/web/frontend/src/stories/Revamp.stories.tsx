@@ -38,6 +38,13 @@ export const FirstRun = view(
   { scenario: "empty" },
 );
 export const FirstRunDark = dark(FirstRun);
+/** With a key saved, the next step is the background agents: all off until switched on. */
+export const FirstRunAgents = view(
+  "/",
+  { conversation: "none", setup: true, calendars: false },
+  { scenario: "empty" },
+);
+export const FirstRunAgentsDark = dark(FirstRunAgents);
 /** Replies carry what the agent changed and proposals you answer in place. */
 export const AgentConversation = view("/today", { touched });
 export const AgentConversationDark = dark(AgentConversation);
@@ -121,6 +128,15 @@ export const PhoneConversation = phone(view("/today", { agentSheet: true, touche
 export const PhoneConversationDark = dark(PhoneConversation);
 export const PhoneHistory = phone(view("/today", { agentSheet: true, agentList: true }));
 export const PhoneInbox = phone(view("/inbox"));
+/** A new account on a phone: Slate's sheet opens with the welcome and the setup steps. */
+export const PhoneFirstRun = phone(
+  view(
+    "/",
+    { conversation: "none", setup: true, modelKey: "none", calendars: false, agentSheet: true },
+    { scenario: "empty" },
+  ),
+);
+export const PhoneFirstRunDark = dark(PhoneFirstRun);
 export const PhoneNoKey = phone(view("/", { conversation: "none", modelKey: "none" }));
 
 // --- Background agents --------------------------------------------------------------------
