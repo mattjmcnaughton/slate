@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { RankOrder, TaskStatus } from "../lib/api";
 
 export type MenuKind = "status" | "priority" | "labels" | "due" | "project" | "assignee";
 
@@ -21,6 +22,15 @@ export interface ConfirmState {
   body?: string;
   confirmLabel: string;
   onConfirm: () => void;
+}
+
+/**
+ * The rows on screen that can be reordered, for Alt+arrows: the groups of a ranked list,
+ * or a board's columns (with their status, so Alt+left/right moves between them).
+ */
+export interface RankGroups {
+  order: RankOrder;
+  groups: { ids: string[]; status?: TaskStatus }[];
 }
 
 /** What the current page contributes to quick add and to page-level keys. */
@@ -73,6 +83,9 @@ interface UIState {
 
   page: PageContext;
   setPage: (p: PageContext) => void;
+
+  rankGroups: RankGroups | null;
+  setRankGroups: (g: RankGroups | null) => void;
 
   toasts: Toast[];
   toast: (t: Omit<Toast, "id">) => void;
@@ -139,6 +152,9 @@ export const useUI = create<UIState>((set, get) => ({
 
   page: {},
   setPage: (page) => set({ page }),
+
+  rankGroups: null,
+  setRankGroups: (rankGroups) => set({ rankGroups }),
 
   toasts: [],
   toast: (t) => {

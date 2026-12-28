@@ -1,9 +1,13 @@
+import { DndContext } from "@dnd-kit/core";
+import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { useQueryClient } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useIsPhone } from "../hooks/useMedia";
-import { type Ghost, type Task, api } from "../lib/api";
+import { type Ghost, type Project, type Task, api } from "../lib/api";
 import {
   diffDays,
+  doneSince,
   formatLong,
   formatRelative,
   formatShort,
@@ -26,6 +30,7 @@ import {
   usePatchProject,
   usePatchTask,
   useProjects,
+  useRankProject,
   useTask,
   useTasks,
   useToday,
@@ -36,6 +41,7 @@ import { useAskAgent } from "./Composer";
 import { TYPE_COLORS, TypeTile, plural } from "./ItemType";
 import { Markdown } from "./Markdown";
 import { QuickAdd } from "./QuickAdd";
+import { Grip, dropWithin, markDropped, swallowDropClick, useRankSensors } from "./Sortable";
 import { MakeTaskButton, TasksFromNote } from "./TaskDetail";
 import { Empty, type Group, RowsSkeleton, TaskGroups, usePageContext } from "./TaskList";
 import { ProgressBar } from "./TaskMeta";
@@ -50,8 +56,27 @@ import {
   STATUSES,
 } from "./icons";
 
-// The board pulls in dnd-kit; most visits never open it.
+// The boards pull in more of dnd-kit; most visits never open them.
 const Board = lazy(() => import("./Board").then((m) => ({ default: m.Board })));
+const ProjectBoard = lazy(() => import("./Board").then((m) => ({ default: m.ProjectBoard })));
+
+/** List or board, for the lists that have both; V switches too. */
+function ViewToggle() {
+  const board = useDesk((s) => s.board);
+  const setBoard = useDesk((s) => s.setBoard);
+  return (
+    <div className="seg" role="group" aria-label="View">
+      <button type="button" aria-pressed={!board} onClick={() => setBoard(false)}>
+        <IconList size={14} />
+        <span className="hidden min-[420px]:inline">List</span>
+      </button>
+      <button type="button" aria-pressed={board} onClick={() => setBoard(true)}>
+        <IconBoard size={14} />
+        <span className="hidden min-[420px]:inline">Board</span>
+      </button>
+    </div>
+  );
+}
 
 /**
  * A list's frame: a fixed bar, then a list that scrolls. It is the main area, with the
@@ -312,23 +337,50 @@ function AssigneeFilter() {
 
 export function AllPanel() {
   const assignee = useUI((s) => s.assigneeFilter);
+  const board = useDesk((s) => s.board);
+  const setBoard = useDesk((s) => s.setBoard);
+  const today = useToday();
   // An assignee's items include subtasks: they are assigned on their own.
-  const { data } = useTasks(assignee ? { assignee, sort: "due" } : LISTS.all);
+  const listQuery = assignee ? { assignee, sort: "rank" as const } : LISTS.all;
+  const { data } = useTasks(listQuery, !board);
+  const since = today ? doneSince(today) : "";
+  const boardQuery = {
+    ...LISTS.allBoard(since),
+    ...(assignee ? { assignee, top_level: false } : {}),
+  };
+  const boardTasks = useTasks(boardQuery, board && Boolean(today)).data;
   const compact = useCompact();
-  usePageContext({}, []);
+  usePageContext({ toggleView: () => setBoard(!board) }, [board]);
   const types = useItemTypes().data ?? [];
   const passive = new Set(types.filter((t) => !t.actionable).map((t) => t.key));
   const actionable = (data ?? []).filter((t) => !passive.has(t.kind));
   return (
     <PanelFrame
+      wide={board}
       title="All items"
-      sub={data ? `${data.length} open` : undefined}
-      actions={<AssigneeFilter />}
+      sub={data && !board ? `${data.length} open` : undefined}
+      actions={
+        <>
+          <AssigneeFilter />
+          <ViewToggle />
+        </>
+      }
     >
-      <AddLine />
-      {data ? (
+      <div className={board ? "max-w-[620px]" : ""}>
+        <AddLine />
+      </div>
+      {board ? (
+        boardTasks ? (
+          <Suspense fallback={<RowsSkeleton />}>
+            <Board tasks={boardTasks.filter((t) => !passive.has(t.kind))} order="overall" />
+          </Suspense>
+        ) : (
+          <RowsSkeleton />
+        )
+      ) : data ? (
         <TaskGroups
           compact={compact}
+          rank="overall"
           groups={[
             ...STATUSES.filter((s) => s.value !== "done" && s.value !== "canceled").map((s) => ({
               key: s.value,
@@ -341,6 +393,7 @@ export function AllPanel() {
                 key: `kind-${t.key}`,
                 title: plural(t),
                 tasks: (data ?? []).filter((x) => x.kind === t.key),
+                fixed: true,
               })),
           ]}
           empty={
@@ -462,13 +515,72 @@ function NewProject() {
   );
 }
 
+/** A project in the Projects list: drag it within its area (long press on a phone). */
+function ProjectRow({ project: p }: { project: Project }) {
+  const go = useGo();
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: p.id });
+  const { onKeyDown, ...pointer } = listeners ?? {};
+  return (
+    <div
+      ref={setNodeRef}
+      {...pointer}
+      onClickCapture={swallowDropClick}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={`group relative ${isDragging ? "z-10 shadow-[var(--shadow)]" : ""}`}
+    >
+      <span className="absolute inset-y-0 left-[3px] z-[1] hidden w-[15px] items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 desk:flex">
+        <Grip
+          ref={setActivatorNodeRef}
+          {...attributes}
+          onKeyDown={onKeyDown as React.KeyboardEventHandler<HTMLSpanElement>}
+          label={`Reorder ${p.name}`}
+          className="h-6 w-[15px]"
+        />
+      </span>
+      <button
+        type="button"
+        onClick={() => go(`/projects/${p.id}`)}
+        className="flex h-11 w-full select-none items-center gap-3 border-b border-line/70 bg-panel px-4 text-left hover:bg-hover desk:px-5"
+      >
+        <span className="min-w-0 flex-1 truncate text-ui font-medium text-ink">{p.name}</span>
+        <span className="text-meta text-ink3">
+          {p.status === "active" ? `${p.open_count} open` : PROJECT_STATUS_LABEL[p.status]}
+        </span>
+        <span className="hidden text-meta text-ink3 min-[420px]:inline">
+          <ProgressBar done={p.progress_done} total={p.progress_total} />
+        </span>
+      </button>
+    </div>
+  );
+}
+
+const PROJECT_STATUS_LABEL: Record<Project["status"], string> = {
+  planned: "Planned",
+  active: "Active",
+  paused: "Paused",
+  done: "Done",
+  canceled: "Canceled",
+};
+
 export function ProjectsPanel() {
   const lookups = useLookups();
-  const go = useGo();
   const gotProjects = useProjects().isSuccess;
   const gotAreas = useAreas().isSuccess;
   const loaded = gotProjects && gotAreas;
   const patchArea = usePatchArea();
+  const rankProject = useRankProject();
+  const sensors = useRankSensors();
+  const board = useDesk((s) => s.board);
+  const setBoard = useDesk((s) => s.setBoard);
+  usePageContext({ toggleView: () => setBoard(!board) }, [board]);
   const areas = [...lookups.areas.values()];
   const projects = [...lookups.projects.values()];
   const loose = projects.filter((p) => !p.area_id);
@@ -479,8 +591,20 @@ export function ProjectsPanel() {
       : []),
   ];
   return (
-    <PanelFrame title="Projects" sub={projects.length ? `${projects.length} in all` : undefined}>
-      <NewProject />
+    <PanelFrame
+      wide={board}
+      title="Projects"
+      sub={projects.length ? `${projects.length} in all` : undefined}
+      actions={<ViewToggle />}
+    >
+      <div className={board ? "max-w-[620px]" : ""}>
+        <NewProject />
+      </div>
+      {board && loaded && projects.length > 0 && (
+        <Suspense fallback={<RowsSkeleton rows={4} />}>
+          <ProjectBoard projects={projects} />
+        </Suspense>
+      )}
       {!loaded ? (
         <RowsSkeleton rows={4} />
       ) : (
@@ -491,49 +615,53 @@ export function ProjectsPanel() {
           />
         )
       )}
-      {sections.map((area) => {
-        const own = projects.filter((p) => (p.area_id ?? "") === area.key);
-        if (!own.length) return null;
-        return (
-          <section key={area.key} className="mt-5 first:mt-2">
-            <div className="flex flex-wrap items-center gap-x-2 border-b border-line px-4 pb-1.5 desk:px-5">
-              <h2 className="flex min-w-0 items-center gap-2 text-ui font-semibold">
-                <Dot color={area.color} />
-                {area.name}
-              </h2>
-              {area.description !== undefined && (
-                <DescriptionField
-                  compact
-                  value={area.description}
-                  label={`${area.name} description`}
-                  placeholder="What belongs in this area, such as the house, repairs, and bills"
-                  onSave={(description) =>
-                    patchArea.mutate({ id: area.key, patch: { description } })
-                  }
-                />
-              )}
-            </div>
-            {own.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => go(`/projects/${p.id}`)}
-                className="flex h-11 w-full items-center gap-3 border-b border-line/70 bg-panel px-4 text-left hover:bg-hover desk:px-5"
-              >
-                <span className="min-w-0 flex-1 truncate text-ui font-medium text-ink">
-                  {p.name}
-                </span>
-                <span className="text-meta text-ink3">
-                  {p.status === "planned" ? "Planned" : `${p.open_count} open`}
-                </span>
-                <span className="hidden text-meta text-ink3 min-[420px]:inline">
-                  <ProgressBar done={p.progress_done} total={p.progress_total} />
-                </span>
-              </button>
-            ))}
-          </section>
-        );
-      })}
+      {!board && (
+        <DndContext
+          sensors={sensors}
+          onDragCancel={markDropped}
+          onDragEnd={(e) => {
+            markDropped();
+            const moved = projects.find((p) => p.id === e.active.id);
+            const mates = projects.filter((p) => p.area_id === moved?.area_id).map((p) => p.id);
+            const to = dropWithin(mates, e);
+            if (moved && to) rankProject.mutate({ id: moved.id, to });
+          }}
+        >
+          {sections.map((area) => {
+            const own = projects.filter((p) => (p.area_id ?? "") === area.key);
+            if (!own.length) return null;
+            return (
+              <section key={area.key} className="mt-5 first:mt-2">
+                <div className="flex flex-wrap items-center gap-x-2 border-b border-line px-4 pb-1.5 desk:px-5">
+                  <h2 className="flex min-w-0 items-center gap-2 text-ui font-semibold">
+                    <Dot color={area.color} />
+                    {area.name}
+                  </h2>
+                  {area.description !== undefined && (
+                    <DescriptionField
+                      compact
+                      value={area.description}
+                      label={`${area.name} description`}
+                      placeholder="What belongs in this area, such as the house, repairs, and bills"
+                      onSave={(description) =>
+                        patchArea.mutate({ id: area.key, patch: { description } })
+                      }
+                    />
+                  )}
+                </div>
+                <SortableContext
+                  items={own.map((p) => p.id)}
+                  strategy={verticalListSortingStrategy}
+                >
+                  {own.map((p) => (
+                    <ProjectRow key={p.id} project={p} />
+                  ))}
+                </SortableContext>
+              </section>
+            );
+          })}
+        </DndContext>
+      )}
     </PanelFrame>
   );
 }
@@ -559,7 +687,7 @@ export function ProjectPanel({ id }: { id: string }) {
       tasks: open.filter((t) => t.status === s.value && !t.recurrence),
     })),
     { key: "recurring", title: "Recurring", tasks: open.filter((t) => t.recurrence) },
-    { key: "closed", title: "Done and canceled", tasks: closed },
+    { key: "closed", title: "Done and canceled", tasks: closed, fixed: true },
   ];
   const days = project?.target_date && today ? diffDays(project.target_date, today) : null;
 
@@ -568,18 +696,7 @@ export function ProjectPanel({ id }: { id: string }) {
       wide={board}
       title={project?.name ?? <span className="skel inline-block h-4 w-36 align-middle" />}
       sub={area?.name}
-      actions={
-        <div className="seg" role="group" aria-label="View">
-          <button type="button" aria-pressed={!board} onClick={() => setBoard(false)}>
-            <IconList size={14} />
-            <span className="hidden min-[420px]:inline">List</span>
-          </button>
-          <button type="button" aria-pressed={board} onClick={() => setBoard(true)}>
-            <IconBoard size={14} />
-            <span className="hidden min-[420px]:inline">Board</span>
-          </button>
-        </div>
-      }
+      actions={<ViewToggle />}
     >
       <div className="flex min-h-[52px] flex-wrap items-center gap-x-4 gap-y-1 px-4 pt-3 text-ui text-ink2 desk:px-5">
         {project && (
@@ -609,12 +726,13 @@ export function ProjectPanel({ id }: { id: string }) {
       {tasks ? (
         board ? (
           <Suspense fallback={<RowsSkeleton />}>
-            <Board tasks={tasks} />
+            <Board tasks={tasks} order="project" />
           </Suspense>
         ) : (
           <TaskGroups
             groups={groups}
             hideWhere
+            rank="project"
             compact={compact}
             empty={<Empty title="Nothing here yet" body="Add the first item above." />}
           />

@@ -67,14 +67,14 @@ export const EmptyState: Story = {
 
 function KitchenBoard() {
   const { data } = useTasks({ project_id: pid(1), top_level: true, include_closed: true });
-  return data ? <Board tasks={data} /> : null;
+  return data ? <Board tasks={data} order="project" /> : null;
 }
 function MarathonBoard() {
   const { data } = useTasks({ project_id: pid(2), top_level: true, include_closed: true });
-  return data ? <Board tasks={data} /> : null;
+  return data ? <Board tasks={data} order="project" /> : null;
 }
 export const ProjectBoard: Story = { render: () => <KitchenBoard /> };
-/** A project with repeating tasks gets a Recurring lane above the tasks. */
+/** Repeating items sit in the columns with a repeat mark; they cannot be dropped on Done. */
 export const ProjectBoardWithRecurring: Story = { render: () => <MarathonBoard /> };
 export const ProjectBoardDark: Story = { ...ProjectBoardWithRecurring, globals: { theme: "dark" } };
 

@@ -126,6 +126,10 @@ export function keyLabels(keys: string): string[] {
         return "↑";
       case "arrowdown":
         return "↓";
+      case "arrowleft":
+        return "←";
+      case "arrowright":
+        return "→";
       default:
         return k.length === 1 ? k.toUpperCase() : k;
     }

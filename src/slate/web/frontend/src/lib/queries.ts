@@ -25,13 +25,16 @@ import {
   type ModelKeyIn,
   type ModelKeyView,
   type PendingChange,
+  type Placement,
   type Project,
   type ProjectPatch,
+  type ProjectRankIn,
   type QuickAddIn,
   type Task,
   type TaskIn,
   type TaskPatch,
   type TaskQuery,
+  type TaskRankIn,
   api,
 } from "./api";
 import { addDays, formatShort } from "./dates";
@@ -76,13 +79,8 @@ export const useAreas = () =>
     queryFn: api.areas,
     select: (areas: Area[]) => [...areas].sort((a, b) => a.position - b.position),
   });
-export const useProjects = () =>
-  useQuery({
-    queryKey: qk.projects,
-    queryFn: () => api.projects(),
-    select: (ps: Project[]) =>
-      [...ps].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id)),
-  });
+/** Projects in the owner's order (the server sorts them by rank). */
+export const useProjects = () => useQuery({ queryKey: qk.projects, queryFn: () => api.projects() });
 export const useLabels = () => useQuery({ queryKey: qk.labels, queryFn: api.labels });
 
 // Query definitions shared by the hooks and by prefetching on hover, so both hit one cache entry.
@@ -109,16 +107,18 @@ export function agendaQuery(qc: QueryClient, days = 14) {
 /** The lists the side panels show. One key per list, so the rail's counts share the fetch. */
 export const LISTS = {
   inbox: { inbox: true, top_level: true } satisfies TaskQuery,
-  all: { top_level: true, sort: "due" } satisfies TaskQuery,
+  all: { top_level: true, sort: "rank" } satisfies TaskQuery,
+  /** All items as a board: open ones and what closed since `since` (the Done column). */
+  allBoard: (since: string): TaskQuery => ({ top_level: true, sort: "rank", closed_after: since }),
   notes: { kind: ["note"], top_level: true, sort: "updated", order: "desc" } satisfies TaskQuery,
   project: (id: string): TaskQuery => ({
     project_id: id,
     top_level: true,
     include_closed: true,
-    sort: "due",
+    sort: "project_rank",
   }),
-  area: (id: string): TaskQuery => ({ area_id: id, top_level: true, sort: "due" }),
-  type: (key: string): TaskQuery => ({ kind: [key], top_level: true, sort: "due" }),
+  area: (id: string): TaskQuery => ({ area_id: id, top_level: true, sort: "rank" }),
+  type: (key: string): TaskQuery => ({ kind: [key], top_level: true, sort: "rank" }),
 };
 
 export const useTasks = (q: TaskQuery, enabled = true) =>
@@ -386,6 +386,81 @@ export function usePatchTask() {
       updateTaskInCache(qc, task.id, () => task);
       invalidateAfterPatch(qc, task.id, patch);
     },
+  });
+}
+
+/** Put `moved` where `to` says among `list`; at the end when its neighbour is not there. */
+export function placed<T extends { id: string }>(list: T[], moved: T, to: Placement): T[] {
+  const rest = list.filter((x) => x.id !== moved.id);
+  if (to.place === "top") return [moved, ...rest];
+  const anchor = rest.findIndex((x) => x.id === (to.before ?? to.after));
+  if (anchor < 0)
+    return to.place === "bottom"
+      ? [...rest, moved]
+      : list.map((x) => (x.id === moved.id ? moved : x));
+  const at = to.after ? anchor + 1 : anchor;
+  return [...rest.slice(0, at), moved, ...rest.slice(at)];
+}
+
+/**
+ * Move an item in the owner's order, and change its status in the same call (a board
+ * drop). Lists sorted by that order move the row at once; the server's key follows.
+ */
+export function useRankTask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, to }: { id: string; to: TaskRankIn }) => api.rankTask(id, to),
+    onMutate: async ({ id, to }) => {
+      const snap = await snapshot(qc);
+      const sort = to.order === "project" ? "project_rank" : "rank";
+      const placing = Boolean(to.before || to.after || to.place);
+      for (const [key, list] of qc.getQueriesData<Task[]>({ queryKey: ["tasks"] })) {
+        const moved = list?.find((t) => t.id === id);
+        if (!list || !moved) continue;
+        const next = { ...moved, status: to.status ?? moved.status };
+        const q = key[1] as TaskQuery | undefined;
+        qc.setQueryData(
+          key,
+          placing && q?.sort === sort
+            ? placed(list, next, to)
+            : list.map((t) => (t.id === id ? next : t)),
+        );
+      }
+      return { snap };
+    },
+    onError: (err, _v, ctx) => {
+      restore(qc, ctx?.snap);
+      errorToast(err);
+    },
+    onSuccess: (task) => updateTaskInCache(qc, task.id, () => task),
+    onSettled: (_t, _e, { id, to }) => {
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      if (to.status) invalidateTasks(qc, id);
+    },
+  });
+}
+
+/** Move a project in the owner's order of projects, and optionally change its status. */
+export function useRankProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, to }: { id: string; to: ProjectRankIn }) => api.rankProject(id, to),
+    onMutate: async ({ id, to }) => {
+      await qc.cancelQueries({ queryKey: qk.projects });
+      const prev = qc.getQueryData<Project[]>(qk.projects);
+      const moved = prev?.find((p) => p.id === id);
+      if (prev && moved)
+        qc.setQueryData(
+          qk.projects,
+          placed(prev, { ...moved, status: to.status ?? moved.status }, to),
+        );
+      return { prev };
+    },
+    onError: (err, _v, ctx) => {
+      if (ctx?.prev) qc.setQueryData(qk.projects, ctx.prev);
+      errorToast(err);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: qk.projects }),
   });
 }
 

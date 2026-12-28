@@ -1,9 +1,13 @@
+import { DndContext, type DragEndEvent, useDndContext } from "@dnd-kit/core";
+import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { useEffect } from "react";
-import type { Task } from "../lib/api";
-import { useLookups, usePendingChanges, useToday, useTypeOf } from "../lib/queries";
+import type { RankOrder, Task } from "../lib/api";
+import { useLookups, usePendingChanges, useRankTask, useToday, useTypeOf } from "../lib/queries";
 import { useDesk } from "../stores/desk";
 import { type PageContext, useUI } from "../stores/ui";
 import type { ItemType } from "./ItemType";
+import { Grip, dropWithin, markDropped, swallowDropClick, useRankSensors } from "./Sortable";
 import { TaskRow, useVisibleIds } from "./TaskRow";
 
 export interface Group {
@@ -15,6 +19,59 @@ export interface Group {
   extra?: React.ReactNode;
   hideDue?: boolean;
   tone?: "red";
+  /** Rows in this group cannot be reordered (closed items, repeating ones). */
+  fixed?: boolean;
+}
+
+type RowProps = React.ComponentProps<typeof TaskRow>;
+
+/** A row of a ranked list: drag it (long press on a phone), or focus its grip for keys. */
+function SortableRow(props: RowProps) {
+  const { active } = useDndContext();
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition } =
+    useSortable({ id: props.task.id });
+  const { onKeyDown, ...pointer } = listeners ?? {};
+  const dragging = active?.id === props.task.id;
+  return (
+    <div
+      ref={setNodeRef}
+      {...pointer}
+      onClickCapture={swallowDropClick}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={dragging ? "relative z-10 shadow-[var(--shadow)]" : undefined}
+    >
+      <TaskRow
+        {...props}
+        noSwipe={active !== null}
+        grip={
+          <Grip
+            ref={setActivatorNodeRef}
+            {...attributes}
+            onKeyDown={onKeyDown as React.KeyboardEventHandler<HTMLSpanElement>}
+            label={`Reorder ${props.task.title}`}
+            className="h-6 w-[15px]"
+          />
+        }
+      />
+    </div>
+  );
+}
+
+/**
+ * Publish the ranked groups on screen for Alt+arrows; cleared on unmount. Keyed by the
+ * ids, so a reorder re-registers.
+ */
+export function useRankGroups(order: RankOrder | undefined, groups: Group[]) {
+  const key = groups.map((g) => `${g.key}:${g.fixed ? "" : g.tasks.map((t) => t.id)}`).join("|");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed by the joined ids
+  useEffect(() => {
+    if (!order) return;
+    useUI.getState().setRankGroups({
+      order,
+      groups: groups.filter((g) => !g.fixed).map((g) => ({ ids: g.tasks.map((t) => t.id) })),
+    });
+  }, [order, key]);
+  useEffect(() => () => useUI.getState().setRankGroups(null), []);
 }
 
 const DAY_MS = 86_400_000;
@@ -47,6 +104,7 @@ export function TaskGroups({
   empty,
   typeOf,
   compact,
+  rank,
 }: {
   groups: Group[];
   hideWhere?: boolean;
@@ -54,16 +112,32 @@ export function TaskGroups({
   /** Look up an item's type; rows of user-defined types carry its mark. */
   typeOf?: (task: Task) => ItemType | undefined;
   compact?: boolean;
+  /** The owner's order these groups show: rows can be dragged within their group. */
+  rank?: RankOrder;
 }) {
   const lookups = useLookups();
   const today = useToday();
   const typeOfTask = useTypeOf();
   const lookupType = typeOf ?? typeOfTask;
   const marks = useAgentMarks();
+  const sensors = useRankSensors();
+  const rankTask = useRankTask();
   useVisibleIds(groups.flatMap((g) => g.tasks.map((t) => t.id)));
+  useRankGroups(rank, groups);
   const nonEmpty = groups.filter((g) => g.tasks.length || g.extra);
   if (!nonEmpty.length && empty) return <>{empty}</>;
-  return (
+  const onDragEnd = (e: DragEndEvent) => {
+    markDropped();
+    const group = groups.find((g) => !g.fixed && g.tasks.some((t) => t.id === e.active.id));
+    const to =
+      group &&
+      dropWithin(
+        group.tasks.map((t) => t.id),
+        e,
+      );
+    if (to && rank) rankTask.mutate({ id: String(e.active.id), to: { ...to, order: rank } });
+  };
+  const list = (
     <div className="pb-10">
       {nonEmpty.map((g) => (
         <section key={g.key} className="mt-5 first:mt-2">
@@ -82,24 +156,41 @@ export function TaskGroups({
             </h2>
           )}
           <div>
-            {g.tasks.map((t) => (
-              <TaskRow
-                key={t.id}
-                task={t}
-                today={today}
-                lookups={lookups}
-                hideWhere={hideWhere}
-                hideDue={g.hideDue && !t.due_time}
-                type={lookupType(t)}
-                compact={compact}
-                agentMark={marks.has(t.id)}
-              />
-            ))}
+            {rank && !g.fixed ? (
+              <SortableContext
+                items={g.tasks.map((t) => t.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                {g.tasks.map((t) => (
+                  <SortableRow key={t.id} {...rowProps(t, g)} />
+                ))}
+              </SortableContext>
+            ) : (
+              g.tasks.map((t) => <TaskRow key={t.id} {...rowProps(t, g)} />)
+            )}
             {g.extra}
           </div>
         </section>
       ))}
     </div>
+  );
+  function rowProps(t: Task, g: Group): RowProps {
+    return {
+      task: t,
+      today,
+      lookups,
+      hideWhere,
+      hideDue: g.hideDue && !t.due_time,
+      type: lookupType(t),
+      compact,
+      agentMark: marks.has(t.id),
+    };
+  }
+  if (!rank) return list;
+  return (
+    <DndContext sensors={sensors} onDragEnd={onDragEnd} onDragCancel={markDropped}>
+      {list}
+    </DndContext>
   );
 }
 

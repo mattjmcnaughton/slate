@@ -24,7 +24,11 @@ export const UpcomingDark = screen({ route: "/upcoming" }, true);
 export const Inbox = screen({ route: "/inbox" });
 export const InboxEmpty = screen({ route: "/inbox", scenario: "empty" });
 export const AllTasks = screen({ route: "/all" });
+/** Every item by status, in the overall order; Done holds the last week. */
+export const AllTasksBoard = screen({ route: "/all", desk: { board: true } });
 export const Projects = screen({ route: "/projects" });
+/** Projects by status, in the owner's order of projects. */
+export const ProjectsBoard = screen({ route: "/projects", desk: { board: true } });
 export const ProjectsEmpty = screen({ route: "/projects", scenario: "empty" });
 export const ProjectList = screen({ route: `/projects/${pid(1)}` });
 export const ProjectBoard = screen({ route: `/projects/${pid(1)}`, desk: { board: true } });

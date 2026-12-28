@@ -107,6 +107,8 @@ function task(id: number, title: string, extra: Partial<Task> = {}): Task {
     due_date: null,
     due_time: null,
     recurrence: null,
+    rank: "",
+    project_rank: null,
     completed_runs: 0,
     completed_at: null,
     comment_count: 0,
@@ -153,7 +155,7 @@ function project(id: number, name: string, area: number, extra: Partial<Project>
     description: "",
     target_date: null,
     color: null,
-    position: id,
+    rank: "",
     progress_done: 0,
     progress_total: 0,
     open_count: 0,
@@ -921,6 +923,7 @@ const keyRequired = () =>
 export function resetMockApi(s: Scenario) {
   scenario = s;
   db = s === "empty" ? emptyDb() : demo();
+  seedRanks();
   agentSettings = {
     enabled: true,
     mode: "suggest",
@@ -936,6 +939,73 @@ export function resetMockApi(s: Scenario) {
 
 const closed = (s: TaskStatus) => s === "done" || s === "canceled";
 const clone = <T>(v: T): T => structuredClone(v);
+
+// Order keys. The server uses fractional keys; the mock renumbers a whole order on
+// each move, which sorts the same way.
+const key = (n: number) => String(n).padStart(6, "0");
+const rankedIn = new Map<string, string | null>(); // task id -> project its project_rank is for
+
+function renumber<T>(list: T[], set: (x: T, k: string) => void) {
+  list.forEach((x, i) => set(x, key((i + 1) * 10)));
+}
+
+/** Like the migration: start items in the order priority gave them. */
+function seedRanks() {
+  rankedIn.clear();
+  const byPriority = [...db.tasks].sort(
+    (a, b) =>
+      (a.priority || 9) - (b.priority || 9) ||
+      (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999") ||
+      a.number - b.number,
+  );
+  renumber(byPriority, (t, k) => {
+    t.rank = k;
+  });
+  for (const p of db.projects) {
+    renumber(
+      byPriority.filter((t) => t.project_id === p.id),
+      (t, k) => {
+        t.project_rank = k;
+        rankedIn.set(t.id, p.id);
+      },
+    );
+  }
+  renumber(db.projects, (p, k) => {
+    p.rank = k;
+  });
+}
+
+/** New items, new projects, and items that changed project go last in their orders. */
+function fillRanks() {
+  const last = (keys: (string | null)[]) => keys.filter(Boolean).sort().pop() ?? key(0);
+  const next = (k: string) => key(Number(k) + 10);
+  for (const t of db.tasks) {
+    if (!t.rank) t.rank = next(last(db.tasks.map((x) => x.rank)));
+    if (rankedIn.get(t.id) !== t.project_id || (t.project_id && !t.project_rank)) {
+      const mates = db.tasks.filter((x) => x.project_id === t.project_id && x.id !== t.id);
+      t.project_rank = t.project_id ? next(last(mates.map((x) => x.project_rank))) : null;
+      rankedIn.set(t.id, t.project_id);
+    }
+  }
+  for (const p of db.projects) if (!p.rank) p.rank = next(last(db.projects.map((x) => x.rank)));
+}
+
+/** Move `item` within `scope` (sorted by `get`) as `to` says, then renumber the scope. */
+function move<T extends { id: string }>(
+  scope: T[],
+  item: T,
+  to: Record<string, unknown>,
+  get: (x: T) => string,
+  set: (x: T, k: string) => void,
+) {
+  const sorted = [...scope].sort((a, b) => get(a).localeCompare(get(b)));
+  const rest = sorted.filter((x) => x.id !== item.id);
+  const anchor = rest.findIndex((x) => x.id === (to.before ?? to.after));
+  const at = to.place === "top" ? 0 : anchor < 0 ? rest.length : to.after ? anchor + 1 : anchor;
+  if (to.before || to.after || to.place) rest.splice(at, 0, item);
+  else return;
+  renumber(rest, set);
+}
 
 function projectsWithProgress(): Project[] {
   return db.projects.map((p) => {
@@ -972,7 +1042,8 @@ const ORDER: Record<string, (t: Task) => string | number> = {
   priority: (t) => (t.priority === 0 ? 9 : t.priority),
   created: (t) => t.created_at,
   updated: (t) => t.updated_at,
-  position: (t) => t.number,
+  rank: (t) => t.rank,
+  project_rank: (t) => t.project_rank ?? "~",
 };
 
 function listTasks(q: URLSearchParams): Task[] {
@@ -993,9 +1064,12 @@ function listTasks(q: URLSearchParams): Task[] {
     if (q.get("inbox") === "true" && (t.project_id || t.area_id || t.parent_id)) return false;
     if (q.get("top_level") === "true" && t.parent_id) return false;
     if (parent && t.parent_id !== parent) return false;
+    const since = q.get("closed_after");
     if (statuses.length) {
       if (!statuses.includes(t.status)) return false;
-    } else if (q.get("include_closed") !== "true" && closed(t.status)) return false;
+    } else if (q.get("include_closed") !== "true" && closed(t.status)) {
+      if (!since || !t.completed_at || t.completed_at < since) return false;
+    }
     if (priorities.length && !priorities.includes(t.priority)) return false;
     if (str("label_id") !== undefined && !t.label_ids.includes(str("label_id") as string))
       return false;
@@ -1408,6 +1482,7 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
   const parts = path.split("/").filter(Boolean).slice(1); // drop "api"
   if (parts[0] === "calendar") return calendarRoute(method, parts, q, body);
   const [head, ref, sub] = parts;
+  fillRanks();
   if (head === "agent" && ref === "conversations") return conversationsRoute(method, sub, body);
   // /api/agent/* paths are fixed names, not ids.
   const id = head === "agent" ? `/${ref}` : ref ? "/:ref" : "";
@@ -1464,7 +1539,22 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
       return made;
     }
     case "GET projects":
-      return projectsWithProgress();
+      return projectsWithProgress().sort((a, b) => a.rank.localeCompare(b.rank));
+    case "POST projects/:ref/rank": {
+      const p = db.projects.find((x) => x.id === ref);
+      if (!p) return new Reply(404, { detail: "project not found" });
+      if (body.status) p.status = body.status as Project["status"];
+      move(
+        db.projects,
+        p,
+        body,
+        (x) => x.rank,
+        (x, k) => {
+          x.rank = k;
+        },
+      );
+      return projectsWithProgress().find((x) => x.id === ref);
+    }
     case "GET projects/:ref":
       return projectsWithProgress().find((p) => p.id === ref);
     case "GET agenda":
@@ -1511,6 +1601,36 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
         ...(clear_recurrence ? { recurrence: null } : {}),
         ...("assignee" in body ? { assignee: assigneeOut(body.assignee) } : {}),
       });
+    }
+    case "POST tasks/:ref/rank": {
+      const t = findTask(ref);
+      const project = body.order === "project";
+      if (project && !t.project_id) return new Reply(422, { detail: "This item is in no project" });
+      if (body.status && body.status !== t.status) {
+        if (body.status === "done" && t.recurrence) {
+          return new Reply(422, { detail: "Use complete to finish a run of a repeating task" });
+        }
+        const done = closed(body.status as TaskStatus);
+        save(t, {
+          status: body.status as TaskStatus,
+          completed_at: done ? new Date().toISOString() : null,
+        });
+      }
+      const scope = project ? db.tasks.filter((x) => x.project_id === t.project_id) : db.tasks;
+      const anchor = (body.before ?? body.after) as string | undefined;
+      const to: Record<string, unknown> = { ...body, before: undefined, after: undefined };
+      if (anchor) to[body.before ? "before" : "after"] = findTask(anchor).id;
+      move(
+        scope,
+        t,
+        to,
+        (x) => (project ? (x.project_rank ?? "~") : x.rank),
+        (x, k) => {
+          if (project) x.project_rank = k;
+          else x.rank = k;
+        },
+      );
+      return withCounts(t);
     }
     case "DELETE tasks/:ref": {
       const gone = findTask(ref);
