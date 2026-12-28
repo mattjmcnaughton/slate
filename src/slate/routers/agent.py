@@ -1,6 +1,6 @@
 """The sidebar assistant, its settings, and Pending changes.
 
-Settings, the conversation, and applying or dismissing Pending changes need a
+Settings, conversations, and applying or dismissing Pending changes need a
 browser session: no API key (REST or MCP) can change the Agent mode, edit
 AGENT.md, or apply what an agent drafted. REST keys may list Pending changes.
 """
@@ -14,14 +14,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, StringConstraints
 
 from slate.agents.model import provider_label
 from slate.deps import BrowserUserDep, ContainerDep, UserDep
 from slate.domain import AgentMode, PendingStatus
 from slate.repositories.base import NotFoundError
 from slate.services import images as image_service
-from slate.services.agent import AgentError, AgentTurns
+from slate.services.agent import AgentError, AgentTurns, Conversations
 from slate.services.model_keys import ModelKeyError
 from slate.services.tools import (
     ToolContext,
@@ -49,7 +49,9 @@ class AgentSettingsOut(BaseModel):
     instructions: str = Field(description="AGENT.md: standing instructions for the assistant.")
     provider: str = Field(description="Where messages are sent: the owner's own key, or none.")
     has_model_key: bool = Field(
-        default=False, description="The owner saved an AI key; without one AI features are off."
+        default=False,
+        description="The owner saved an AI key (or the test model is in use); "
+        "without one AI features are off.",
     )
 
 
@@ -120,6 +122,57 @@ class MessageOut(BaseModel):
     created_at: datetime | None
 
 
+class ConversationSummary(BaseModel):
+    id: UUID
+    title: str
+    created_at: datetime
+    last_message_at: datetime
+    message_count: int
+    archived: bool
+
+
+class ConversationList(BaseModel):
+    conversations: list[ConversationSummary] = Field(
+        description="Unarchived conversations, newest last message first."
+    )
+    resume: UUID | None = Field(
+        description="The conversation a message sent without conversation_id would continue "
+        "right now: the newest one, if its last message is under 2 hours old."
+    )
+
+
+class ConversationOut(BaseModel):
+    id: UUID
+    title: str
+    archived: bool
+    messages: list[MessageOut] = Field(description="Oldest first.")
+
+
+class ConversationPatch(BaseModel):
+    title: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+        | None
+    ) = None
+    archived: bool | None = Field(
+        default=None, description="Archiving hides it from the list and deletes nothing."
+    )
+
+
+def _summary(c: Any) -> ConversationSummary:
+    return ConversationSummary(
+        id=c.id,
+        title=c.title,
+        created_at=c.created_at,
+        last_message_at=c.last_message_at,
+        message_count=c.message_count,
+        archived=c.archived_at is not None,
+    )
+
+
+def _agent_http(e: AgentError) -> HTTPException:
+    return HTTPException(e.status, {"code": e.code, "message": e.message})
+
+
 def _turns(request: Request) -> AgentTurns:
     return request.app.state.agent_turns
 
@@ -136,18 +189,19 @@ def _ctx(container: Any, user: Any) -> ToolContext:
     summary="Assistant settings",
 )
 async def get_agent_settings(user: BrowserUserDep, container: ContainerDep) -> AgentSettingsOut:
-    from slate.agents.model import STUB
+    from slate.agents.model import STUB, stub_allowed
     from slate.services.model_keys import config_for
 
     async with container.uow_factory(user.workspace_id) as uow:
         s = await uow.settings.get()
     config = await config_for(container, user.id)
+    stub = container.agent_model.strip() == STUB
     return AgentSettingsOut(
         enabled=s.agent_enabled,
         mode=s.agent_mode,
         instructions=s.agent_instructions,
-        provider=provider_label(config, stub=container.agent_model.strip() == STUB),
-        has_model_key=config is not None,
+        provider=provider_label(config, stub=stub),
+        has_model_key=config is not None or (stub and stub_allowed(container.public_url)),
     )
 
 
@@ -298,27 +352,65 @@ async def dismiss_pending_change(
         raise HTTPException(404, "Pending change not found") from e
 
 
+CONVERSATION_ERRORS: dict[int | str, dict[str, Any]] = {
+    **ERRORS,
+    404: {"description": "No such conversation of yours"},
+}
+
+
 @router.get(
-    "/agent/conversation",
+    "/agent/conversations",
     tags=["assistant"],
-    response_model=list[MessageOut],
+    response_model=ConversationList,
     responses=ERRORS,
-    summary="Your conversation with the assistant",
+    summary="Your conversations with the assistant",
 )
-async def get_conversation(user: BrowserUserDep, request: Request) -> list:
-    return await _turns(request).read(user)
+async def list_conversations(user: BrowserUserDep, container: ContainerDep) -> ConversationList:
+    """Kept until archived. Pending changes a conversation drafted stay listed whatever
+    happens to it."""
+    found, resume = await Conversations(container).listing(user)
+    return ConversationList(conversations=[_summary(c) for c in found], resume=resume)
 
 
-@router.delete(
-    "/agent/conversation",
+@router.get(
+    "/agent/conversations/{conversation_id}",
     tags=["assistant"],
-    status_code=204,
-    responses=ERRORS,
-    summary="Clear your conversation",
+    response_model=ConversationOut,
+    responses=CONVERSATION_ERRORS,
+    summary="A conversation and its messages",
 )
-async def clear_conversation(user: BrowserUserDep, request: Request) -> None:
-    """Pending changes it drafted stay listed."""
-    await _turns(request).clear(user)
+async def get_conversation(
+    conversation_id: UUID, user: BrowserUserDep, container: ContainerDep
+) -> ConversationOut:
+    try:
+        convo, messages = await Conversations(container).read(user, conversation_id)
+    except AgentError as e:
+        raise _agent_http(e) from e
+    return ConversationOut(
+        id=convo.id,
+        title=convo.title,
+        archived=convo.archived_at is not None,
+        messages=[MessageOut.model_validate(m, from_attributes=True) for m in messages],
+    )
+
+
+@router.patch(
+    "/agent/conversations/{conversation_id}",
+    tags=["assistant"],
+    response_model=ConversationSummary,
+    responses=CONVERSATION_ERRORS,
+    summary="Rename, archive, or unarchive a conversation",
+)
+async def patch_conversation(
+    conversation_id: UUID, body: ConversationPatch, user: BrowserUserDep, container: ContainerDep
+) -> ConversationSummary:
+    try:
+        convo = await Conversations(container).change(
+            user, conversation_id, title=body.title, archived=body.archived
+        )
+    except AgentError as e:
+        raise _agent_http(e) from e
+    return _summary(convo)
 
 
 class _Stream(StreamingResponse):
@@ -346,8 +438,9 @@ class _Stream(StreamingResponse):
             "content": {"text/event-stream": {}},
             "description": "SSE: delta, tool, pending_change, applied, done, or error",
         },
+        404: {"description": "conversation_id names an archived conversation or not yours"},
         409: {"description": "Assistant off, or a reply is already in progress"},
-        422: {"description": "Empty message, or an image was rejected"},
+        422: {"description": "Empty message, a malformed conversation_id, or a rejected image"},
         429: {"description": "The assistant is busy"},
         503: {"description": "The assistant is not configured"},
     },
@@ -355,8 +448,14 @@ class _Stream(StreamingResponse):
 )
 async def send_message(user: BrowserUserDep, request: Request) -> StreamingResponse:
     """Multipart form: ``content`` (text), optional ``screen`` (what the owner is
-    looking at), and up to 4 ``images`` (JPEG, PNG, or WebP, 5 MB each). Images
-    are re-encoded in memory for this turn and never stored."""
+    looking at), optional ``conversation_id``, and up to 4 ``images`` (JPEG, PNG, or
+    WebP, 5 MB each). Images are re-encoded in memory for this turn and never stored.
+
+    Without ``conversation_id`` the message continues your newest unarchived
+    conversation if its last message is under 2 hours old, and otherwise starts a new
+    one. With one, it continues that conversation, or starts it under that id if there
+    is none yet. The final ``done`` event carries ``message_id``, ``conversation_id``,
+    and ``pending_change_ids``."""
     form = await request.form(
         max_files=image_service.MAX_IMAGES + 1,
         max_fields=10,
@@ -364,9 +463,16 @@ async def send_message(user: BrowserUserDep, request: Request) -> StreamingRespo
     )
     content = form.get("content") or ""
     screen = form.get("screen") or None
+    raw_id = form.get("conversation_id") or None
     files = [f for f in form.getlist("images") if not isinstance(f, str)]
     if not isinstance(content, str) or not (screen is None or isinstance(screen, str)):
         raise HTTPException(422, "content and screen must be text")
+    try:
+        conversation_id = UUID(raw_id) if isinstance(raw_id, str) else None
+    except ValueError:
+        raise HTTPException(422, "conversation_id must be a UUID") from None
+    if raw_id is not None and not isinstance(raw_id, str):
+        raise HTTPException(422, "conversation_id must be a UUID")
     raw = [await f.read(image_service.MAX_IMAGE_BYTES + 1) for f in files]
     try:
         normalized = await asyncio.to_thread(image_service.normalize_all, raw)
@@ -375,10 +481,14 @@ async def send_message(user: BrowserUserDep, request: Request) -> StreamingRespo
     turns = _turns(request)
     try:
         turn = await turns.admit(
-            user, content, images=normalized, screen=(screen or "")[:80] or None
+            user,
+            content,
+            images=normalized,
+            screen=(screen or "")[:80] or None,
+            conversation_id=conversation_id,
         )
     except AgentError as e:
-        raise HTTPException(e.status, {"code": e.code, "message": e.message}) from e
+        raise _agent_http(e) from e
 
     def done() -> None:
         turns.release(turn)

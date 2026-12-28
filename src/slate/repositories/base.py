@@ -26,6 +26,7 @@ if TYPE_CHECKING:
         Account,
         Activity,
         Agent,
+        AgentConversation,
         AgentMessage,
         ApiKey,
         Area,
@@ -202,13 +203,29 @@ class PendingChangeRepository(Protocol):
         ...
 
 
-class AgentMessageRepository(Protocol):
-    async def add(self, message: AgentMessage, /) -> AgentMessage: ...
-    async def list_for_user(self, user_id: UUID) -> list[AgentMessage]:
-        """Oldest first."""
+class AgentConversationRepository(Protocol):
+    async def add(self, conversation: AgentConversation, /) -> AgentConversation:
+        """Raises ``ValueError`` if the id is taken, in any workspace."""
         ...
 
-    async def clear(self, user_id: UUID) -> None: ...
+    async def get(self, id: UUID) -> AgentConversation | None:
+        """With ``message_count``."""
+        ...
+
+    async def list_for_user(self, user_id: UUID) -> list[AgentConversation]:
+        """Unarchived only, newest ``last_message_at`` first, with ``message_count``."""
+        ...
+
+    async def update(self, conversation: AgentConversation, /) -> None:
+        """Save ``title``, ``last_message_at``, and ``archived_at``."""
+        ...
+
+
+class AgentMessageRepository(Protocol):
+    async def add(self, message: AgentMessage, /) -> AgentMessage: ...
+    async def list_for_conversation(self, conversation_id: UUID) -> list[AgentMessage]:
+        """Oldest first."""
+        ...
 
 
 class UserRepository(Protocol):
@@ -347,6 +364,8 @@ class UnitOfWork(Protocol):
     def settings(self) -> SettingsRepository: ...
     @property
     def pending_changes(self) -> PendingChangeRepository: ...
+    @property
+    def agent_conversations(self) -> AgentConversationRepository: ...
     @property
     def agent_messages(self) -> AgentMessageRepository: ...
 

@@ -18,6 +18,7 @@ from slate.domain import (
     Account,
     Activity,
     Agent,
+    AgentConversation,
     AgentMessage,
     AgentMode,
     ApiKey,
@@ -376,24 +377,60 @@ class MemoryPendingChangeRepository(_Owned):
         return True
 
 
+class MemoryAgentConversationRepository(_Owned):
+    name = "agent_conversations"
+
+    def _out(self, row: AgentConversation) -> AgentConversation:
+        c = copy.deepcopy(row)
+        messages = self.db.table("agent_messages").values()
+        c.message_count = sum(1 for m in messages if m.conversation_id == row.id)
+        return c
+
+    async def add(self, conversation: AgentConversation) -> AgentConversation:
+        table = self.db.table(self.name)
+        if conversation.id in table:
+            raise ValueError(f"duplicate {self.name} id {conversation.id}")
+        c = copy.deepcopy(conversation)
+        c.workspace_id = self.ws
+        c.created_at = c.created_at or self.clock.now()
+        c.last_message_at = c.last_message_at or c.created_at
+        c.message_count = 0
+        table[c.id] = c
+        return self._out(c)
+
+    async def get(self, id: UUID) -> AgentConversation | None:
+        row = self.db.table(self.name).get(id)
+        return self._out(row) if row is not None and row.workspace_id == self.ws else None
+
+    async def list_for_user(self, user_id: UUID) -> list[AgentConversation]:
+        rows = [r for r in self.mine(self.name) if r.user_id == user_id and r.archived_at is None]
+        rows.sort(key=lambda r: (r.last_message_at, r.id), reverse=True)
+        return [self._out(r) for r in rows]
+
+    async def update(self, conversation: AgentConversation) -> None:
+        row = self.db.table(self.name).get(conversation.id)
+        if row is None or row.workspace_id != self.ws:
+            raise NotFoundError(f"{self.name} {conversation.id}")
+        row.title = conversation.title
+        row.last_message_at = conversation.last_message_at or row.last_message_at
+        row.archived_at = conversation.archived_at
+
+
 class MemoryAgentMessageRepository(_Owned):
     name = "agent_messages"
 
     async def add(self, m: AgentMessage) -> AgentMessage:
+        if m.conversation_id not in self.db.table("agent_conversations"):
+            raise ValueError(f"no conversation {m.conversation_id}")  # the foreign key
         c = copy.deepcopy(m)
         c.workspace_id = self.ws
         c.created_at = c.created_at or self.clock.now()
         self.db.table(self.name)[c.id] = c
         return copy.deepcopy(c)
 
-    async def list_for_user(self, user_id: UUID) -> list[AgentMessage]:
-        rows = [r for r in self.mine(self.name) if r.user_id == user_id]
+    async def list_for_conversation(self, conversation_id: UUID) -> list[AgentMessage]:
+        rows = [r for r in self.mine(self.name) if r.conversation_id == conversation_id]
         return [copy.deepcopy(r) for r in sorted(rows, key=lambda r: (r.created_at, r.id))]
-
-    async def clear(self, user_id: UUID) -> None:
-        table = self.db.table(self.name)
-        for r in [r for r in self.mine(self.name) if r.user_id == user_id]:
-            del table[r.id]
 
 
 class MemoryUserRepository:
@@ -629,6 +666,7 @@ class MemoryUnitOfWork:
         self.activity = MemoryActivityRepository(db, clock, workspace_id)
         self.settings = MemorySettingsRepository(db, clock, workspace_id)
         self.pending_changes = MemoryPendingChangeRepository(db, clock, workspace_id)
+        self.agent_conversations = MemoryAgentConversationRepository(db, clock, workspace_id)
         self.agent_messages = MemoryAgentMessageRepository(db, clock, workspace_id)
 
     async def __aenter__(self) -> Self:

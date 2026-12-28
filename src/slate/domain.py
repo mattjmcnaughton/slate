@@ -299,10 +299,29 @@ class PendingChange:
 
 
 @dataclass
-class AgentMessage:
-    """One message of a user's sidebar conversation. Images are never stored."""
+class AgentConversation:
+    """One of a user's conversations with the sidebar assistant (``conversations.py``).
+
+    Created by its first message and kept until archived. ``message_count`` is
+    filled in by the repository on reads; it is not stored.
+    """
 
     user_id: UUID
+    title: str
+    workspace_id: UUID | None = None
+    id: UUID = field(default_factory=new_id)
+    created_at: datetime | None = None
+    last_message_at: datetime | None = None
+    archived_at: datetime | None = None
+    message_count: int = 0
+
+
+@dataclass
+class AgentMessage:
+    """One message of a sidebar conversation. Images are never stored."""
+
+    user_id: UUID
+    conversation_id: UUID
     role: str  # owner | agent
     content: str
     image_count: int = 0

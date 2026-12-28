@@ -409,12 +409,40 @@ class PendingChangeRow(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(TS)
 
 
-class AgentMessageRow(Base):
-    __tablename__ = "agent_messages"
-    __table_args__ = (Index("ix_agent_messages_user", "workspace_id", "user_id", "created_at"),)
+class AgentConversationRow(Base):
+    __tablename__ = "agent_conversations"
+    __table_args__ = (
+        # A user's unarchived conversations, newest first.
+        Index(
+            "ix_agent_conversations_user",
+            "workspace_id",
+            "user_id",
+            "archived_at",
+            "last_message_at",
+        ),
+    )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    title: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(TS)
+    last_message_at: Mapped[datetime] = mapped_column(TS)
+    archived_at: Mapped[datetime | None] = mapped_column(TS)
+
+
+class AgentMessageRow(Base):
+    __tablename__ = "agent_messages"
+    __table_args__ = (Index("ix_agent_messages_conversation", "conversation_id", "created_at"),)
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    conversation_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            "agent_conversations.id",
+            ondelete="CASCADE",
+            name="fk_agent_messages_conversation",
+        )
+    )
     role: Mapped[str] = mapped_column(String(16))
     content: Mapped[str] = mapped_column(Text)
     image_count: Mapped[int] = mapped_column(Integer, default=0)

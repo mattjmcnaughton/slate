@@ -47,9 +47,24 @@ Data (migration `0005_agent_access`, additive): `workspaces.agent_enabled`,
 `agent_mode`, `agent_instructions`; `pending_changes`; `agent_messages`. Applying is
 `UPDATE … WHERE status='pending'`, so it happens once.
 
+Conversations (migration `0021_agent_conversations`, following Koach's ADR 0017):
+each user has several, in `agent_conversations` (`title`, `created_at`,
+`last_message_at`, `archived_at`), and every `agent_messages` row has a
+`conversation_id`. A conversation is created by its first message, under an id the
+client may choose, so none is empty; its title is that message's opening words (one
+line, at most 60 characters, cut at a word boundary with "…"; "An image" or "N images"
+for images alone). A send without `conversation_id` continues the newest unarchived
+conversation if its last message is under 2 hours old, and otherwise starts a new one
+(`slate/conversations.py`, pure). Conversations are kept until archived; archiving
+hides one from the list, deletes nothing, and can be undone. The model's history for a
+turn is only that conversation's messages. Pending changes a conversation drafted stay
+listed whatever happens to it. The migration made each user's earlier message list
+their first conversation.
+
 Limits: 12 model requests and 120 s per turn, 2 concurrent replies (`429 agent_busy`),
 one reply per user (`409`), no daily message cap (spend limits live on each user's own
-key), history of 10 turns as plain text, conversations expire 30 days after the last turn.
+key), history of the conversation's last 10 turns as plain text, conversations kept
+until archived.
 Logs carry tool names, timings, and token counts only.
 
 Config: superseded by bring-your-own-key: each user's own key from Settings → Agents,
@@ -58,7 +73,7 @@ encrypted under `MODEL_KEY_ENCRYPTION_KEY` (see `services/model_keys.py`).
 ## Deviations from accanto
 
 - In `apply` mode sidebar writes really apply (accanto always pends sidebar writes).
-- Agent settings live on the workspace row; conversations are one message list per user.
+- Agent settings live on the workspace row; each user has several conversations.
 - Images are validated after auth off the event loop.
 - `mcp` keys are a separate kind from the start (accanto's open gap).
 
@@ -67,6 +82,9 @@ encrypted under `MODEL_KEY_ENCRYPTION_KEY` (see `services/model_keys.py`).
 - `tests/unit/test_tools_untrusted.py`: every projection's free text is `Untrusted`.
 - `tests/integration/test_agent.py`: key kinds on `/mcp` and `/api`, exact tool list,
   revocation, suggest vs apply, deletes pend, apply once with edits, workspace
-  isolation, sidebar SSE with the stub model, images, stub refusal.
+  isolation, sidebar SSE with the stub model, images, stub refusal, conversations
+  (creation, the 2-hour resume, client-chosen ids, per-conversation history,
+  archiving, other users' conversations).
+- `tests/unit/test_conversations.py`: the resume rule at the 2-hour boundary and titles.
 - `tests/integration/test_repository_contract.py`: memory, SQLite, and Postgres agree.
 - Manual run against `openai/gpt-6-luna` with a real email screenshot (demo video).
