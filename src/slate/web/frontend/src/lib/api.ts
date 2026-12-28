@@ -555,7 +555,7 @@ export interface ModelKeyIn {
 export type PendingStatus = "pending" | "applied" | "dismissed" | "failed" | "undone";
 
 /** Background agents; "agent" is the chat agent and "mcp" an MCP client. */
-export type BackgroundAgentKey = "duplicates" | "triage" | "gardener" | "cleanup" | "plan";
+export type BackgroundAgentKey = "duplicates" | "triage" | "gardener" | "plan";
 export type PendingOrigin = "agent" | "mcp" | BackgroundAgentKey;
 
 /** One field a change sets, as before and after. */

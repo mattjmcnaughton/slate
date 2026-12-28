@@ -83,7 +83,7 @@ class PendingChangeOut(BaseModel):
     tool: str = Field(description="The catalog tool that will run, such as save_tasks.")
     origin: str = Field(
         description="agent (the sidebar), mcp, or a background agent's key "
-        "(duplicates, triage, categorize, cleanup, plan)."
+        "(duplicates, triage, gardener, plan; categorize and cleanup on old changes)."
     )
     agent_id: UUID | None = Field(default=None, description="mcp: the client's named agent.")
     status: PendingStatus

@@ -888,13 +888,23 @@ function assistantData() {
       reason: "Your rules say renovation tasks start with the room and a verb.",
       created_at: ago(0.2),
     }),
-    bg(18, "cleanup", {
-      summary: "Clean up SLT-51: Podcast about small renovations",
+    bg(18, "triage", {
+      summary: "Shape SLT-51: podcast idea",
       task_id: tid(51),
-      input: { tasks: [{ ref: "SLT-51", title: "Podcast about small renovations" }] },
+      input: {
+        tasks: [
+          {
+            ref: "SLT-51",
+            title: "Podcast about small renovations",
+            description: PODCAST_NOTE,
+            needs_triage: false,
+          },
+        ],
+      },
       changes: [
         fc("title", "podcast idea", "Podcast about small renovations"),
         fc("description", PODCAST_DUMP, PODCAST_NOTE),
+        fc("Triage", "Needs triage", "Triaged"),
       ],
       undoable: false,
       reason: "A run-on brain dump with three separate ideas and an open question.",
@@ -1983,7 +1993,7 @@ export const AGENTS: BackgroundAgent[] = [
   {
     key: "triage",
     name: "Triage",
-    does: "Suggests how to shape each new item in Triage: a clearer title, a project or area, labels, and a date, by your How I work and your area and project descriptions. Accepting a suggestion marks the item triaged.",
+    does: "Suggests how to shape each new item in Triage: a clearer title, a project or area, labels, and a date, and turns a brain dump into a summary with its points grouped, by your How I work and your area and project descriptions. Accepting a suggestion marks the item triaged.",
     runs: "After you add items to Triage",
     enabled: true,
     mode: "auto",
@@ -2005,18 +2015,6 @@ export const AGENTS: BackgroundAgent[] = [
     uses_model: true,
     instructions: "Renovation tasks start with the room, then a verb.",
     last_run_at: ago(0.2),
-  },
-  {
-    key: "cleanup",
-    name: "Clean up",
-    does: "Turns items written as unstructured free text into clear tasks: a title that says what to do, a summary, and the points grouped under headings.",
-    runs: "Daily at 7 AM",
-    enabled: true,
-    mode: "propose",
-    trigger: "schedule",
-    hour: 7,
-    uses_model: true,
-    last_run_at: ago(2),
   },
   {
     key: "plan",

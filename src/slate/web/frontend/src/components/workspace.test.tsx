@@ -424,14 +424,14 @@ describe("first run", () => {
     expect(within(steps).getByText("Skipped")).toBeTruthy();
     expect(step(/Choose your background agents/).getAttribute("aria-expanded")).toBe("true");
     const switches = within(steps).getAllByRole("switch");
-    expect(switches.map((x) => x.getAttribute("aria-checked"))).toEqual(Array(5).fill("false"));
+    expect(switches.map((x) => x.getAttribute("aria-checked"))).toEqual(Array(4).fill("false"));
 
     fireEvent.click(within(steps).getByRole("switch", { name: "Turn on Duplicate detection" }));
     await waitFor(() =>
       expect(screen.getByRole("region", { name: /Set up Slate · 2 of 5 done/ })).toBeTruthy(),
     );
     // Choosing agents is several choices: the step stays open until Next.
-    expect(within(steps).getAllByRole("switch")).toHaveLength(5);
+    expect(within(steps).getAllByRole("switch")).toHaveLength(4);
     fireEvent.click(within(steps).getByRole("button", { name: "Next" }));
     expect(step(/Write how you work/).getAttribute("aria-expanded")).toBe("true");
     expect(within(steps).queryAllByRole("switch")).toHaveLength(0);

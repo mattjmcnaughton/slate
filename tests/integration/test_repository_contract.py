@@ -1344,7 +1344,7 @@ async def test_agents_start_off_migration_keeps_what_existing_workspaces_run(bac
     untouched, tuned = new_id(), new_id()
     stored = {
         "triage": {"enabled": False, "mode": "auto"},
-        "cleanup": {"mode": "autonomous"},
+        "cleanup": {"mode": "autonomous", "instructions": "Keep links."},
         "categorize": {"mode": "autonomous"},
     }
     insert_user = sa.text(
@@ -1388,15 +1388,21 @@ async def test_agents_start_off_migration_keeps_what_existing_workspaces_run(bac
         # The morning plan came after that migration, so it starts off for everyone. The
         # gardener takes over from categorize, which both ran: its renames wait in Review
         # even where categorize ran autonomous, since categorize never renamed anything.
+        # Clean up folds into triage, which both ran: triage is turned on, in its own mode,
+        # and takes clean up's instructions.
         assert await running(untouched) == dict.fromkeys(
-            ("duplicates", "triage", "gardener", "cleanup"), (True, "propose")
+            ("duplicates", "triage", "gardener"), (True, "propose")
         ) | {"plan": (False, "propose")}
         assert await running(tuned) == {
             "duplicates": (True, "propose"),
-            "triage": (False, "auto"),
+            "triage": (True, "auto"),
             "gardener": (True, "auto"),
-            "cleanup": (True, "autonomous"),
             "plan": (False, "propose"),
         }
+        async with factory(tuned) as uow:
+            triage = next(
+                r for r in background.rows(await uow.settings.get()) if r["key"] == "triage"
+            )
+        assert triage["instructions"] == "Keep links."
     finally:
         await engine.dispose()

@@ -225,9 +225,9 @@ function RunsWhen({
 
 /** An example of instructions for each agent that takes them. */
 const EXAMPLES: Record<string, string> = {
-  triage: "For example: anything from email is low priority, and leave dates off ideas.",
+  triage:
+    "For example: anything from email is low priority, leave dates off ideas, and keep links on their own line when you restructure a brain dump.",
   gardener: "For example: renovation tasks start with the room, and never rename work items.",
-  cleanup: "For example: keep links on their own line, and leave lists as they are.",
   plan: "For example: deep work before lunch, errands after 5, never more than four hours planned, and anything low priority can move to Saturday.",
 };
 

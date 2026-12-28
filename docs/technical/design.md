@@ -274,7 +274,12 @@ The agents:
 - `triage`: one model call per run for every new item in Triage (a run never sees
   more than a bulk add's 25), given the owner's How I work and the area
   and project descriptions. Suggests a clearer title, a project or area, labels,
-  priority, and a date; each suggestion also marks the item triaged, so it waits in
+  priority, and a date. For a capture whose title and text run to at least 15 words
+  and whose text is at most 4,000 characters (a rewrite replaces the whole text, so
+  the model must have read all of it), it gets the full text and may also give a
+  structured Markdown body: a one-sentence summary, the points grouped under
+  headings, keeping every point and adding none. Each suggestion also marks the item
+  triaged, so it waits in
   Review in auto mode too (only autonomous applies it). It never touches items that
   are not in Triage. A call that fails leaves the items for the next run.
 - `gardener`: checks items against How I work and the area and project descriptions,
@@ -291,13 +296,10 @@ The agents:
   changed stays marked. It replaced `categorize`: migration
   `0027_gardener` turns it on wherever categorize was on, in
   `auto` where categorize was `auto` or `autonomous`.
-- `cleanup`: one model call per run for items whose title and description run to
-  at least 15 words, worked through in the order they were last saved. Rewrites
-  unstructured free text as a clear task (a title that says what to do and a
-  structured Markdown body), keeping every point and adding none. An item
-  it proposed or rewrote comes up again only after the owner saves it. Text longer
-  than 4,000 characters is left alone, because a rewrite replaces the whole text
-  and must have read all of it.
+- `cleanup` is gone: it rewrote free text, and raw captures now all arrive in Triage,
+  which restructures them. Migration `0029_cleanup_into_triage` turns triage on
+  wherever cleanup was on, in triage's own mode, and adds cleanup's instructions to
+  triage's. Long items edited after triage are no longer rewritten.
 
 **Bulk adds are left alone.** When more than 25 items were created since an
 agent's last run, such as a copy from Todoist or Linear over MCP, the agent records
@@ -321,7 +323,7 @@ the provider.
 
 Modes per agent (the same JSON, with `trigger` and `hour`):
 `propose` (Pending changes, the default), `auto` (applies everything except merges,
-cleanup rewrites, triage shapes, and gardener renames), `autonomous` (applies
+triage shapes, and gardener renames), `autonomous` (applies
 everything).
 
 Every agent that asks the model takes instructions of its own (`instructions`, in

@@ -248,71 +248,54 @@ NOTE = (
 )
 
 
-@pytest.fixture
-def fake_cleanup(monkeypatch):
-    calls: list[str] = []
-
-    def install(make):
-        async def restructure(config, context):
-            calls.append(context)
-            return make()
-
-        monkeypatch.setattr(background, "restructure", restructure)
-        return calls
-
-    return install
-
-
-def test_cleanup_proposes_a_structured_rewrite_and_asks_again_only_after_an_edit(fake_cleanup):
-    c, clock = _app_with_clock()
-    cleanup = next(a for a in c.get("/api/agents").json() if a["key"] == "cleanup")
-    assert (cleanup["mode"], cleanup["trigger"]) == ("propose", "save")
+def test_triage_restructures_a_brain_dump_capture_when_it_shapes_it(fake_model):
+    c, _ = _app_with_clock()
     dump = _add(c, "garden", description=BRAIN_DUMP)
-    short = _add(c, "Buy oat milk")
-    calls = fake_cleanup(
+    short = _add(c, "oat milk", description="the oat one")
+    calls = fake_model(
         lambda: [
-            background.Rewrite(
-                ref=dump["key"], title="Garden redo", body=NOTE, reason="A brain dump."
-            ),
+            Suggestion(ref=dump["key"], title="Garden redo", body=NOTE, reason="A brain dump."),
+            # A body for text too short to restructure is ignored; the title still counts.
+            Suggestion(ref=short["key"], title="Buy oat milk", body="## Milk", reason="R."),
         ]
     )
     # Auto-apply still asks before rewriting someone's words.
-    c.patch("/api/agents/cleanup", json={"mode": "auto"})
-    assert c.post("/api/agents/cleanup/run").json() == {"proposed": 1, "applied": 0}
-    # Short items are not free text worth a model call.
-    assert dump["key"] in calls[0] and BRAIN_DUMP in calls[0] and short["key"] not in calls[0]
-    [p] = _changes(c, "pending")
-    assert (p["origin"], p["reason"]) == ("cleanup", "A brain dump.")
-    assert {ch["field"]: (ch["from"], ch["to"]) for ch in p["changes"]} == {
+    c.patch("/api/agents/triage", json={"mode": "auto"})
+    assert c.post("/api/agents/triage/run").json() == {"proposed": 2, "applied": 0}
+    assert f"<full_text>{BRAIN_DUMP}</full_text>" in calls[0]
+    assert "<full_text>the oat one" not in calls[0]
+    shape = next(p for p in _changes(c, "pending") if p["task_id"] == dump["id"])
+    assert {ch["field"]: (ch["from"], ch["to"]) for ch in shape["changes"]} == {
         "title": ("garden", "Garden redo"),
         "description": (BRAIN_DUMP, NOTE),
+        "triage": ("Needs triage", "Triaged"),
     }
-    c.post(f"/api/pending-changes/{p['id']}/apply", json={})
+    milk = next(p for p in _changes(c, "pending") if p["task_id"] == short["id"])
+    assert "description" not in {ch["field"] for ch in milk["changes"]}
+    c.post(f"/api/pending-changes/{shape['id']}/apply", json={})
     item = c.get(f"/api/tasks/{dump['id']}").json()
-    assert (item["title"], item["description"]) == ("Garden redo", NOTE)
-
-    # Already handled: no model call until the owner saves the item again.
-    assert c.post("/api/agents/cleanup/run").json() == {"proposed": 0, "applied": 0}
-    assert len(calls) == 1
-    clock.advance(minutes=5)
-    c.patch(f"/api/tasks/{dump['id']}", json={"description": NOTE + " also a pond maybe"})
-    c.post("/api/agents/cleanup/run")
-    assert len(calls) == 2 and dump["key"] in calls[1] and short["key"] not in calls[1]
+    assert (item["title"], item["description"], item["needs_triage"]) == (
+        "Garden redo",
+        NOTE,
+        False,
+    )
 
 
-def test_autonomous_cleanup_rewrites_and_undo_restores_the_words(fake_cleanup):
+def test_autonomous_triage_rewrites_and_undo_restores_the_words(fake_model):
     c, _ = _app_with_clock()
     dump = _add(c, "garden", description=BRAIN_DUMP)
-    fake_cleanup(
-        lambda: [background.Rewrite(ref=dump["key"], title="Garden redo", body=NOTE, reason="R.")]
-    )
-    c.patch("/api/agents/cleanup", json={"mode": "autonomous"})
-    assert c.post("/api/agents/cleanup/run").json() == {"proposed": 0, "applied": 1}
+    fake_model(lambda: [Suggestion(ref=dump["key"], body=NOTE, reason="R.")])
+    c.patch("/api/agents/triage", json={"mode": "autonomous"})
+    assert c.post("/api/agents/triage/run").json() == {"proposed": 0, "applied": 1}
     assert c.get(f"/api/tasks/{dump['id']}").json()["description"] == NOTE
     [p] = _changes(c, "applied")
     c.post(f"/api/pending-changes/{p['id']}/undo")
     back = c.get(f"/api/tasks/{dump['id']}").json()
-    assert (back["title"], back["description"]) == ("garden", BRAIN_DUMP)
+    assert (back["title"], back["description"], back["needs_triage"]) == (
+        "garden",
+        BRAIN_DUMP,
+        True,
+    )
 
 
 def test_next_run_counts_local_hours_across_a_clock_change():
@@ -359,7 +342,7 @@ def test_a_bulk_add_is_left_alone_and_later_items_are_still_triaged(fake_model, 
         _add(c, title)
     calls = fake_model(list)
     clock.advance(seconds=1)
-    for key in ("triage", "cleanup", "duplicates"):
+    for key in ("triage", "duplicates"):
         ran = c.post(f"/api/agents/{key}/run").json()
         assert ran == {"proposed": 0, "applied": 0, "skipped": "bulk"}
     assert calls == [] and _changes(c) == []
@@ -413,7 +396,7 @@ def test_a_run_keeps_a_mode_the_owner_changed_while_the_model_was_thinking(monke
     async def suggest(config, context):
         # The owner flips two agents in Settings during the model call.
         await background.configure(container, ws, "triage", mode="propose")
-        await background.configure(container, ws, "cleanup", mode="autonomous", trigger="schedule")
+        await background.configure(container, ws, "gardener", mode="autonomous", trigger="schedule")
         return [Suggestion(ref=item["key"], priority=2, reason="Kitchen work.")]
 
     monkeypatch.setattr(background, "suggest", suggest)
@@ -427,34 +410,33 @@ def test_a_run_keeps_a_mode_the_owner_changed_while_the_model_was_thinking(monke
     assert {k for k, a in agents.items() if a["uses_model"]} == {
         "triage",
         "gardener",
-        "cleanup",
         "plan",
     }
-    assert (agents["cleanup"]["mode"], agents["cleanup"]["trigger"]) == ("autonomous", "schedule")
+    assert (agents["gardener"]["mode"], agents["gardener"]["trigger"]) == ("autonomous", "schedule")
 
 
-def test_cleanup_never_rewrites_a_note_it_could_not_read_in_full(fake_cleanup):
+def test_triage_never_rewrites_text_it_could_not_read_in_full(fake_model):
     c, _ = _app_with_clock()
     long = _add(c, "garden", description=BRAIN_DUMP + " more thoughts" * 400)
-    assert len(long["description"]) > background.CLEANUP_MAX_CHARS
-    calls = fake_cleanup(list)
-    assert c.post("/api/agents/cleanup/run").json() == {"proposed": 0, "applied": 0}
-    assert calls == []
+    assert len(long["description"]) > background.REWRITE_MAX_CHARS
+    calls = fake_model(lambda: [Suggestion(ref=long["key"], body=NOTE, reason="R.")])
+    assert c.post("/api/agents/triage/run").json() == {"proposed": 0, "applied": 0}
+    assert "<full_text>" not in calls[0]
 
 
 def test_a_rewrite_is_refused_once_the_owner_has_edited_the_item_and_an_applied_one_undoes(
-    fake_cleanup,
+    fake_model,
 ):
     c, clock = _app_with_clock()
     dump = _add(c, "garden", description=BRAIN_DUMP)
     other = _add(c, "patio", description=BRAIN_DUMP)
-    fake_cleanup(
+    fake_model(
         lambda: [
-            background.Rewrite(ref=x["key"], title="Redo", body=NOTE, reason="A brain dump.")
+            Suggestion(ref=x["key"], title="Redo", body=NOTE, reason="A brain dump.")
             for x in (dump, other)
         ]
     )
-    assert c.post("/api/agents/cleanup/run").json() == {"proposed": 2, "applied": 0}
+    assert c.post("/api/agents/triage/run").json() == {"proposed": 2, "applied": 0}
     stale, fresh = sorted(_changes(c, "pending"), key=lambda p: p["task_id"] != dump["id"])
     clock.advance(minutes=5)
     mine = BRAIN_DUMP + " and a pond"
@@ -493,7 +475,7 @@ def test_an_agent_that_is_off_never_runs_and_keeps_its_mode_for_when_it_is_back_
     assert (off["enabled"], off["mode"]) == (False, "autonomous")
 
     # Not after a save, and not on Run now: nothing is sent to the model.
-    for key in ("duplicates", "cleanup"):
+    for key in ("duplicates", "gardener"):
         c.patch(f"/api/agents/{key}", json={"enabled": False})
     c.portal.call(runner.run_changed)
     ran = c.post("/api/agents/triage/run").json()
