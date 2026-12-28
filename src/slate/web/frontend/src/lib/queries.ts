@@ -27,7 +27,6 @@ import {
   type Project,
   type ProjectPatch,
   type ProjectRankIn,
-  type QuickAddIn,
   type Task,
   type TaskIn,
   type TaskPatch,
@@ -608,20 +607,6 @@ export function useDeleteTasks() {
       },
     });
   };
-}
-
-export function useQuickAdd() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: QuickAddIn) => api.quickAdd(body),
-    onError: errorToast,
-    onSettled: (_d, _e, body) => {
-      invalidateTasks(qc, body.parent_id ?? undefined);
-      if (body.create_missing) {
-        qc.invalidateQueries({ queryKey: qk.labels });
-      }
-    },
-  });
 }
 
 export function useCreateTask() {

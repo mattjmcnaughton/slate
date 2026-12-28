@@ -128,7 +128,8 @@ class TaskRepository(EntityRepository["Task"], Protocol):
     async def add(self, entity: Task) -> Task:
         """Insert, assigning the workspace's next task number. A task without a rank,
         or in a project without a project rank, goes to the end of that order;
-        ``update`` fills a missing project rank the same way."""
+        ``update`` fills a missing project rank the same way. Raises ``ValueError`` if
+        the id is taken, in the Trash or in any workspace."""
         ...
 
     async def adjacent_rank(

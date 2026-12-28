@@ -1545,6 +1545,8 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
       return create({ ...(body as unknown as Task), assignee: assigneeOut(body.assignee) });
     case "POST tasks/:ref": {
       // POST /api/tasks/quick-add
+      const again = db.tasks.find((t) => t.id === body.id);
+      if (again) return withCounts(again); // sent twice, saved once
       const p = parse(String(body.text ?? ""));
       if (body.create_missing && p.unknown_project) {
         const proj = project(++db.seq, p.unknown_project, 0, { area_id: null });
@@ -1557,8 +1559,9 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
         p.label_ids.push(label.id);
       }
       return create({
+        ...(body.id ? { id: String(body.id) } : {}),
         title: p.title,
-        due_date: p.due_date,
+        due_date: p.due_date ?? (body.due_today && !p.recurrence ? today : null),
         due_time: p.due_time,
         recurrence: p.recurrence,
         priority: (p.priority ?? 0) as Task["priority"],

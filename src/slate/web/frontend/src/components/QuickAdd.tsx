@@ -1,8 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { type ParseResult, api } from "../lib/api";
+import type { ParseResult } from "../lib/api";
 import { formatDue, formatTime } from "../lib/dates";
-import { qk, useLookups, useParse, usePatchTask, useQuickAdd, useToday } from "../lib/queries";
+import { capture } from "../lib/outbox";
+import { qk, useLookups, useParse, useToday } from "../lib/queries";
 import { buildSpans } from "../lib/tokens";
 import { useUI } from "../stores/ui";
 import {
@@ -31,73 +32,50 @@ export function tokenStyle(_kind: string, unresolved: boolean): React.CSSPropert
 }
 
 /**
- * File one typed line by hand, with no model: parsed again exactly, placed by the list on
- * screen (its project, area, day, or type), and saved. Says so in a toast unless `quiet`.
+ * File one typed line by hand, with no model: kept on this device and sent at once
+ * (lib/outbox.ts), placed by the list on screen (its project, area, day, or type). The
+ * server reads the line again exactly. Returns false, with a toast, for a line that is
+ * known to have no title.
  */
 export function useAddTyped() {
   const qc = useQueryClient();
-  const quickAdd = useQuickAdd();
-  const patch = usePatchTask();
-  const today = useToday();
-  const add = async (
+  return (
     value: string,
     opts: {
       defaults?: { projectId?: string | null; areaId?: string | null; parentId?: string };
       /** Named in the toast: "Added SLT-4 to Today". */
       where?: string;
       quiet?: boolean;
-      onAdded?: () => void;
-      /** Not saved: the words should go back in the box. */
-      onFailed?: () => void;
     } = {},
-  ) => {
+  ): boolean => {
     const { defaults } = opts;
     const { page, toast } = useUI.getState();
-    // The debounced preview may lag the last keystroke; parse the exact text.
-    let fresh: ParseResult;
-    try {
-      fresh = await qc.fetchQuery({
-        queryKey: qk.parse(value),
-        queryFn: () => api.parse(value),
-        staleTime: 30_000,
-      });
-    } catch {
-      opts.onFailed?.();
-      return;
-    }
-    if (!fresh.title.trim()) {
+    // The preview, when it has caught up with the typing, already knows.
+    const read = qc.getQueryData<ParseResult>(qk.parse(value));
+    if (read && !read.title.trim()) {
       toast({ tone: "error", message: "Add a title as well as the date, project, or labels." });
-      opts.onFailed?.();
-      return;
+      return false;
     }
     const projectId = defaults?.projectId !== undefined ? defaults.projectId : page.projectId;
     const areaId = defaults?.areaId !== undefined ? defaults.areaId : page.areaId;
-    quickAdd.mutate(
-      {
+    const sub = Boolean(defaults?.parentId);
+    capture(qc, {
+      where: opts.where,
+      quiet: opts.quiet,
+      body: {
         text: value,
-        create_missing: Boolean(fresh.unknown_project || fresh.unknown_labels.length),
+        // An unknown #project or @label in the line is made, as the preview said.
+        create_missing: true,
         project_id: projectId ?? null,
         area_id: projectId ? null : (areaId ?? null),
         parent_id: defaults?.parentId ?? null,
-        needs_triage: Boolean(page.needsTriage && !defaults?.parentId),
+        // On Today, a line typed without a date belongs to today.
+        due_today: Boolean(page.dueToday) && !sub,
+        needs_triage: Boolean(page.needsTriage) && !sub,
       },
-      {
-        onSuccess: (task) => {
-          // On Today, a task typed without a date belongs to today.
-          if (page.dueToday && !defaults?.parentId && !task.due_date && today) {
-            patch.mutate({ id: task.id, patch: { due_date: today } });
-          }
-          if (!opts.quiet) {
-            toast({ message: `Added ${task.key}${opts.where ? ` to ${opts.where}` : ""}` });
-          }
-          if (fresh.unknown_project) qc.invalidateQueries({ queryKey: qk.projects });
-          opts.onAdded?.();
-        },
-        onError: () => opts.onFailed?.(),
-      },
-    );
+    });
+    return true;
   };
-  return { add, pending: quickAdd.isPending };
 }
 
 interface Props {
@@ -113,7 +91,7 @@ export function QuickAdd({ variant, defaults, onDone, autoFocus, placeholder }: 
   const [text, setText] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
-  const typed = useAddTyped();
+  const addTyped = useAddTyped();
   const today = useToday();
   const parsed = useParse(text);
   const data = text.trim() ? parsed.data : undefined;
@@ -135,16 +113,11 @@ export function QuickAdd({ variant, defaults, onDone, autoFocus, placeholder }: 
     }
   };
 
-  const submit = async () => {
-    if (!text.trim() || typed.pending) return;
-    await typed.add(text, {
-      defaults,
-      quiet: variant === "subtask",
-      onAdded: () => {
-        setText("");
-        onDone?.();
-      },
-    });
+  const submit = () => {
+    if (!text.trim()) return;
+    if (!addTyped(text, { defaults, quiet: variant === "subtask" })) return;
+    setText("");
+    onDone?.();
   };
 
   const compact = variant === "subtask";
@@ -200,7 +173,7 @@ export function QuickAdd({ variant, defaults, onDone, autoFocus, placeholder }: 
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              void submit();
+              submit();
             } else if (e.key === "Escape" && variant !== "modal") {
               e.preventDefault();
               if (text) setText("");

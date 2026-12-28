@@ -194,7 +194,7 @@ export function Composer({
   const go = useGo();
   const path = usePath();
   const where = useWhere();
-  const typed = useAddTyped();
+  const addTyped = useAddTyped();
   const [text, setText] = useState(seed?.text ?? "");
   // A seed is for the box that mounts with it; the next box starts empty.
   useEffect(() => {
@@ -274,12 +274,7 @@ export function Composer({
   /** Skip the model: file the line as the parser read it, into the list on screen. */
   const add = () => {
     if (!has) return;
-    const value = text;
-    void typed.add(value, {
-      where,
-      // Not saved: put the words back, unless something newer is being typed.
-      onFailed: () => setText((now) => (now.trim() ? now : value)),
-    });
+    if (!addTyped(text, { where })) return;
     setText("");
     setVoice(false);
   };

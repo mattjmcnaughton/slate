@@ -510,6 +510,39 @@ def test_a_capture_longer_than_a_title_keeps_every_word(client):
     assert dump.startswith(saved["title"].rstrip("…"))
 
 
+def test_a_capture_sent_twice_is_saved_once(client):
+    _sign_in(client)
+    line = {"text": "Call Sam p2", "id": str(UUID(int=7))}
+    first = client.post("/api/tasks/quick-add", json=line)
+    # The answer was lost on the way back, so the device sends the line again.
+    again = client.post("/api/tasks/quick-add", json=line)
+    assert first.status_code == again.status_code == 201
+    assert first.json()["id"] == again.json()["id"] == line["id"]
+    assert first.json()["key"] == again.json()["key"]
+    assert [t["title"] for t in client.get("/api/tasks").json()] == ["Call Sam"]
+
+    # Deleted since: a late resend must not bring it back.
+    assert client.delete(f"/api/tasks/{line['id']}").status_code == 204
+    assert client.post("/api/tasks/quick-add", json=line).status_code == 409
+    assert client.get("/api/tasks").json() == []
+
+
+def test_a_capture_typed_in_today_is_due_today_unless_it_says_otherwise(client):
+    _sign_in(client)
+
+    def add(text: str, **where) -> dict:
+        r = client.post("/api/tasks/quick-add", json={"text": text, **where})
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    today = NOW.date().isoformat()
+    assert add("Call Sam", due_today=True)["due_date"] == today
+    # What the text says wins over the list.
+    assert add("Call Sam tomorrow", due_today=True)["due_date"] != today
+    assert add("Stretch every day", due_today=True)["recurrence"] is not None
+    assert add("Call Sam")["due_date"] is None
+
+
 def test_the_agenda_lists_what_got_done_on_the_day_it_was_finished():
     container = _container()
     clock = container.clock

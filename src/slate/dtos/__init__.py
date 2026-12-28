@@ -452,6 +452,16 @@ class QuickAddIn(Model):
     area_id: UUID | None = None
     parent_id: UUID | None = None
     needs_triage: bool = Field(default=False, description="Capture it into the Triage queue.")
+    due_today: bool = Field(
+        default=False, description="Text with no date or repeat is due today (the Today list)."
+    )
+    id: UUID | None = Field(
+        default=None,
+        description=(
+            "Chosen by the sender, so a line sent twice is saved once: a second request "
+            "with the same id answers with the item the first one made."
+        ),
+    )
 
 
 # --- agenda ----------------------------------------------------------------------

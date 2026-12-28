@@ -244,6 +244,10 @@ export interface QuickAddIn {
   parent_id?: string | null;
   /** Capture it into the Triage queue. */
   needs_triage?: boolean;
+  /** Text with no date or repeat is due today. */
+  due_today?: boolean;
+  /** The item's id, chosen here so a line sent twice is saved once. */
+  id?: string;
 }
 
 export interface CalendarInfo {

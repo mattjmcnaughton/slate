@@ -32,6 +32,7 @@ import { Grip, dropWithin, markDropped, swallowDropClick, useRankSensors } from 
 import { TriagedButton } from "./TaskDetail";
 import { Empty, type Group, RowsSkeleton, TaskGroups, usePageContext } from "./TaskList";
 import { ProgressBar } from "./TaskMeta";
+import { Waiting } from "./Waiting";
 import {
   Dot,
   IconAssign,
@@ -90,6 +91,7 @@ export function PanelFrame({
   children: React.ReactNode;
 }) {
   const go = useGo();
+  const hasAddLine = useUI((s) => Boolean(s.inlineQuickAdd));
   return (
     <>
       <header className="flex h-bar shrink-0 items-center gap-2 border-b border-line pl-4 pr-1.5 desk:gap-2.5 desk:pl-5 desk:pr-2.5">
@@ -115,19 +117,27 @@ export function PanelFrame({
         {actions}
       </header>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-        <div className={wide ? "" : "mx-auto max-w-[920px]"}>{children}</div>
+        <div className={wide ? "" : "mx-auto max-w-[920px]"}>
+          {/* Under the list's add line when it has one (AddLine), else here. */}
+          {!hasAddLine && <Waiting />}
+          {children}
+        </div>
       </div>
     </>
   );
 }
 
-/** The list's own add line. A phone has the slate docked on every list instead. */
+/** The list's own add line, and under it what was added but is not saved yet. A phone
+ * has the slate docked on every list instead of the line. */
 function AddLine({ placeholder }: { placeholder?: string }) {
   if (useIsPhone()) return null;
   return (
-    <div className="px-2 pt-2 desk:px-3">
-      <QuickAdd variant="inline" placeholder={placeholder} />
-    </div>
+    <>
+      <div className="px-2 pt-2 desk:px-3">
+        <QuickAdd variant="inline" placeholder={placeholder} />
+      </div>
+      <Waiting />
+    </>
   );
 }
 

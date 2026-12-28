@@ -215,6 +215,17 @@ async def test_delete_cascades(uow_factory):
         assert (await uow.tasks.get(t["e"].id)).project_id is None
 
 
+async def test_a_task_id_is_taken_even_while_the_task_is_in_the_trash(uow_factory):
+    async with uow_factory() as uow:
+        mine = await uow.tasks.add(Task(title="Call Sam"))
+        await uow.tasks.trash(mine.id)
+        await uow.commit()
+    async with uow_factory() as uow:
+        assert await uow.tasks.get(mine.id) is None
+        with pytest.raises(ValueError, match="duplicate"):
+            await uow.tasks.add(Task(title="Call Sam", id=mine.id))
+
+
 async def test_trash_hides_a_task_until_it_is_restored_or_deleted_for_good(uow_factory):
     async with uow_factory() as uow:
         home, work, kitchen, errand, t = await _seed(uow)

@@ -246,7 +246,7 @@ describe("first run", () => {
   // Each of these leaves a whole app mounted; clear it so later tests find one of each.
   afterEach(cleanup);
 
-  it("Slate's column lists what is left to set up, and a failed add puts the words back", async () => {
+  it("Slate's column lists what is left to set up, and an add the server cannot take waits", async () => {
     render(
       <StoryApp
         params={{
@@ -265,17 +265,28 @@ describe("first run", () => {
     fireEvent.click(within(steps).getByRole("button", { name: "Hide" }));
     expect(screen.queryByRole("region", { name: /Set up Slate/ })).toBeNull();
 
-    // The server refuses the save: the words must still be in the box to send again.
+    // The server cannot be reached: the line waits in the list, not in the box, and is
+    // saved when the server is back.
+    let down = true;
     const real = window.fetch;
     vi.spyOn(window, "fetch").mockImplementation((input, init) =>
-      String(input).includes("/api/tasks/quick-add")
+      down && String(input).includes("/api/tasks/quick-add")
         ? Promise.resolve(new Response(JSON.stringify({ detail: "down" }), { status: 503 }))
         : real(input, init),
     );
     fireEvent.change(slateBox(), { target: { value: "Call Sam fri" } });
     fireEvent.click(screen.getByRole("button", { name: /^Add to Today/ }));
-    await waitFor(() => expect(useUI.getState().toasts.some((t) => t.tone === "error")).toBe(true));
-    await waitFor(() => expect((slateBox() as HTMLTextAreaElement).value).toBe("Call Sam fri"));
+    expect((slateBox() as HTMLTextAreaElement).value).toBe("");
+    const waiting = await screen.findByRole("list", { name: "Not saved yet" });
+    expect(within(waiting).getByText("Call Sam fri")).toBeTruthy();
+    expect(useUI.getState().toasts.some((t) => t.tone === "error")).toBe(false);
+
+    down = false;
+    window.dispatchEvent(new Event("online"));
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Not saved yet" })).toBeNull());
+    expect(useUI.getState().toasts.some((t) => /^Added SLT-\d+ to Today/.test(t.message))).toBe(
+      true,
+    );
   });
 
   it("setup steps open in place: agents start off, turn on by switch, and a step can be skipped", async () => {

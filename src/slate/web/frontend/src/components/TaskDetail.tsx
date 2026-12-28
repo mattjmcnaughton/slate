@@ -20,6 +20,7 @@ import { useUI } from "../stores/ui";
 import { AssigneeAvatar, Avatar, WhoName, useActor, useAssigneeName } from "./People";
 import { QuickAdd } from "./QuickAdd";
 import { TaskRow } from "./TaskRow";
+import { Waiting } from "./Waiting";
 import {
   Dot,
   IconAssign,
@@ -587,6 +588,7 @@ function Subtasks({ task }: { task: Task }) {
         {subs?.map((s) => (
           <TaskRow key={s.id} task={s} today={today} lookups={lookups} hideWhere />
         ))}
+        <Waiting parentId={task.id} />
         {(adding || !subs?.length) && (
           <div className="bg-panel px-1 py-0.5">
             <QuickAdd

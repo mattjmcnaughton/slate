@@ -4,6 +4,7 @@ import { useIsPhone, useMedia } from "../hooks/useMedia";
 import { formatLong } from "../lib/dates";
 import type { Binding } from "../lib/keys";
 import { useGo, usePath, usePrefetch } from "../lib/nav";
+import { watchOutbox } from "../lib/outbox";
 import { usePushResync } from "../lib/push";
 import {
   useAgenda,
@@ -984,6 +985,11 @@ export function Workspace() {
     ];
     return bindings;
   });
+
+  // Send what was added while the server could not be reached, now and whenever it may
+  // be back. Once someone is known to be signed in: the lines are theirs.
+  const signedIn = Boolean(me.data);
+  useEffect(() => (signedIn ? watchOutbox(qc) : undefined), [signedIn, qc]);
 
   // An item's detail belongs to the view it was opened from, and a phone's sheet to its list.
   useEffect(() => {

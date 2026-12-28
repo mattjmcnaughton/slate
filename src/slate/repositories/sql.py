@@ -481,7 +481,10 @@ class SqlTaskRepository(_Owned):
         row.created_at = entity.created_at or now
         row.updated_at = entity.updated_at or row.created_at
         self.s.add(row)
-        await self.s.flush()
+        try:
+            await self.s.flush()
+        except IntegrityError as e:  # the id is taken: in the Trash, or another workspace
+            raise ValueError(f"duplicate tasks id {entity.id}") from e
         await self._set_labels(row.id, entity.label_ids)
         await self.s.flush()
         return await self._entity(row)

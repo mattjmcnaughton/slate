@@ -595,8 +595,19 @@ def _long_capture(text: str) -> tuple[str, str]:
     return opening.rstrip(" ,;:.") + "…", text
 
 
-@router.post("/tasks/quick-add", response_model=TaskOut, status_code=201, tags=["tasks"])
+@router.post(
+    "/tasks/quick-add",
+    response_model=TaskOut,
+    status_code=201,
+    tags=["tasks"],
+    responses={409: {"description": "The `id` was saved before and its item since deleted"}},
+)
 async def quick_add(body: QuickAddIn, svc: ServiceDep) -> TaskOut:
+    if body.id is not None:
+        # Sent again because the first answer never arrived: that one is the item.
+        saved = await svc.uow.tasks.get(body.id)
+        if saved is not None:
+            return await present_task(svc, saved)
     r = await svc.parse(body.text)
     if not r.title:
         raise HTTPException(422, "The task needs a title besides its tokens")
@@ -610,6 +621,9 @@ async def quick_add(body: QuickAddIn, svc: ServiceDep) -> TaskOut:
         for name in r.unknown_labels:
             label_ids.append((await svc.uow.labels.add(Label(name=name))).id)
     title, description = _long_capture(r.title)
+    due_date = r.due.date if r.due else None
+    if body.due_today and due_date is None and r.recurrence is None:
+        due_date = await svc.today()
     task = Task(
         title=title,
         description=description,
@@ -620,12 +634,18 @@ async def quick_add(body: QuickAddIn, svc: ServiceDep) -> TaskOut:
         area_id=area_id,
         parent_id=body.parent_id,
         label_ids=label_ids,
-        due_date=r.due.date if r.due else None,
+        due_date=due_date,
         due_time=r.due.time if r.due else None,
         duration_minutes=r.duration_minutes,
         recurrence=r.recurrence,
     )
-    return await present_task(svc, await _not_found(svc.create, task))
+    if body.id is not None:
+        task.id = body.id
+    try:
+        created = await _not_found(svc.create, task)
+    except ValueError as e:  # the id is taken: by an item in the Trash, most likely
+        raise HTTPException(409, "An item with this id was already saved") from e
+    return await present_task(svc, created)
 
 
 @router.get(

@@ -222,7 +222,22 @@ Three things make Slate open at once, and none of them reads the database:
   copy is dropped by a new build (`__BUILD__`), after 7 days, on sign-out, on a 401, and
   when `/api/me` answers as someone else.
 
-Writes still need the server: an edit made offline is shown, fails, and is put back.
+**Adding does not wait for the server either.** A line added by hand (the list's add
+line, the composer's Add, a subtask) goes into an outbox in `localStorage`
+(`lib/outbox.ts`) and is sent at once, so the box clears immediately. A line the server
+cannot be reached for stays in the outbox and is sent again after 2, 5, 15, then every
+60 seconds, when the browser comes back online, when the server answers any other
+request, when the page is looked at again, and when Slate is next opened. Each line
+carries the id its item will have, and `POST /api/tasks/quick-add` saves an id once: a
+repeat answers with the item the first try made, and 409 if that item has since been
+deleted. The same request carries the list's day (`due_today`) and whether it is the
+Triage queue (`needs_triage`), so one add is one request. Waiting lines show at the head
+of the list (`Waiting.tsx`) once they have waited 400 ms or the server could not be
+reached; a line the server refuses stays there with Edit and Discard. Lines are sent and
+shown only while the person who typed them is signed in, and survive signing out.
+
+Other writes still need the server: an edit made offline is shown, fails, and is put
+back.
 
 ## Background agents
 
