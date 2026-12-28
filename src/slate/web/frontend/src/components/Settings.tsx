@@ -223,6 +223,14 @@ function RunsWhen({
   );
 }
 
+/** An example of instructions for each agent that takes them. */
+const EXAMPLES: Record<string, string> = {
+  triage: "For example: anything from email is low priority, and leave dates off ideas.",
+  gardener: "For example: renovation tasks start with the room, and never rename work items.",
+  cleanup: "For example: keep links on their own line, and leave lists as they are.",
+  plan: "For example: deep work before lunch, errands after 5, never more than four hours planned, and anything low priority can move to Saturday.",
+};
+
 /** What you tell one agent on top of How I work. Saved when you leave the box. */
 function OwnInstructions({
   agent: a,
@@ -241,7 +249,7 @@ function OwnInstructions({
         maxLength={4000}
         rows={4}
         spellCheck={false}
-        placeholder="For example: deep work before lunch, errands after 5, never more than four hours planned, and anything low priority can move to Saturday."
+        placeholder={EXAMPLES[a.key] ?? "For example: what to leave alone, or what matters most."}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => {
           if (draft !== null && draft.trim() !== (a.instructions ?? "")) onSave(draft);
