@@ -342,6 +342,39 @@ describe("phone layout", () => {
       phone = false;
     }
   });
+
+  it("short messages sit above Slate's box while the conversation is open, not over its header", async () => {
+    phone = true;
+    try {
+      const say = (message: string) => act(() => useUI.getState().toast({ message }));
+      const { unmount } = render(
+        <StoryApp params={{ route: "/today", desk: { agentSheet: true } }}>{null}</StoryApp>,
+      );
+      const sheet = await screen.findByRole("region", { name: "Slate" });
+      say("Applied");
+      const inSheet = within(sheet).getByRole("status");
+      expect(screen.getAllByRole("status")).toEqual([inSheet]);
+      // It shares the box's wrapper, which is what places it just above the box.
+      expect(inSheet.closest("[aria-live]")?.parentElement).toBe(
+        slateBox().closest("form")?.parentElement,
+      );
+
+      // Earlier conversations have no box: the message stays inside the sheet.
+      fireEvent.click(within(sheet).getByRole("button", { name: "Conversations" }));
+      expect(screen.getAllByRole("status")).toEqual([within(sheet).getByRole("status")]);
+      unmount();
+      act(() => useUI.setState({ toasts: [] }));
+
+      // With the sheet closed the message is on the list's screen, as before.
+      render(<StoryApp params={{ route: "/today" }}>{null}</StoryApp>);
+      await screen.findByRole("region", { name: "Today" });
+      expect(screen.queryByRole("region", { name: "Slate" })).toBeNull();
+      say("Added");
+      expect(screen.getAllByRole("status")).toHaveLength(1);
+    } finally {
+      phone = false;
+    }
+  });
 });
 
 describe("first run", () => {
