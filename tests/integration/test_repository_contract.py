@@ -7,6 +7,7 @@ TEST_POSTGRES_URL is set (for example postgresql+asyncpg://localhost/slate_test)
 from __future__ import annotations
 
 import os
+import uuid
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -23,7 +24,6 @@ from slate.domain import (
     Area,
     CalendarAccount,
     Comment,
-    ItemType,
     Label,
     OAuthCode,
     Project,
@@ -68,6 +68,8 @@ async def raw_factory(request, tmp_path):
     engine = make_engine(url)
     if request.param == "postgres":
         async with engine.begin() as conn:
+            # Gone from the models since 0024, it would block dropping workspaces.
+            await conn.exec_driver_sql("DROP TABLE IF EXISTS item_types CASCADE")
             await conn.run_sync(Base.metadata.drop_all)
             await conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
     # Build the schema the way production does, so model/migration drift fails here.
@@ -465,6 +467,7 @@ async def test_migrations_match_the_models(backend, tmp_path):
     try:
         if backend == "postgres":
             async with engine.begin() as conn:
+                await conn.exec_driver_sql("DROP TABLE IF EXISTS item_types CASCADE")
                 await conn.run_sync(Base.metadata.drop_all)
                 await conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
         await run_migrations(engine)
@@ -477,177 +480,189 @@ async def test_migrations_match_the_models(backend, tmp_path):
         await engine.dispose()
 
 
-async def test_item_types(raw_factory):
-    """New workspaces start with task, note, and habit; types filter tasks, per workspace."""
-    ws_a = await new_workspace(raw_factory, "a")
-    ws_b = await new_workspace(raw_factory, "b")
-    async with raw_factory(ws_a) as uow:
-        assert [(t.key, t.actionable, t.lapse_missed) for t in await uow.item_types.list()] == [
-            ("task", True, False),
-            ("note", False, False),
-            ("habit", True, True),
-        ]
-        habit = await uow.item_types.add(ItemType(key="practice", name="Practice", position=3))
-        await uow.tasks.add(Task(title="Read Stoics", kind="note"))
-        await uow.tasks.add(Task(title="Stretch", kind="practice"))
+async def test_triage_and_habit_flags_filter_and_persist(uow_factory):
+    async with uow_factory() as uow:
+        await uow.tasks.add(Task(title="Podcast idea", needs_triage=True))
+        await uow.tasks.add(Task(title="Stretch", habit=True))
         await uow.tasks.add(Task(title="Pay rent"))
         await uow.commit()
-    async with raw_factory(ws_a) as uow:
-        notes = await uow.tasks.list(TaskFilter(kinds=("note", "practice"), sort="created"))
-        assert [t.title for t in notes] == ["Read Stoics", "Stretch"]
-        assert (await uow.item_types.get_by_key("practice")).id == habit.id
-        with pytest.raises(ValueError):
-            await uow.item_types.delete(habit.id)
-    async with raw_factory(ws_b) as uow:
-        assert await uow.item_types.get_by_key("practice") is None
-        assert [t.key for t in await uow.item_types.list()] == ["task", "note", "habit"]
-
-
-async def test_lapse_flag_and_note_links_persist_and_deleting_a_note_keeps_its_tasks(
-    uow_factory,
-):
     async with uow_factory() as uow:
-        practice = await uow.item_types.add(
-            ItemType(key="practice", name="Practice", lapse_missed=True)
-        )
-        practice.lapse_missed = False
-        await uow.item_types.update(practice)
-        note = await uow.tasks.add(Task(title="Stoic ideas", kind="note"))
-        task = await uow.tasks.add(Task(title="Read Seneca", source_note_id=note.id))
-        await uow.tasks.add(Task(title="Sub", parent_id=task.id, source_note_id=note.id))
+
+        async def titles(**f):
+            return [t.title for t in await uow.tasks.list(TaskFilter(sort="created", **f))]
+
+        assert await titles(needs_triage=True) == ["Podcast idea"]
+        assert await titles(needs_triage=False) == ["Stretch", "Pay rent"]
+        assert await titles(habit=True) == ["Stretch"]
+        idea = (await uow.tasks.list(TaskFilter(needs_triage=True)))[0]
+        idea.needs_triage = False
+        await uow.tasks.update(idea)
         await uow.commit()
     async with uow_factory() as uow:
-        assert (await uow.item_types.get_by_key("practice")).lapse_missed is False
-        assert (await uow.item_types.get_by_key("habit")).lapse_missed is True
-        assert (await uow.tasks.get(task.id)).source_note_id == note.id
-        await uow.tasks.delete(note.id)
-        await uow.commit()
-    async with uow_factory() as uow:
-        kept = await uow.tasks.list(TaskFilter(sort="created"))
-        assert [(t.title, t.source_note_id) for t in kept] == [
-            ("Read Seneca", None),
-            ("Sub", None),
-        ]
+        assert await uow.tasks.list(TaskFilter(needs_triage=True)) == []
 
 
 @pytest.mark.parametrize("backend", [b for b in BACKENDS if b != "memory"])
-async def test_migration_adds_habit_to_existing_workspaces(backend, tmp_path):
-    """0011 adds Habit after each workspace's types; an existing habit type gets the flag."""
+async def test_migration_turns_notes_habits_and_types_into_task_attributes(backend, tmp_path):
+    """0022: notes need triage, habits keep their runs, other types become labels."""
     from alembic import command
     from alembic.config import Config
 
     from slate.db import MIGRATIONS_DIR
 
-    def upgrade_to(target: str):
-        def run(connection) -> None:  # noqa: ANN001
-            cfg = Config()
-            cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
-            cfg.attributes["connection"] = connection
-            command.upgrade(cfg, target)
-
-        return run
-
     ts = UTCDateTime()
-    users = sa.table(
-        "users",
-        *(sa.column(c, sa.Uuid()) for c in ("id",)),
-        *(sa.column(c, sa.String()) for c in ("issuer", "subject", "name")),
-        *(sa.column(c, ts) for c in ("created_at", "last_login_at")),
-    )
-    workspaces = sa.table(
-        "workspaces",
-        *(sa.column(c, sa.Uuid()) for c in ("id", "owner_id")),
-        *(sa.column(c, sa.String()) for c in ("name", "timezone", "agent_mode")),
-        sa.column("agent_instructions", sa.Text()),
-        sa.column("next_task_number", sa.Integer()),
-        sa.column("agent_enabled", sa.Boolean()),
-        sa.column("created_at", ts),
-    )
-    item_types = sa.table(
-        "item_types",
-        *(sa.column(c, sa.Uuid()) for c in ("id", "workspace_id")),
-        *(sa.column(c, sa.String()) for c in ("key", "name", "color")),
-        sa.column("description", sa.Text()),
-        sa.column("actionable", sa.Boolean()),
-        sa.column("position", sa.Integer()),
-        *(sa.column(c, ts) for c in ("created_at", "updated_at")),
-    )
+
+    def upgrade(connection, target: str) -> None:  # noqa: ANN001
+        cfg = Config()
+        cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
+        cfg.attributes["connection"] = connection
+        command.upgrade(cfg, target)
+
     url = (
         f"sqlite+aiosqlite:///{tmp_path / 'm.db'}"
         if backend == "sqlite"
         else os.environ["TEST_POSTGRES_URL"]
     )
     engine = make_engine(url)
+    user, ws = new_id(), new_id()
+    ids = {n: new_id() for n in range(1, 7)}
     try:
         if backend == "postgres":
             async with engine.begin() as conn:
+                await conn.exec_driver_sql("DROP TABLE IF EXISTS item_types CASCADE")
                 await conn.run_sync(Base.metadata.drop_all)
                 await conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
         async with engine.begin() as conn:
-            await conn.run_sync(upgrade_to("0010_mcp_oauth"))
-            # Workspaces as 0010 left them: 0007 gave each the default types.
-            for subject in ("a", "b"):
-                user, ws = new_id(), new_id()
-                await conn.execute(
-                    users.insert().values(
-                        id=user,
-                        issuer="i",
-                        subject=subject,
-                        name=subject,
-                        created_at=NOW,
-                        last_login_at=NOW,
+            await conn.run_sync(upgrade, "0023_background_agents_start_off")
+
+            async def put(name: str, /, **values) -> None:
+                cols = [
+                    sa.column(
+                        k,
+                        sa.Uuid()
+                        if isinstance(v, uuid.UUID)
+                        else ts
+                        if k.endswith("_at")
+                        else None,
                     )
+                    for k, v in values.items()
+                ]
+                await conn.execute(sa.insert(sa.table(name, *cols)).values(**values))
+
+            await put(
+                "users",
+                id=user,
+                issuer="i",
+                subject="s",
+                name="Me",
+                created_at=NOW,
+                last_login_at=NOW,
+            )
+            await put(
+                "workspaces",
+                id=ws,
+                owner_id=user,
+                name="P",
+                timezone="UTC",
+                next_task_number=7,
+                agent_enabled=False,
+                agent_mode="suggest",
+                agent_instructions="",
+                created_at=NOW,
+            )
+            for pos, (key, actionable, lapse) in enumerate(
+                [
+                    ("task", True, False),
+                    ("note", False, False),
+                    ("habit", True, True),
+                    ("practice", False, False),
+                    ("errand", True, False),
+                ]
+            ):
+                await put(
+                    "item_types",
+                    id=new_id(),
+                    workspace_id=ws,
+                    key=key,
+                    name=key.title(),
+                    description="",
+                    color="#123456",
+                    actionable=actionable,
+                    lapse_missed=lapse,
+                    position=pos,
+                    created_at=NOW,
+                    updated_at=NOW,
                 )
-                await conn.execute(
-                    workspaces.insert().values(
-                        id=ws,
-                        owner_id=user,
-                        name="P",
-                        timezone="UTC",
-                        next_task_number=1,
-                        agent_enabled=False,
-                        agent_mode="suggest",
-                        agent_instructions="",
-                        created_at=NOW,
-                    )
+            errand = new_id()
+            await put(
+                "labels",
+                id=errand,
+                workspace_id=ws,
+                name="Errand",
+                color="#000000",
+                created_at=NOW,
+                updated_at=NOW,
+            )
+            for n, (title, kind) in enumerate(
+                [
+                    ("Grout ideas", "note"),
+                    ("Walk", "habit"),
+                    ("Stoics", "practice"),
+                    ("Buy milk", "errand"),
+                    ("Pick grout", "task"),
+                    ("Old note", "note"),
+                ],
+                start=1,
+            ):
+                await put(
+                    "tasks",
+                    id=ids[n],
+                    workspace_id=ws,
+                    number=n,
+                    title=title,
+                    description=f"About {title}",
+                    kind=kind,
+                    status="todo",
+                    priority=0,
+                    completed_runs=3 if kind == "habit" else 0,
+                    rank=f"a{n}",
+                    created_at=NOW,
+                    updated_at=NOW,
+                    **({"source_note_id": ids[1]} if n == 5 else {}),
+                    **({"deleted_at": NOW} if n == 6 else {}),
                 )
-                types = [("task", True, 0), ("note", False, 1)]
-                types += [("habit", True, 5)] if subject == "b" else [("ref", False, 4)]
-                for key, actionable, position in types:
-                    await conn.execute(
-                        item_types.insert().values(
-                            id=new_id(),
-                            workspace_id=ws,
-                            key=key,
-                            name=key,
-                            description="",
-                            color="#000000",
-                            actionable=actionable,
-                            position=position,
-                            created_at=NOW,
-                            updated_at=NOW,
-                        )
-                    )
+            await put(
+                "activity",
+                id=new_id(),
+                workspace_id=ws,
+                task_id=ids[2],
+                kind="completed_run",
+                data="{}",
+                created_at=NOW,
+            )
         await run_migrations(engine)
-        async with engine.connect() as conn:
-            rows = (
-                await conn.execute(
-                    sa.text(
-                        "SELECT u.subject, t.key, t.name, t.lapse_missed, t.position"
-                        " FROM item_types t JOIN workspaces w ON w.id = t.workspace_id"
-                        " JOIN users u ON u.id = w.owner_id ORDER BY u.subject, t.position"
-                    )
-                )
-            ).all()
-        assert [(r[0], r[1], r[2], bool(r[3]), r[4]) for r in rows] == [
-            ("a", "task", "task", False, 0),
-            ("a", "note", "note", False, 1),
-            ("a", "ref", "ref", False, 4),
-            ("a", "habit", "Habit", True, 5),
-            ("b", "task", "task", False, 0),
-            ("b", "note", "note", False, 1),
-            ("b", "habit", "habit", True, 5),
-        ]
+
+        factory = SqlUnitOfWorkFactory(make_sessionmaker(engine), FixedClock(NOW))
+        async with factory(ws) as uow:
+            live = {t.number: t for t in await uow.tasks.list(TaskFilter(include_closed=True))}
+            gone = await uow.tasks.list(TaskFilter(trashed=True))
+            labels = {lb.name: lb.id for lb in await uow.labels.list()}
+            assert [(t.title, t.needs_triage) for t in gone] == [("Old note", True)]
+            assert {n: (t.needs_triage, t.habit) for n, t in live.items()} == {
+                1: (True, False),
+                2: (False, True),
+                3: (True, False),
+                4: (False, False),
+                5: (False, False),
+            }
+            assert live[1].title == "Grout ideas" and live[1].description == "About Grout ideas"
+            assert live[2].completed_runs == 3
+            assert len(await uow.activity.list_for_task(ids[2])) == 1
+            assert set(labels) == {"Errand", "Practice"} and labels["Errand"] == errand
+            assert live[3].label_ids == [labels["Practice"]]
+            assert live[4].label_ids == [errand]
+            [link] = await uow.comments.list_for_task(ids[1])
+            assert "SLT-5: Pick grout" in link.body
     finally:
         await engine.dispose()
 
@@ -823,6 +838,7 @@ async def test_agents_migration_backfills_existing_mcp_keys(backend, tmp_path):
     try:
         if backend == "postgres":
             async with engine.begin() as conn:
+                await conn.exec_driver_sql("DROP TABLE IF EXISTS item_types CASCADE")
                 await conn.run_sync(Base.metadata.drop_all)
                 await conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
         async with engine.begin() as conn:
@@ -1057,6 +1073,7 @@ async def test_conversations_migration_keeps_each_users_messages(backend, tmp_pa
     try:
         if backend == "postgres":
             async with engine.begin() as conn:
+                await conn.exec_driver_sql("DROP TABLE IF EXISTS item_types CASCADE")
                 await conn.run_sync(Base.metadata.drop_all)
                 await conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
         async with engine.begin() as conn:
@@ -1273,6 +1290,7 @@ async def test_agents_start_off_migration_keeps_what_existing_workspaces_run(bac
     try:
         if backend == "postgres":
             async with engine.begin() as conn:
+                await conn.exec_driver_sql("DROP TABLE IF EXISTS item_types CASCADE")
                 await conn.run_sync(Base.metadata.drop_all)
                 await conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
         async with engine.begin() as conn:

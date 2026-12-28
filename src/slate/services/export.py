@@ -1,6 +1,6 @@
 """Everything the owner wrote in a workspace, as one JSON document.
 
-A backup the owner can keep outside Slate: areas, projects, labels, item types,
+A backup the owner can keep outside Slate: areas, projects, labels,
 items (open, closed, and in the Trash), comments, history, named agents, and
 settings with How I work. Left out are secrets and things that only make sense
 inside this server: API keys, the AI key, calendar passwords, push devices, the
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from slate.repositories.base import UnitOfWork
 
 FORMAT = "slate-export"
-VERSION = 1
+VERSION = 2
 
 
 def _rows(entities: list[Any]) -> list[dict[str, Any]]:
@@ -48,7 +48,6 @@ async def export_workspace(uow: UnitOfWork, clock: Clock) -> dict[str, Any]:
             "areas": _rows(await uow.areas.list()),
             "projects": _rows(await uow.projects.list()),
             "labels": _rows(await uow.labels.list()),
-            "item_types": _rows(await uow.item_types.list()),
             "agents": _rows(await uow.agents.list()),
             "tasks": [
                 {"key": task_key(t.number or 0), **row}

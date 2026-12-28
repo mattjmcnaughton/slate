@@ -2,10 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import type { Task } from "../lib/api";
 import { type Lookups, useToggleComplete } from "../lib/queries";
 import { useUI } from "../stores/ui";
-import { type ItemType, TypeGlyph, TypeMark, isBuiltin, typeIcon } from "./ItemType";
 import { AssigneeAvatar } from "./People";
 import { Counts, DueChip, LabelChips, Where } from "./TaskMeta";
-import { IconCalendar, IconCheck, IconRepeat, PriorityIcon, StatusIcon } from "./icons";
+import {
+  IconCalendar,
+  IconCheck,
+  IconFlame,
+  IconRepeat,
+  IconTriage,
+  PriorityIcon,
+  StatusIcon,
+} from "./icons";
 
 interface Props {
   task: Task;
@@ -15,8 +22,8 @@ interface Props {
   hideWhere?: boolean;
   /** Hide the due chip (inside a day group where the date is implied). */
   hideDue?: boolean;
-  /** The item's type, when it is not a plain task: marks the row with the type. */
-  type?: ItemType;
+  /** An action at the end of the row, such as Triaged in the Triage queue. */
+  trailing?: React.ReactNode;
   /** Narrow places (a phone, agent replies): drop the key, labels, and counts. */
   compact?: boolean;
   /** An agent changed this item and you have not opened it since. */
@@ -35,7 +42,7 @@ export function TaskRow({
   lookups,
   hideWhere,
   hideDue,
-  type,
+  trailing,
   compact,
   agentMark,
   grip,
@@ -84,7 +91,7 @@ export function TaskRow({
   };
   const onTouchEnd = () => {
     const moved = dxRef.current;
-    if (moved >= SWIPE && type?.actionable !== false) toggle(task.id);
+    if (moved >= SWIPE) toggle(task.id);
     if (moved <= -SWIPE) useUI.getState().openMenu({ kind: "due", taskIds: [task.id] });
     start.current = null;
     setDx(0);
@@ -146,31 +153,22 @@ export function TaskRow({
             <PriorityIcon priority={task.priority} />
           </span>
         )}
-        {type && !type.actionable ? (
-          <span
-            className="flex w-[18px] justify-center desk:w-[14px]"
-            style={{ color: type.color }}
-          >
-            <TypeGlyph icon={typeIcon(type)} size={15} />
+        <button
+          type="button"
+          aria-label={closed ? `Reopen ${task.title}` : `Complete ${task.title}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            toggle(task.id);
+          }}
+          className="-m-1.5 rounded-full p-1.5 hover:bg-line/60"
+        >
+          <span className="block desk:hidden">
+            <StatusIcon status={task.status} size={18} />
           </span>
-        ) : (
-          <button
-            type="button"
-            aria-label={closed ? `Reopen ${task.title}` : `Complete ${task.title}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              toggle(task.id);
-            }}
-            className="-m-1.5 rounded-full p-1.5 hover:bg-line/60"
-          >
-            <span className="block desk:hidden">
-              <StatusIcon status={task.status} size={18} />
-            </span>
-            <span className="hidden desk:block">
-              <StatusIcon status={task.status} />
-            </span>
-          </button>
-        )}
+          <span className="hidden desk:block">
+            <StatusIcon status={task.status} />
+          </span>
+        </button>
         <span
           className={`min-w-0 flex-1 truncate text-body desk:text-ui ${
             closed ? "text-ink3 line-through decoration-ink3/50" : "text-ink"
@@ -185,7 +183,24 @@ export function TaskRow({
               <LabelChips ids={task.label_ids} lookups={lookups} />
             </span>
           )}
-          {type && !isBuiltin(type) && <TypeMark type={type} label={!compact} />}
+          {task.habit && (
+            <span
+              className="inline-flex items-center gap-1 whitespace-nowrap text-meta text-teal"
+              title={compact ? "Habit" : undefined}
+            >
+              <IconFlame size={12} />
+              {!compact && "habit"}
+            </span>
+          )}
+          {task.needs_triage && !trailing && (
+            <span
+              className="inline-flex items-center gap-1 whitespace-nowrap text-meta text-ink3"
+              title="Needs triage"
+            >
+              <IconTriage size={12} />
+              {!compact && "triage"}
+            </span>
+          )}
           {!hideWhere && (
             <span className="hidden desk:inline-flex">
               <Where task={task} lookups={lookups} />
@@ -219,6 +234,7 @@ export function TaskRow({
               className="caret text-[14px]"
             />
           )}
+          {trailing}
         </span>
       </div>
     </div>

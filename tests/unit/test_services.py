@@ -102,34 +102,6 @@ async def test_progress_ignores_repeating_and_canceled(svc):
     assert (p.done, p.total) == (1, 2)
 
 
-async def test_notes_have_no_schedule_and_a_task_becoming_a_note_drops_it(svc):
-    with pytest.raises(ValidationError):
-        await svc.create(Task(title="Idea", kind="note", due_date=date(2026, 12, 1)))
-    with pytest.raises(ValidationError):
-        await svc.create(Task(title="Idea", kind="ideas"))
-    with pytest.raises(ValidationError):
-        await svc.create(Task(title="Idea", kind="note", duration_minutes=30))
-    t = await svc.create(
-        Task(
-            title="Try zettelkasten",
-            priority=2,
-            due_date=date(2026, 12, 1),
-            duration_minutes=45,
-            recurrence=DAILY,
-        )
-    )
-    note = await svc.update(t.id, {"kind": "note"})
-    assert (note.kind, note.due_date, note.duration_minutes, note.recurrence, note.priority) == (
-        "note",
-        None,
-        None,
-        None,
-        0,
-    )
-    with pytest.raises(ValidationError):
-        await svc.update(t.id, {"priority": 1})
-
-
 async def test_a_duration_is_one_minute_to_a_day_and_survives_completing_a_run(svc):
     for bad in (0, 1441):
         with pytest.raises(ValidationError):
@@ -195,7 +167,7 @@ async def _missed(svc, task_id):
 
 async def test_daily_habit_missed_for_three_days_rolls_to_today(svc):
     t = await svc.create(
-        Task(title="Stretch", kind="habit", due_date=date(2026, 11, 18), recurrence=DAILY)
+        Task(title="Stretch", habit=True, due_date=date(2026, 11, 18), recurrence=DAILY)
     )
     ag = await build_agenda(svc.uow, date(2026, 11, 21), date(2026, 11, 21), date(2026, 11, 23))
     assert ag.overdue == []
@@ -217,9 +189,7 @@ async def test_daily_habit_missed_for_three_days_rolls_to_today(svc):
 
 async def test_fixed_habit_lapses_to_the_next_run_on_or_after_today(svc):
     rec = Recurrence("FREQ=WEEKLY;BYDAY=MO,TH", RecurrenceMode.FIXED, date(2026, 11, 2))
-    t = await svc.create(
-        Task(title="Gym", kind="habit", due_date=date(2026, 11, 16), recurrence=rec)
-    )
+    t = await svc.create(Task(title="Gym", habit=True, due_date=date(2026, 11, 16), recurrence=rec))
     # Missed Mon 16 and Thu 19; Saturday the 21st is not a run, so it moves to Mon 23.
     assert (await svc.get(t.id)).due_date == date(2026, 11, 23)
     assert [m["due"] for m in await _missed(svc, t.id)] == ["2026-11-16", "2026-11-19"]
@@ -227,9 +197,7 @@ async def test_fixed_habit_lapses_to_the_next_run_on_or_after_today(svc):
 
 async def test_after_completion_habit_keeps_its_spacing_when_it_lapses(svc):
     rec = Recurrence("FREQ=DAILY;INTERVAL=3", RecurrenceMode.AFTER_COMPLETION, date(2026, 11, 1))
-    t = await svc.create(
-        Task(title="Run", kind="habit", due_date=date(2026, 11, 15), recurrence=rec)
-    )
+    t = await svc.create(Task(title="Run", habit=True, due_date=date(2026, 11, 15), recurrence=rec))
     assert [x.title for x in await svc.list(TaskFilter(due_after=date(2026, 11, 21)))] == ["Run"]
     assert (await svc.get(t.id)).due_date == date(2026, 11, 21)
     assert [m["due"] for m in await _missed(svc, t.id)] == ["2026-11-15", "2026-11-18"]
@@ -249,7 +217,7 @@ async def test_repeating_task_of_a_type_without_lapse_stays_overdue(svc):
 async def test_many_missed_runs_are_logged_as_one_entry(svc):
     rec = Recurrence("FREQ=DAILY", RecurrenceMode.FIXED, date(2026, 10, 1))
     t = await svc.create(
-        Task(title="Read", kind="habit", due_date=date(2026, 10, 22), recurrence=rec)
+        Task(title="Read", habit=True, due_date=date(2026, 10, 22), recurrence=rec)
     )
     await svc.list(TaskFilter())
     assert await _missed(svc, t.id) == [
@@ -257,17 +225,16 @@ async def test_many_missed_runs_are_logged_as_one_entry(svc):
     ]
 
 
-async def test_turning_lapse_on_for_a_type_lapses_its_items(svc):
+async def test_making_a_repeating_task_a_habit_lapses_it(svc):
     t = await svc.create(Task(title="Floss", due_date=date(2026, 11, 20), recurrence=DAILY))
-    task_type = await svc.uow.item_types.get_by_key("task")
-    task_type.lapse_missed = True
-    await svc.uow.item_types.update(task_type)
+    assert (await svc.get(t.id)).due_date == date(2026, 11, 20)  # overdue, not a habit
+    await svc.update(t.id, {"habit": True})
     assert (await svc.get(t.id)).due_date == date(2026, 11, 21)
 
 
 async def test_streak_breaks_on_a_missed_run_but_not_on_today(svc, clock):
     t = await svc.create(
-        Task(title="Stretch", kind="habit", due_date=date(2026, 11, 21), recurrence=DAILY)
+        Task(title="Stretch", habit=True, due_date=date(2026, 11, 21), recurrence=DAILY)
     )
     await svc.complete(t.id)  # Sat 21
     clock.advance(days=1)
@@ -284,29 +251,6 @@ async def test_streak_breaks_on_a_missed_run_but_not_on_today(svc, clock):
         clock.advance(days=1)
         await svc.complete(t.id)
     assert await svc.streak(await svc.get(t.id)) == (3, 3)
-
-
-# --- notes: tasks made from a note ----------------------------------------------------
-
-
-async def test_task_made_from_a_note_links_both_ways(svc):
-    note = await svc.create(Task(title="Stoic ideas", kind="note"))
-    task = await svc.create(Task(title="Read Seneca", source_note_id=note.id))
-    assert task.source_note_id == note.id
-    kinds = {a.kind: a.data for a in await svc.uow.activity.list_for_task(task.id)}
-    assert kinds["made_from_note"] == {"note_id": str(note.id), "key": f"SLT-{note.number}"}
-    kinds = {a.kind: a.data for a in await svc.uow.activity.list_for_task(note.id)}
-    assert kinds["made_task"] == {"task_id": str(task.id), "key": f"SLT-{task.number}"}
-
-    # In the Trash the note keeps its tasks' links, so restoring it brings them back.
-    await svc.delete(note.id)
-    assert (await svc.get(task.id)).source_note_id == note.id
-    await svc.restore(note.id)
-    assert (await svc.get(note.id)).title == "Stoic ideas"
-    await svc.delete(note.id)
-    await svc.delete_forever(note.id)
-    kept = await svc.get(task.id)
-    assert kept.title == "Read Seneca" and kept.source_note_id is None
 
 
 async def test_the_trash_keeps_an_item_thirty_days(svc, clock):
@@ -337,14 +281,3 @@ async def test_the_trash_lists_a_parent_once_and_restores_it_before_its_subtask(
     await svc.restore(parent.id)
     assert [t.title for t in await svc.list(TaskFilter(parent_id=parent.id))] == ["Tape edges"]
     assert (await svc.restore(first.id)).parent_id == parent.id
-
-
-async def test_only_a_note_in_this_workspace_can_be_a_source(clock):
-    factory = MemoryUnitOfWorkFactory(clock)
-    mine, other = [await factory().workspaces.add(Workspace(owner_id=new_id())) for _ in "ab"]
-    svc = TaskService(factory(mine.id), clock)
-    theirs = await TaskService(factory(other.id), clock).create(Task(title="Note", kind="note"))
-    actionable = await svc.create(Task(title="A task"))
-    for source in (actionable.id, theirs.id, new_id()):
-        with pytest.raises(ValidationError):
-            await svc.create(Task(title="x", source_note_id=source))

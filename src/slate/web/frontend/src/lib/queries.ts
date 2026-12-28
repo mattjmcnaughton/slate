@@ -7,8 +7,8 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { useUI } from "../stores/ui";
 import { useDesk } from "../stores/desk";
+import { useUI } from "../stores/ui";
 import {
   type Agenda,
   type AgentRun,
@@ -18,8 +18,6 @@ import {
   type AreaIn,
   type BackgroundAgent,
   type BackgroundAgentPatch,
-  type ItemTypeOut,
-  type ItemTypePatch,
   type Label,
   type McpAgent,
   type ModelKeyIn,
@@ -46,7 +44,6 @@ export const qk = {
   areas: ["areas"] as const,
   projects: ["projects"] as const,
   labels: ["labels"] as const,
-  itemTypes: ["item-types"] as const,
   agents: ["agents"] as const,
   modelKey: ["model-key"] as const,
   tasks: (q: TaskQuery) => ["tasks", q] as const,
@@ -110,7 +107,7 @@ export const LISTS = {
   all: { top_level: true, sort: "rank" } satisfies TaskQuery,
   /** All items as a board: open ones and what closed since `since` (the Done column). */
   allBoard: (since: string): TaskQuery => ({ top_level: true, sort: "rank", closed_after: since }),
-  notes: { kind: ["note"], top_level: true, sort: "updated", order: "desc" } satisfies TaskQuery,
+  triage: { needs_triage: true, sort: "created" } satisfies TaskQuery,
   project: (id: string): TaskQuery => ({
     project_id: id,
     top_level: true,
@@ -118,7 +115,6 @@ export const LISTS = {
     sort: "project_rank",
   }),
   area: (id: string): TaskQuery => ({ area_id: id, top_level: true, sort: "rank" }),
-  type: (key: string): TaskQuery => ({ kind: [key], top_level: true, sort: "rank" }),
 };
 
 export const useTasks = (q: TaskQuery, enabled = true) =>
@@ -312,7 +308,14 @@ function invalidateTasks(qc: QueryClient, id?: string) {
 }
 
 /** Fields that decide which lists an item is in, or the counts on projects. */
-const MEMBERSHIP = ["status", "project_id", "area_id", "parent_id", "kind", "assignee"] as const;
+const MEMBERSHIP = [
+  "status",
+  "project_id",
+  "area_id",
+  "parent_id",
+  "needs_triage",
+  "assignee",
+] as const;
 /** Fields that decide where an item sits in the agenda or a list sorted by due date. */
 const DATES = [
   "due_date",
@@ -329,7 +332,8 @@ const DATES = [
 export function invalidateAfterPatch(qc: QueryClient, id: string, patch: TaskPatch) {
   qc.invalidateQueries({ queryKey: qk.activity(id) });
   const moved = MEMBERSHIP.some((f) => f in patch);
-  const dated = DATES.some((f) => f in patch) || "kind" in patch;
+  // A habit's missed runs lapse on the next read, which can move its date.
+  const dated = DATES.some((f) => f in patch) || "habit" in patch;
   if (moved || dated) {
     qc.invalidateQueries({ queryKey: ["tasks"] });
     qc.invalidateQueries({ queryKey: ["agenda"] });
@@ -356,6 +360,8 @@ const OPTIMISTIC_FIELDS = [
   "due_date",
   "due_time",
   "duration_minutes",
+  "needs_triage",
+  "habit",
 ] as const;
 
 // --- writes -----------------------------------------------------------------------------
@@ -373,7 +379,6 @@ export function usePatchTask() {
         }
         if (patch.project_id) next.area_id = null;
         if (patch.clear_recurrence) next.recurrence = null;
-        if (patch.kind) next.kind = patch.kind;
         return next;
       });
       return { snap };
@@ -626,8 +631,6 @@ export function useCreateTask() {
     onError: errorToast,
     onSettled: (_d, _e, body) => {
       invalidateTasks(qc, body.parent_id ?? undefined);
-      // The note shows the tasks made from it, and its history logs each one.
-      if (body.source_note_id) invalidateTasks(qc, body.source_note_id);
     },
   });
 }
@@ -838,71 +841,6 @@ export function useRenameMcpAgent() {
       qc.invalidateQueries({ queryKey: ["task"] });
     },
   });
-}
-
-// --- item types --------------------------------------------------------------------
-
-export const useItemTypes = () =>
-  useQuery({
-    queryKey: qk.itemTypes,
-    queryFn: api.itemTypes,
-    staleTime: 5 * 60_000,
-    select: (ts: ItemTypeOut[]) => [...ts].sort((a, b) => a.position - b.position),
-  });
-
-/** Item types by key, for rows that mark their type. */
-export function useTypeOf(): (task: Pick<Task, "kind">) => ItemTypeOut | undefined {
-  const types = useItemTypes().data;
-  return useMemo(() => {
-    const byKey = new Map((types ?? []).map((t) => [t.key, t]));
-    return (task) => byKey.get(task.kind ?? "task");
-  }, [types]);
-}
-
-export function useItemTypeMutations() {
-  const qc = useQueryClient();
-  const put = (t: ItemTypeOut) =>
-    qc.setQueryData<ItemTypeOut[]>(qk.itemTypes, (old) => {
-      const rest = (old ?? []).filter((x) => x.key !== t.key);
-      return [...rest, t];
-    });
-  return {
-    create: useMutation({
-      mutationFn: api.createItemType,
-      onError: errorToast,
-      onSuccess: put,
-    }),
-    patch: useMutation({
-      mutationFn: ({ key, body }: { key: string; body: ItemTypePatch }) =>
-        api.patchItemType(key, body),
-      onMutate: async ({ key, body }) => {
-        await qc.cancelQueries({ queryKey: qk.itemTypes });
-        const prev = qc.getQueryData<ItemTypeOut[]>(qk.itemTypes);
-        qc.setQueryData<ItemTypeOut[]>(qk.itemTypes, (old) =>
-          old?.map((t) => (t.key === key ? { ...t, ...body } : t)),
-        );
-        return { prev };
-      },
-      onError: (err, _v, ctx) => {
-        qc.setQueryData(qk.itemTypes, ctx?.prev);
-        errorToast(err);
-      },
-      onSuccess: put,
-    }),
-    remove: useMutation({
-      mutationFn: (key: string) => api.deleteItemType(key),
-      onMutate: async (key) => {
-        await qc.cancelQueries({ queryKey: qk.itemTypes });
-        const prev = qc.getQueryData<ItemTypeOut[]>(qk.itemTypes);
-        qc.setQueryData<ItemTypeOut[]>(qk.itemTypes, (old) => old?.filter((t) => t.key !== key));
-        return { prev };
-      },
-      onError: (err, _v, ctx) => {
-        qc.setQueryData(qk.itemTypes, ctx?.prev);
-        errorToast(err);
-      },
-    }),
-  };
 }
 
 // --- assistant ---------------------------------------------------------------------

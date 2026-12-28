@@ -153,7 +153,7 @@ async def test_a_habit_reminds_daily_even_when_nobody_opens_slate():
     sender = RecordingSender()
     c, container, clock, _ = _app(sender)
     _subscribe(c)
-    _add(c, "Stretch", kind="habit", due_string="every day at 3pm")
+    _add(c, "Stretch", habit=True, due_string="every day at 3pm")
     runner = ReminderRunner(container)
     await runner.refresh_all()
     for day in range(3):  # three days with no reads at all

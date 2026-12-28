@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 import slate.models
-from slate.domain import default_item_types, new_id
+from slate.domain import new_id
 
 revision: str = "0007_item_types"
 down_revision: str | None = "0006_drop_import_source"
@@ -21,6 +21,29 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 TS = slate.models.UTCDateTime(timezone=True)
+
+# The types every workspace started with, written out so this migration stays fixed.
+DEFAULTS = [
+    {
+        "key": "task",
+        "name": "Task",
+        "description": "Something to do: it can be finished, and may have a due date or repeat.",
+        "color": "#2f6fde",
+        "actionable": True,
+        "position": 0,
+    },
+    {
+        "key": "note",
+        "name": "Note",
+        "description": (
+            "An idea, practice, reference, or thought worth keeping that is not "
+            "something to do yet."
+        ),
+        "color": "#b7791f",
+        "actionable": False,
+        "position": 1,
+    },
+]
 
 
 def upgrade() -> None:
@@ -54,17 +77,12 @@ def upgrade() -> None:
             {
                 "id": new_id(),
                 "workspace_id": ws_id,
-                "key": t.key,
-                "name": t.name,
-                "description": t.description,
-                "color": t.color,
-                "actionable": t.actionable,
-                "position": t.position,
+                **t,
                 "created_at": created_at,
                 "updated_at": created_at,
             }
             for ws_id, created_at in workspaces
-            for t in default_item_types()
+            for t in DEFAULTS
         ],
     )
 

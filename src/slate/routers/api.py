@@ -13,10 +13,8 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from slate.deps import BrowserUserDep, ContainerDep, ServiceDep, UserDep
 from slate.domain import (
-    DEFAULT_KIND,
     ApiKeyKind,
     Area,
-    ItemType,
     Label,
     Project,
     Task,
@@ -45,9 +43,6 @@ from slate.dtos import (
     CompleteOut,
     FinishedOut,
     GhostOut,
-    ItemTypeIn,
-    ItemTypeOut,
-    ItemTypePatch,
     LabelIn,
     LabelOut,
     LabelPatch,
@@ -63,7 +58,6 @@ from slate.dtos import (
     SettingsPatch,
     StreakOut,
     TaskIn,
-    TaskLinkOut,
     TaskOut,
     TaskPatch,
     TaskRankIn,
@@ -120,21 +114,16 @@ def _assignee_changes(a: AssigneeIn | None) -> dict[str, Any]:
     }
 
 
-def _link(t: Task) -> TaskLinkOut:
-    return TaskLinkOut(id=t.id, key=task_key(t.number or 0), title=t.title, status=t.status)
-
-
 async def present_tasks(
     svc: TaskService, tasks: list[Task], *, detail: bool = False
 ) -> list[TaskOut]:
-    """Tasks as the API shows them; ``detail`` adds note links and the streak."""
+    """Tasks as the API shows them; ``detail`` adds the streak."""
     ids = [t.id for t in tasks]
     assignees = await _assignees(svc, tasks)
     comments = await svc.uow.comments.count_by_task(ids)
     children = await svc.uow.tasks.list(TaskFilter(include_closed=True, has_due=None))
     subs: dict[UUID, list[Task]] = {}
     numbers = {c.id: c.number or 0 for c in children}
-    by_id = {c.id: c for c in children}
     for c in children:
         if c.parent_id is not None:
             subs.setdefault(c.parent_id, []).append(c)
@@ -143,16 +132,11 @@ async def present_tasks(
         kids = subs.get(t.id, [])
         extra: dict[str, Any] = {}
         if detail:
-            note = by_id.get(t.source_note_id) if t.source_note_id else None
             streak = await svc.streak(t)
             extra = {
-                "source_note": _link(note) if note else None,
-                "tasks_from_note": [_link(c) for c in children if c.source_note_id == t.id],
                 "streak": StreakOut(current=streak[0], best=streak[1]) if streak else None,
             }
         fields = {k: v for k, v in asdict(t).items() if k != "recurrence"}
-        if t.source_note_id not in by_id:
-            fields["source_note_id"] = None  # the note is in the Trash; restoring it relinks
         out.append(
             TaskOut(
                 **fields,
@@ -504,67 +488,6 @@ async def delete_label(label_id: UUID, svc: ServiceDep) -> Response:
     return Response(status_code=204)
 
 
-# --- item types ---------------------------------------------------------------------------
-
-
-@router.get("/item-types", response_model=list[ItemTypeOut], tags=["item types"])
-async def list_item_types(svc: ServiceDep) -> list[ItemType]:
-    return await svc.uow.item_types.list()
-
-
-@router.post(
-    "/item-types",
-    response_model=ItemTypeOut,
-    tags=["item types"],
-    responses={409: {"description": "A type with this key exists"}},
-)
-async def create_item_type(body: ItemTypeIn, svc: ServiceDep) -> ItemType:
-    if await svc.uow.item_types.get_by_key(body.key) is not None:
-        raise HTTPException(409, f"type {body.key} already exists")
-    return await svc.uow.item_types.add(ItemType(**body.model_dump()))
-
-
-async def _item_type(svc: TaskService, key: str) -> ItemType:
-    item_type = await svc.uow.item_types.get_by_key(key)
-    if item_type is None:
-        raise HTTPException(404, "item type not found")
-    return item_type
-
-
-@router.patch(
-    "/item-types/{key}",
-    response_model=ItemTypeOut,
-    tags=["item types"],
-    responses={404: {"description": "Not found in your workspace"}},
-)
-async def patch_item_type(key: str, body: ItemTypePatch, svc: ServiceDep) -> ItemType:
-    item_type = await _item_type(svc, key)
-    for k in body.model_fields_set:
-        if getattr(body, k) is not None:
-            setattr(item_type, k, getattr(body, k))
-    return await svc.uow.item_types.update(item_type)
-
-
-@router.delete(
-    "/item-types/{key}",
-    status_code=204,
-    tags=["item types"],
-    responses={
-        404: {"description": "Not found in your workspace"},
-        409: {"description": "The default type, or a type items still use"},
-    },
-)
-async def delete_item_type(key: str, svc: ServiceDep) -> Response:
-    item_type = await _item_type(svc, key)
-    if key == DEFAULT_KIND:
-        raise HTTPException(409, "the task type cannot be deleted")
-    try:
-        await svc.uow.item_types.delete(item_type.id)
-    except ValueError as e:
-        raise HTTPException(409, f"{item_type.name} is still used; move those items first") from e
-    return Response(status_code=204)
-
-
 # --- tasks --------------------------------------------------------------------------------
 
 
@@ -579,7 +502,8 @@ async def list_tasks(
     status: Annotated[list[TaskStatus] | None, Query()] = None,
     priority: Annotated[list[int] | None, Query()] = None,
     label_id: UUID | None = None,
-    kind: Annotated[list[str] | None, Query(description="Item type keys")] = None,
+    needs_triage: Annotated[bool | None, Query(description="Only the Triage queue")] = None,
+    habit: bool | None = None,
     due_before: date | None = None,
     due_after: date | None = None,
     has_due: bool | None = None,
@@ -612,7 +536,8 @@ async def list_tasks(
         statuses=tuple(status or ()),
         priorities=tuple(priority or ()),
         label_id=label_id,
-        kinds=tuple(kind or ()),
+        needs_triage=needs_triage,
+        habit=habit,
         due_before=due_before,
         due_after=due_after,
         has_due=has_due,
@@ -688,6 +613,7 @@ async def quick_add(body: QuickAddIn, svc: ServiceDep) -> TaskOut:
     task = Task(
         title=title,
         description=description,
+        needs_triage=body.needs_triage,
         status=TaskStatus(r.status) if r.status else TaskStatus.TODO,
         priority=r.priority or 0,
         project_id=project_id,

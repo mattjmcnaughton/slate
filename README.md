@@ -103,7 +103,7 @@ docker run -p 8000:8000 slate
 
 ## Frontend
 
-The React frontend lives in `src/slate/web/frontend/`. Run `just storybook` there to browse every screen, overlay, and component in light and dark themes, including empty and loading states. Storybook runs against an in-browser mock API, so it needs no backend. Its Foundations stories show the design tokens (color, type, spacing, motion), and its Revamp stories show the whole app on mock data: the lists with Slate's column beside them (docked, full window, closed, and the phone sheet), earlier conversations, item types, and the review queue.
+The React frontend lives in `src/slate/web/frontend/`. Run `just storybook` there to browse every screen, overlay, and component in light and dark themes, including empty and loading states. Storybook runs against an in-browser mock API, so it needs no backend. Its Foundations stories show the design tokens (color, type, spacing, motion), and its Revamp stories show the whole app on mock data: the lists with Slate's column beside them (docked, full window, closed, and the phone sheet), earlier conversations, the Triage queue, and the review queue.
 
 ## Architecture
 

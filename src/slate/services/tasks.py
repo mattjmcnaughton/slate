@@ -18,7 +18,6 @@ from slate.domain import (
     Task,
     TaskFilter,
     TaskStatus,
-    task_key,
 )
 from slate.rank import key_between
 from slate.repositories.base import NotFoundError
@@ -84,7 +83,7 @@ MISSED_LOG_LIMIT = 7
 
 
 async def lapse_missed(uow: UnitOfWork, today: date) -> None:
-    """Roll open repeating items of lapse types (habits) that are past due to today.
+    """Roll open repeating habits that are past due to today.
 
     Each run missed before today is logged as ``missed_run`` and the item moves to
     its first run on or after today, so habits are never overdue. Runs lazily
@@ -92,11 +91,8 @@ async def lapse_missed(uow: UnitOfWork, today: date) -> None:
     overview), in the caller's unit of work. Idempotent: afterwards no such item
     is due before today, so the next call finds nothing and does one cheap query.
     """
-    kinds = tuple(t.key for t in await uow.item_types.list() if t.lapse_missed)
-    if not kinds:
-        return
     stale = await uow.tasks.list(
-        TaskFilter(kinds=kinds, recurring=True, due_before=today - timedelta(days=1))
+        TaskFilter(habit=True, recurring=True, due_before=today - timedelta(days=1))
     )
     for task in stale:
         await _lapse(uow, task, today)
@@ -157,7 +153,8 @@ def streak_of(activity: list[Activity]) -> tuple[int, int]:
 TRACKED = (
     "title",
     "description",
-    "kind",
+    "needs_triage",
+    "habit",
     "status",
     "priority",
     "project_id",
@@ -231,10 +228,8 @@ class TaskService:
             raise NotFoundError(f"task {ref}")
         if task.recurrence is not None and task.due_date is not None and not task.is_closed:
             today = await self.today()
-            if task.due_date < today:
-                item_type = await self.uow.item_types.get_by_key(task.kind)
-                if item_type is not None and item_type.lapse_missed:
-                    task = await _lapse(self.uow, task, today)
+            if task.due_date < today and task.habit:
+                task = await _lapse(self.uow, task, today)
         return task
 
     async def list(self, f: TaskFilter) -> builtins.list[Task]:
@@ -245,11 +240,8 @@ class TaskService:
         await lapse_missed(self.uow, await self.today())
 
     async def streak(self, task: Task) -> tuple[int, int] | None:
-        """(current, best) for a repeating item of a lapse type; None for others."""
-        if task.recurrence is None:
-            return None
-        item_type = await self.uow.item_types.get_by_key(task.kind)
-        if item_type is None or not item_type.lapse_missed:
+        """(current, best) for a repeating habit; None for others."""
+        if task.recurrence is None or not task.habit:
             return None
         return streak_of(await self.uow.activity.list_for_task(task.id))
 
@@ -261,15 +253,6 @@ class TaskService:
         if t.priority not in (0, 1, 2, 3, 4):
             raise ValidationError("Priority must be 0-4")
         await self._validate_assignee(t)
-        item_type = await self.uow.item_types.get_by_key(t.kind)
-        if item_type is None:
-            raise ValidationError(f"Unknown type {t.kind}")
-        if not item_type.actionable and (
-            t.due_date or t.due_time or t.duration_minutes or t.recurrence or t.priority
-        ):
-            raise ValidationError(
-                f"A {item_type.name.lower()} has no due date, duration, repeat, or priority"
-            )
         if t.duration_minutes is not None and not 1 <= t.duration_minutes <= MAX_DURATION:
             raise ValidationError("Duration must be 1 to 1440 minutes")
         if t.project_id is not None:
@@ -320,32 +303,13 @@ class TaskService:
             if task.due_time is None:
                 task.due_time = task.recurrence.time
         await self._validate(task)
-        note = await self.source_note(task.source_note_id)
         if task.status in CLOSED_STATUSES and task.completed_at is None:
             task.completed_at = self.clock.now()
         created = await self.uow.tasks.add(task)
         await self._log(created.id, "created", at=created.created_at)
         if assignee_ref(created):
             await self._log(created.id, "assigned", {"to": assignee_ref(created)})
-        if note is not None:
-            key, note_key = task_key(created.number or 0), task_key(note.number or 0)
-            await self._log(
-                created.id, "made_from_note", {"note_id": str(note.id), "key": note_key}
-            )
-            await self._log(note.id, "made_task", {"task_id": str(created.id), "key": key})
         return created
-
-    async def source_note(self, note_id: UUID | None) -> Task | None:
-        """The note a new task is made from; only a non-actionable item can be one."""
-        if note_id is None:
-            return None
-        note = await self.uow.tasks.get(note_id)
-        if note is None:
-            raise ValidationError(f"Unknown note {note_id}")
-        item_type = await self.uow.item_types.get_by_key(note.kind)
-        if item_type is None or item_type.actionable:
-            raise ValidationError("A task can only be made from a note")
-        return note
 
     async def update(self, ref: TaskRef, changes: dict[str, Any]) -> Task:
         """Apply ``changes`` (field name -> new value) and log what changed.
@@ -360,19 +324,6 @@ class TaskService:
         after = replace(before, **{"label_ids": list(before.label_ids), **changes})
         if after.project_id != before.project_id:
             after.project_rank = None  # the repository puts it last in the new project
-        if "kind" in changes and after.kind != before.kind:
-            new_type = await self.uow.item_types.get_by_key(after.kind)
-            if new_type is not None and not new_type.actionable:
-                # Becoming a note drops what notes don't have, unless set in this change.
-                for field, empty in (
-                    ("due_date", None),
-                    ("due_time", None),
-                    ("duration_minutes", None),
-                    ("recurrence", None),
-                    ("priority", 0),
-                ):
-                    if field not in changes:
-                        setattr(after, field, empty)
         if "recurrence" in changes and after.recurrence is not None and "due_date" not in changes:
             after.due_date = first_on_or_after(after.recurrence, await self.today())
             after.due_time = after.recurrence.time

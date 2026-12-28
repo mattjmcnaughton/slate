@@ -128,7 +128,7 @@ def fake_model(monkeypatch):
 def test_triage_files_inbox_items_by_how_i_work_and_undo_reverts(fake_model):
     c = _app()
     assert save_key(c).status_code == 200
-    c.patch("/api/agent/settings", json={"instructions": "Ideas are notes."})
+    c.patch("/api/agent/settings", json={"instructions": "Kitchen ideas are low priority."})
     home = c.post("/api/areas", json={"name": "Home", "description": "House and yard"}).json()
     project = c.post(
         "/api/projects", json={"name": "Kitchen", "area_id": home["id"], "description": "Remodel"}
@@ -137,7 +137,7 @@ def test_triage_files_inbox_items_by_how_i_work_and_undo_reverts(fake_model):
     chore = _add(c, "Order tiles", priority=4)
     calls = fake_model(
         lambda: [
-            Suggestion(ref=idea["key"], kind="note", reason="Your rules say ideas are notes."),
+            Suggestion(ref=idea["key"], priority=4, reason="Your rules say ideas are low."),
             Suggestion(
                 ref=chore["key"], project_id=project["id"], priority=2, reason="Kitchen work."
             ),
@@ -145,10 +145,10 @@ def test_triage_files_inbox_items_by_how_i_work_and_undo_reverts(fake_model):
     )
     c.patch("/api/agents/triage", json={"mode": "autonomous"})
     assert c.post("/api/agents/triage/run").json() == {"proposed": 0, "applied": 2}
-    assert "Ideas are notes." in calls[0] and "note (not actionable)" in calls[0]
+    assert "Kitchen ideas are low priority." in calls[0]
     assert "- Home: House and yard" in calls[0]
     assert f"- {project['id']} — Kitchen (area Home): Remodel" in calls[0]
-    assert c.get(f"/api/tasks/{idea['id']}").json()["kind"] == "note"
+    assert c.get(f"/api/tasks/{idea['id']}").json()["priority"] == 4
     moved = c.get(f"/api/tasks/{chore['id']}").json()
     assert (moved["project_id"], moved["priority"]) == (project["id"], 2)
     filed = next(p for p in _changes(c, "applied") if p["task_id"] == chore["id"])
@@ -308,7 +308,7 @@ def fake_cleanup(monkeypatch):
     return install
 
 
-def test_cleanup_proposes_a_structured_note_and_asks_again_only_after_an_edit(fake_cleanup):
+def test_cleanup_proposes_a_structured_rewrite_and_asks_again_only_after_an_edit(fake_cleanup):
     c, clock = _app_with_clock()
     cleanup = next(a for a in c.get("/api/agents").json() if a["key"] == "cleanup")
     assert (cleanup["mode"], cleanup["trigger"]) == ("propose", "save")
@@ -317,7 +317,7 @@ def test_cleanup_proposes_a_structured_note_and_asks_again_only_after_an_edit(fa
     calls = fake_cleanup(
         lambda: [
             background.Rewrite(
-                ref=dump["key"], title="Garden redo", body=NOTE, kind="note", reason="A brain dump."
+                ref=dump["key"], title="Garden redo", body=NOTE, reason="A brain dump."
             ),
         ]
     )
@@ -326,17 +326,15 @@ def test_cleanup_proposes_a_structured_note_and_asks_again_only_after_an_edit(fa
     assert c.post("/api/agents/cleanup/run").json() == {"proposed": 1, "applied": 0}
     # Short items are not free text worth a model call.
     assert dump["key"] in calls[0] and BRAIN_DUMP in calls[0] and short["key"] not in calls[0]
-    assert "note (not actionable)" in calls[0]
     [p] = _changes(c, "pending")
     assert (p["origin"], p["reason"]) == ("cleanup", "A brain dump.")
     assert {ch["field"]: (ch["from"], ch["to"]) for ch in p["changes"]} == {
         "title": ("garden", "Garden redo"),
         "description": (BRAIN_DUMP, NOTE),
-        "kind": ("Task", "Note"),
     }
     c.post(f"/api/pending-changes/{p['id']}/apply", json={})
     item = c.get(f"/api/tasks/{dump['id']}").json()
-    assert (item["title"], item["description"], item["kind"]) == ("Garden redo", NOTE, "note")
+    assert (item["title"], item["description"]) == ("Garden redo", NOTE)
 
     # Already handled: no model call until the owner saves the item again.
     assert c.post("/api/agents/cleanup/run").json() == {"proposed": 0, "applied": 0}
@@ -359,7 +357,7 @@ def test_autonomous_cleanup_rewrites_and_undo_restores_the_words(fake_cleanup):
     [p] = _changes(c, "applied")
     c.post(f"/api/pending-changes/{p['id']}/undo")
     back = c.get(f"/api/tasks/{dump['id']}").json()
-    assert (back["title"], back["description"], back["kind"]) == ("garden", BRAIN_DUMP, "task")
+    assert (back["title"], back["description"]) == ("garden", BRAIN_DUMP)
 
 
 def test_next_run_counts_local_hours_across_a_clock_change():

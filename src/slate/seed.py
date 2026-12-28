@@ -172,7 +172,10 @@ async def seed_demo(svc: TaskService) -> None:
         title="Water the ferns", area_id=home.id, recurrence=await _rule(svc, "every! 3 days")
     )
     await add(
-        title="Stretch", area_id=health.id, recurrence=await _rule(svc, "every day", time(7, 0))
+        title="Stretch",
+        area_id=health.id,
+        habit=True,
+        recurrence=await _rule(svc, "every day", time(7, 0)),
     )
     await add(
         title="Weekly review",
@@ -180,6 +183,15 @@ async def seed_demo(svc: TaskService) -> None:
         priority=3,
         comments=["Check Upcoming, then each active project's board."],
     )
+
+    # Raw captures waiting in Triage to become tasks.
+    await add(
+        title="podcast idea",
+        needs_triage=True,
+        description="Small renovations, one room per episode? Or a newsletter. Priya would listen.",
+    )
+    await add(title="Grout color: warm gray?", project_id=kitchen.id, needs_triage=True)
+    await add(title="Books people keep recommending", needs_triage=True)
 
     # Kitchen refresh.
     tiles = await add(

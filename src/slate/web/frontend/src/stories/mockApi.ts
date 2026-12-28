@@ -12,11 +12,10 @@ import type {
   Area,
   BackgroundAgent,
   CalendarAccount,
-  ConversationSummary,
   Comment,
+  ConversationSummary,
   ExternalEvent,
   FieldChange,
-  ItemTypeOut,
   Label,
   McpAgent,
   ModelKeyView,
@@ -25,7 +24,6 @@ import type {
   Project,
   Recurrence,
   Task,
-  TaskLink,
   TaskStatus,
   Token,
 } from "../lib/api";
@@ -48,7 +46,6 @@ interface Db {
   conversation: AgentMessage[];
   /** Conversations in the list, the open one included once it has messages. */
   chats: (ConversationSummary & { messages: AgentMessage[] })[];
-  itemTypes: ItemTypeOut[];
   agents: BackgroundAgent[];
   mcpAgents: McpAgent[];
   apiKeys: ApiKey[];
@@ -96,7 +93,8 @@ function task(id: number, title: string, extra: Partial<Task> = {}): Task {
     key: `SLT-${id}`,
     title,
     description: "",
-    kind: "task",
+    needs_triage: false,
+    habit: false,
     status: "todo",
     priority: 0,
     project_id: null,
@@ -114,7 +112,6 @@ function task(id: number, title: string, extra: Partial<Task> = {}): Task {
     comment_count: 0,
     subtask_count: 0,
     open_subtask_count: 0,
-    source_note_id: null,
     created_at: ago(24 * 5 + id),
     updated_at: ago(id),
     ...extra,
@@ -142,8 +139,9 @@ const NOTES = [
   "- The Power Broker (Sam)\n- A Pattern Language (Priya, twice)\n- Piranesi",
 ];
 
-function note(id: number, title: string, description: string, extra: Partial<Task> = {}): Task {
-  return task(id, title, { kind: "note", description, ...extra });
+/** A raw capture waiting in Triage to become a task. */
+function capture(id: number, title: string, description: string, extra: Partial<Task> = {}): Task {
+  return task(id, title, { needs_triage: true, description, ...extra });
 }
 
 function project(id: number, name: string, area: number, extra: Partial<Project>): Project {
@@ -194,14 +192,14 @@ function demo(): Db {
       recurrence: rec("FREQ=WEEKLY;BYDAY=TU", "every tue"),
     }),
     task(7, "Water the ferns", {
-      kind: "habit",
+      habit: true,
       area_id: aid(1),
       due_date: d(1),
       duration_minutes: 10,
       recurrence: rec("FREQ=DAILY;INTERVAL=3", "every! 3 days"),
     }),
     task(8, "Stretch", {
-      kind: "habit",
+      habit: true,
       area_id: aid(2),
       due_date: d(0),
       due_time: "07:00:00",
@@ -266,13 +264,11 @@ function demo(): Db {
     task(19, "Register for the race", { project_id: pid(2), priority: 1, due_date: d(5) }),
     task(20, "Find a training plan", { project_id: pid(2), status: "in_progress" }),
     task(21, "Long run", {
-      kind: "practice",
       project_id: pid(2),
       due_date: nextWeekday(0),
       recurrence: rec("FREQ=WEEKLY;BYDAY=SU", "every sun"),
     }),
     task(22, "Easy run", {
-      kind: "practice",
       project_id: pid(2),
       due_date: nextWeekday(2),
       recurrence: rec("FREQ=WEEKLY;BYDAY=TU", "every tue"),
@@ -290,13 +286,11 @@ function demo(): Db {
       assignee: matt,
     }),
     task(25, "Headcount request", { project_id: pid(3), priority: 2, due_date: d(4) }),
-    // Made from the note "Offsite ideas" (SLT-46).
-    task(26, "Offsite agenda", { project_id: pid(3), due_date: d(8), source_note_id: tid(46) }),
+    task(26, "Offsite agenda", { project_id: pid(3), due_date: d(8) }),
     task(27, "Collect team input", {
       project_id: pid(3),
       status: "done",
       completed_at: ago(26),
-      source_note_id: tid(46),
     }),
     task(28, "1:1 with Priya", {
       project_id: pid(3),
@@ -355,7 +349,7 @@ function demo(): Db {
     task(50, "Order compost for the raised beds", { created_at: ago(30 * 24) }),
     task(51, "podcast idea", { created_at: ago(2.5), description: PODCAST_DUMP }),
     task(40, "Piano: scales, then Clair de lune", {
-      kind: "practice",
+      habit: true,
       area_id: aid(2),
       due_date: d(0),
       due_time: "20:00:00",
@@ -377,15 +371,15 @@ function demo(): Db {
     }),
     // Filed by Triage on its own (see the review queue's activity).
     task(41, "Pick up dry cleaning", { area_id: aid(1), label_ids: [lid(1)], created_at: ago(1) }),
-    // Notes: items with no status or date. Their body is the description.
-    note(45, "Grout: warm gray", NOTES[0], { project_id: pid(1), updated_at: ago(1.2) }),
-    note(46, "Offsite ideas", NOTES[1], { project_id: pid(3), updated_at: ago(20) }),
-    note(47, "What the plumber said", NOTES[2], { project_id: pid(1), updated_at: ago(50) }),
-    note(48, "Half marathon: how the long runs felt", NOTES[3], {
+    // Raw captures waiting in Triage. Their body is the description.
+    capture(45, "Grout: warm gray", NOTES[0], { project_id: pid(1), updated_at: ago(1.2) }),
+    capture(46, "Offsite ideas", NOTES[1], { project_id: pid(3), updated_at: ago(20) }),
+    capture(47, "What the plumber said", NOTES[2], { project_id: pid(1), updated_at: ago(50) }),
+    capture(48, "Half marathon: how the long runs felt", NOTES[3], {
       project_id: pid(2),
       updated_at: ago(70),
     }),
-    note(49, "Books people keep recommending", NOTES[4], { updated_at: ago(140) }),
+    capture(49, "Books people keep recommending", NOTES[4], { updated_at: ago(140) }),
   ];
   const comments: Comment[] = [
     [9, "Check Upcoming, then each active project's board.", 30],
@@ -475,13 +469,6 @@ function demo(): Db {
       data: { due: d(-n), next: d(-n + 1) },
       created_at: ago(24 * n - 1),
     })),
-    ...[26, 27].map((n) => ({
-      id: oid(104 + n),
-      task_id: tid(n),
-      kind: "made_from_note",
-      data: { note_id: tid(46), key: "SLT-46" },
-      created_at: ago(24 * 5 + n),
-    })),
   );
   return {
     areas: [
@@ -528,13 +515,12 @@ function demo(): Db {
     tasks,
     trash: [
       task(61, "Replace cabinet handles", { project_id: pid(1), deleted_at: ago(2) }),
-      task(62, "Ideas for the garden path", { kind: "note", deleted_at: ago(24 * 6) }),
+      task(62, "Ideas for the garden path", { needs_triage: true, deleted_at: ago(24 * 6) }),
       task(63, "Renew the parking permit", { deleted_at: ago(24 * 29 + 3) }),
     ],
     comments,
     activity,
     ...assistantData(),
-    itemTypes: ITEM_TYPES.map((t) => ({ ...t })),
     agents: AGENTS.map((a) => ({ ...a })),
     mcpAgents: MCP_AGENTS(),
     seq: 1000,
@@ -769,13 +755,13 @@ function assistantData() {
         "The offsite agenda lives in Q1 planning and is due next week, so this needs an answer this week. Your rules batch calls on weekday afternoons.",
     }),
     bg(13, "triage", {
-      summary: "Make “Look into a standing desk” a note",
+      summary: "Send “Look into a standing desk” to Triage",
       task_id: tid(3),
-      input: { ref: "SLT-3", kind: "note" },
-      changes: [fc("Type", "task", "note")],
+      input: { tasks: [{ ref: "SLT-3", needs_triage: true }] },
+      changes: [fc("Triage", null, "Needs triage")],
       undoable: false,
       reason:
-        "“Look into” has no end, and your rules say things you only need to remember are notes. I kept the $500 budget in the note.",
+        "“Look into” has no end yet, and your rules say half-formed ideas wait in Triage until they are a clear task.",
     }),
     bg(14, "triage", {
       status: "applied",
@@ -810,11 +796,10 @@ function assistantData() {
     bg(18, "cleanup", {
       summary: "Clean up SLT-51: Podcast about small renovations",
       task_id: tid(51),
-      input: { tasks: [{ ref: "SLT-51", kind: "note" }] },
+      input: { tasks: [{ ref: "SLT-51", title: "Podcast about small renovations" }] },
       changes: [
         fc("title", "podcast idea", "Podcast about small renovations"),
         fc("description", PODCAST_DUMP, PODCAST_NOTE),
-        fc("kind", "Task", "Note"),
       ],
       undoable: false,
       reason: "A run-on brain dump with three separate ideas and an open question.",
@@ -875,7 +860,6 @@ const emptyDb = (): Db => ({
   chats: [],
   apiKeys: [],
   mcpAgents: [],
-  itemTypes: ITEM_TYPES.slice(0, 2).map((t) => ({ ...t })),
   // A new workspace: every background agent starts off.
   agents: AGENTS.map((a) => ({ ...a, enabled: false, last_run_at: null })),
   seq: 1,
@@ -1021,19 +1005,14 @@ function projectsWithProgress(): Project[] {
   });
 }
 
-const link = (t: Task): TaskLink => ({ id: t.id, key: t.key, title: t.title, status: t.status });
-
 function withCounts(t: Task): Task {
   const subs = db.tasks.filter((s) => s.parent_id === t.id);
-  const note = t.source_note_id ? db.tasks.find((x) => x.id === t.source_note_id) : undefined;
-  const lapses = db.itemTypes.find((x) => x.key === t.kind)?.lapse_missed && t.recurrence;
+  const lapses = t.habit && t.recurrence;
   return {
     ...t,
     subtask_count: subs.length,
     open_subtask_count: subs.filter((s) => !closed(s.status)).length,
     comment_count: db.comments.filter((c) => c.task_id === t.id).length,
-    source_note: note ? link(note) : null,
-    tasks_from_note: db.tasks.filter((x) => x.source_note_id === t.id).map(link),
     streak: lapses ? (t.streak ?? { current: 0, best: 0 }) : null,
   };
 }
@@ -1052,9 +1031,12 @@ function listTasks(q: URLSearchParams): Task[] {
   const statuses = q.getAll("status");
   const priorities = q.getAll("priority").map(Number);
   const parent = str("parent_id");
-  const kinds = q.getAll("kind");
+  const flag = (k: string) => (q.has(k) ? q.get(k) === "true" : undefined);
   let list = db.tasks.filter((t) => {
-    if (kinds.length && !kinds.includes(t.kind)) return false;
+    const triage = flag("needs_triage");
+    if (triage !== undefined && t.needs_triage !== triage) return false;
+    const habit = flag("habit");
+    if (habit !== undefined && t.habit !== habit) return false;
     if (str("project_id") !== undefined && t.project_id !== str("project_id")) return false;
     if (str("area_id") !== undefined) {
       const area = t.project_id
@@ -1271,11 +1253,6 @@ function create(fields: Partial<Task> & { title: string }): Task {
   const log = (task_id: string, kind: string, data: Record<string, unknown> = {}) =>
     db.activity.push({ id: oid(++db.seq), task_id, kind, data, created_at: now });
   log(t.id, "created");
-  const note = t.source_note_id ? findTask(t.source_note_id) : undefined;
-  if (note) {
-    log(t.id, "made_from_note", { note_id: note.id, key: note.key });
-    log(note.id, "made_task", { task_id: t.id, key: t.key });
-  }
   return withCounts(t);
 }
 
@@ -1719,33 +1696,6 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
       });
       return change;
     }
-    case "GET item-types":
-      return db.itemTypes;
-    case "POST item-types": {
-      const t = {
-        id: uuid(9, ++db.seq),
-        actionable: true,
-        lapse_missed: false,
-        position: db.itemTypes.length,
-        description: "",
-        color: "#6b7280",
-        ...body,
-      } as ItemTypeOut;
-      if (db.itemTypes.some((x) => x.key === t.key)) throw new Reply(409, { detail: "exists" });
-      db.itemTypes.push(t);
-      return t;
-    }
-    case "PATCH item-types/:ref": {
-      const t = db.itemTypes.find((x) => x.key === ref);
-      if (!t) throw new Reply(404, { detail: "item type not found" });
-      return Object.assign(t, body);
-    }
-    case "DELETE item-types/:ref":
-      if (db.tasks.some((t) => t.kind === ref)) {
-        throw new Reply(409, { detail: "Still used; move those items first" });
-      }
-      db.itemTypes = db.itemTypes.filter((x) => x.key !== ref);
-      return undefined;
     case "GET agents":
       return db.agents;
     case "PATCH agents/:ref": {
@@ -1884,55 +1834,7 @@ export function installMockApi() {
   };
 }
 
-// --- item types and background agents -------------------------------------------------
-
-const typeId = (n: number) => uuid(9, n);
-
-export const ITEM_TYPES: ItemTypeOut[] = [
-  {
-    id: typeId(1),
-    key: "task",
-    name: "Task",
-    description: "Something to do, with an end. Starts with a verb.",
-    color: "#2f6fde",
-    actionable: true,
-    lapse_missed: false,
-    position: 0,
-  },
-  {
-    id: typeId(2),
-    key: "note",
-    name: "Note",
-    description:
-      "Something to remember, not to do: decisions, ideas, things people said. Never has a date.",
-    color: "#b7791f",
-    actionable: false,
-    lapse_missed: false,
-    position: 1,
-  },
-  {
-    id: typeId(3),
-    key: "habit",
-    name: "Habit",
-    description:
-      "Small things I want to do most days, like stretching. Missing one is fine; never mark these overdue.",
-    color: "#1f7880",
-    actionable: true,
-    lapse_missed: true,
-    position: 2,
-  },
-  {
-    id: typeId(4),
-    key: "practice",
-    name: "Practice",
-    description:
-      "Deliberate practice with a session plan, such as piano or long runs. Keep what I worked on in the description.",
-    color: "#7a4bb0",
-    actionable: true,
-    lapse_missed: false,
-    position: 3,
-  },
-];
+// --- background agents -------------------------------------------------------------
 
 export const AGENTS: BackgroundAgent[] = [
   {
@@ -1974,7 +1876,7 @@ export const AGENTS: BackgroundAgent[] = [
   {
     key: "cleanup",
     name: "Clean up",
-    does: "Turns items written as unstructured free text into structured notes: a clear title, a summary, and the points grouped under headings.",
+    does: "Turns items written as unstructured free text into clear tasks: a title that says what to do, a summary, and the points grouped under headings.",
     runs: "Daily at 7 AM",
     enabled: true,
     mode: "propose",
@@ -1989,7 +1891,7 @@ export const howIWork = `## Where things go
 
 - Anything about the house goes to **Home**. Errands get the \`errand\` label.
 - Work items go to the active Work project when one fits, otherwise the Work area.
-- If I only need to remember it, it is a **note**, not a task.
+- Half-formed ideas wait in **Triage** until they are a clear task.
 
 ## Labels
 

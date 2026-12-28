@@ -1,15 +1,13 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useTaskActions } from "../lib/actions";
 import { describeActivity } from "../lib/activity";
-import type { Activity, Comment, Task, TaskLink } from "../lib/api";
+import type { Activity, Comment, Task } from "../lib/api";
 import { addMinutes, formatDue, formatDuration, formatRelative, formatTime } from "../lib/dates";
 import { keyLabels } from "../lib/keys";
 import {
   useActivity,
   useCommentMutations,
   useComments,
-  useCreateTask,
-  useItemTypes,
   useLookups,
   usePatchTask,
   useTask,
@@ -28,11 +26,11 @@ import {
   IconBack,
   IconCalendar,
   IconClose,
+  IconFlame,
   IconInbox,
-  IconNote,
-  IconPlus,
   IconRepeat,
   IconTrash,
+  IconTriage,
   PriorityIcon,
   StatusIcon,
   priorityLabel,
@@ -170,10 +168,17 @@ function DeleteButton({ task }: { task: Task }) {
 
 function DetailBody({ task }: { task: Task }) {
   const toggle = useToggleComplete();
-  const types = useItemTypes().data ?? [];
-  const isNote = types.find((t) => t.key === task.kind)?.actionable === false;
   return (
     <div className="px-5 pt-4 desk:px-6">
+      {task.needs_triage && (
+        <div className="mb-3 flex items-center gap-2.5 rounded-md border border-line bg-hover/60 px-3 py-2">
+          <IconTriage size={14} className="text-ink3" />
+          <span className="min-w-0 flex-1 text-ui text-ink2">
+            Needs triage. Make it a clear task, then mark it triaged.
+          </span>
+          <TriagedButton task={task} />
+        </div>
+      )}
       <div className="flex items-start gap-3">
         <button
           type="button"
@@ -186,13 +191,7 @@ function DetailBody({ task }: { task: Task }) {
         <Title task={task} />
       </div>
       <Properties task={task} />
-      {isNote && (
-        <div className="mt-3">
-          <MakeTaskButton note={task} />
-        </div>
-      )}
       <Description task={task} />
-      {isNote && <TasksFromNote links={task.tasks_from_note ?? []} />}
       {!task.parent_id && <Subtasks task={task} />}
       <Timeline task={task} />
     </div>
@@ -286,45 +285,21 @@ function Properties({ task }: { task: Task }) {
       ? lookups.areas.get(task.area_id)
       : undefined;
   const labels = task.label_ids.map((l) => lookups.labels.get(l)).filter((l) => l !== undefined);
-  const types = useItemTypes().data ?? [];
-  // Notes and other non-actionable types have no status, priority, date, or repeat.
-  const actionable = types.find((t) => t.key === task.kind)?.actionable !== false;
 
   return (
     <div className="mt-4 space-y-0.5 border-y border-line py-2.5">
-      <PropRow label="Type">
-        <select
-          aria-label="Type"
-          value={task.kind}
-          onChange={(e) => patch.mutate({ id: task.id, patch: { kind: e.target.value } })}
-          className="-ml-1.5 h-11 rounded-md bg-transparent px-1.5 text-ui text-ink outline-none hover:bg-hover desk:h-8"
-        >
-          {(types.some((t) => t.key === task.kind)
-            ? types
-            : [...types, { key: task.kind, name: task.kind }]
-          ).map((t) => (
-            <option key={t.key} value={t.key}>
-              {t.name}
-            </option>
-          ))}
-        </select>
+      <PropRow label="Status">
+        <PropButton kind="status" task={task}>
+          <StatusIcon status={task.status} />
+          {statusLabel(task.status)}
+        </PropButton>
       </PropRow>
-      {actionable && (
-        <PropRow label="Status">
-          <PropButton kind="status" task={task}>
-            <StatusIcon status={task.status} />
-            {statusLabel(task.status)}
-          </PropButton>
-        </PropRow>
-      )}
-      {actionable && (
-        <PropRow label="Priority">
-          <PropButton kind="priority" task={task}>
-            <PriorityIcon priority={task.priority} />
-            {task.priority ? priorityLabel(task.priority) : <span className="text-ink3">None</span>}
-          </PropButton>
-        </PropRow>
-      )}
+      <PropRow label="Priority">
+        <PropButton kind="priority" task={task}>
+          <PriorityIcon priority={task.priority} />
+          {task.priority ? priorityLabel(task.priority) : <span className="text-ink3">None</span>}
+        </PropButton>
+      </PropRow>
       <PropRow label="Assignee">
         <PropButton kind="assignee" task={task}>
           {task.assignee ? (
@@ -372,70 +347,69 @@ function Properties({ task }: { task: Task }) {
           )}
         </PropButton>
       </PropRow>
-      {actionable && (
-        <PropRow label="Due">
-          <PropButton kind="due" task={task}>
-            <IconCalendar size={14} className="text-ink3" />
-            {task.due_date && today ? (
-              <>
-                {formatDue(task.due_date, today)}
-                {task.due_time && <span className="text-ink2">{formatTime(task.due_time)}</span>}
-              </>
-            ) : (
-              <span className="text-ink3">No date</span>
-            )}
-          </PropButton>
-        </PropRow>
-      )}
-      {actionable && (
-        <PropRow label="Duration">
-          <select
-            aria-label="Duration"
-            value={task.duration_minutes ?? ""}
-            onChange={(e) =>
-              patch.mutate({
-                id: task.id,
-                patch: { duration_minutes: e.target.value ? Number(e.target.value) : null },
-              })
-            }
-            className={`-ml-1.5 h-11 rounded-md bg-transparent px-1.5 text-ui outline-none hover:bg-hover desk:h-8 ${
-              task.duration_minutes ? "text-ink" : "text-ink3"
-            }`}
-          >
-            <option value="">None</option>
-            {[5, 10, 15, 30, 45, 60, 90, 120, 180, 240].map((m) => (
-              <option key={m} value={m}>
-                {formatDuration(m)}
-              </option>
-            ))}
-          </select>
-          {task.duration_minutes && task.due_time && (
-            <span className="text-meta text-ink3">
-              until {formatTime(addMinutes(task.due_time, task.duration_minutes))}
-            </span>
+      <PropRow label="Due">
+        <PropButton kind="due" task={task}>
+          <IconCalendar size={14} className="text-ink3" />
+          {task.due_date && today ? (
+            <>
+              {formatDue(task.due_date, today)}
+              {task.due_time && <span className="text-ink2">{formatTime(task.due_time)}</span>}
+            </>
+          ) : (
+            <span className="text-ink3">No date</span>
           )}
-        </PropRow>
-      )}
-      {actionable && (
-        <PropRow label="Repeat">
-          <RepeatField
-            task={task}
-            onClear={() => patch.mutate({ id: task.id, patch: { clear_recurrence: true } })}
-          />
-        </PropRow>
-      )}
-      {task.source_note && (
-        <PropRow label="From note">
-          <button
-            type="button"
-            onClick={() => useUI.getState().openDetail(task.source_note?.id as string)}
-            className="inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-ui text-ink hover:bg-hover"
-          >
-            <IconNote size={14} className="shrink-0 text-ink3" />
-            <span className="truncate">{task.source_note.title}</span>
-          </button>
-        </PropRow>
-      )}
+        </PropButton>
+      </PropRow>
+      <PropRow label="Duration">
+        <select
+          aria-label="Duration"
+          value={task.duration_minutes ?? ""}
+          onChange={(e) =>
+            patch.mutate({
+              id: task.id,
+              patch: { duration_minutes: e.target.value ? Number(e.target.value) : null },
+            })
+          }
+          className={`-ml-1.5 h-11 rounded-md bg-transparent px-1.5 text-ui outline-none hover:bg-hover desk:h-8 ${
+            task.duration_minutes ? "text-ink" : "text-ink3"
+          }`}
+        >
+          <option value="">None</option>
+          {[5, 10, 15, 30, 45, 60, 90, 120, 180, 240].map((m) => (
+            <option key={m} value={m}>
+              {formatDuration(m)}
+            </option>
+          ))}
+        </select>
+        {task.duration_minutes && task.due_time && (
+          <span className="text-meta text-ink3">
+            until {formatTime(addMinutes(task.due_time, task.duration_minutes))}
+          </span>
+        )}
+      </PropRow>
+      <PropRow label="Repeat">
+        <RepeatField
+          task={task}
+          onClear={() => patch.mutate({ id: task.id, patch: { clear_recurrence: true } })}
+        />
+      </PropRow>
+      <PropRow label="Habit">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={task.habit}
+          title="A habit's missed days lapse instead of piling up as overdue, and done days build a streak"
+          onClick={() => patch.mutate({ id: task.id, patch: { habit: !task.habit } })}
+          className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-ui hover:bg-hover"
+        >
+          <IconFlame size={14} className={task.habit ? "text-teal" : "text-ink3"} />
+          {task.habit ? (
+            <span className="text-ink">Habit{task.recurrence ? "" : ": give it a repeat"}</span>
+          ) : (
+            <span className="text-ink3">Not a habit</span>
+          )}
+        </button>
+      </PropRow>
     </div>
   );
 }
@@ -448,64 +422,6 @@ export function streakText(task: Pick<Task, "streak" | "recurrence">): string | 
   const unit = daily ? (s.current === 1 ? " day" : " days") : "";
   const now = s.current ? `${s.current}${unit} in a row` : "No streak yet";
   return s.best > s.current ? `${now} · best ${s.best}` : now;
-}
-
-/** On a note: make an actionable item from it and open it. The note stays where it is. */
-export function MakeTaskButton({ note }: { note: Task }) {
-  const create = useCreateTask();
-  return (
-    <button
-      type="button"
-      className="btn btn-sm"
-      disabled={create.isPending}
-      onClick={() =>
-        create.mutate(
-          {
-            title: note.title,
-            kind: "task",
-            source_note_id: note.id,
-            project_id: note.project_id,
-            area_id: note.area_id,
-          },
-          { onSuccess: (made) => useUI.getState().openDetail(made.id) },
-        )
-      }
-    >
-      <IconPlus size={13} />
-      Make a task
-    </button>
-  );
-}
-
-export function TasksFromNote({ links }: { links: TaskLink[] }) {
-  if (!links.length) return null;
-  return (
-    <section className="mt-6">
-      <h3 className="mb-1 text-ui font-semibold">Tasks from this note</h3>
-      <div className="overflow-hidden rounded-md border border-line">
-        {links.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => useUI.getState().openDetail(t.id)}
-            className="flex h-row w-full items-center gap-2.5 border-b border-line px-3 text-left text-ui last:border-b-0 hover:bg-hover"
-          >
-            <StatusIcon status={t.status} />
-            <span className="w-[52px] shrink-0 text-meta tabular-nums text-ink3">{t.key}</span>
-            <span
-              className={`min-w-0 flex-1 truncate ${
-                t.status === "done" || t.status === "canceled"
-                  ? "text-ink3 line-through"
-                  : "text-ink"
-              }`}
-            >
-              {t.title}
-            </span>
-          </button>
-        ))}
-      </div>
-    </section>
-  );
 }
 
 function RepeatField({ task, onClear }: { task: Task; onClear: () => void }) {
@@ -864,5 +780,26 @@ function CommentItem({ comment, taskId }: { comment: Comment; taskId: string }) 
         </div>
       )}
     </li>
+  );
+}
+
+/** Marks a capture as a real task: it leaves the Triage queue. */
+export function TriagedButton({ task }: { task: Task }) {
+  const patch = usePatchTask();
+  return (
+    <button
+      type="button"
+      className="btn btn-sm shrink-0"
+      title="It is a real task now: take it out of Triage"
+      onClick={(e) => {
+        e.stopPropagation();
+        patch.mutate(
+          { id: task.id, patch: { needs_triage: false } },
+          { onSuccess: () => useUI.getState().toast({ message: `Triaged ${task.key}` }) },
+        );
+      }}
+    >
+      Triaged
+    </button>
   );
 }

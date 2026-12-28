@@ -79,16 +79,13 @@ export function useAddTyped() {
         project_id: projectId ?? null,
         area_id: projectId ? null : (areaId ?? null),
         parent_id: defaults?.parentId ?? null,
+        needs_triage: Boolean(page.needsTriage && !defaults?.parentId),
       },
       {
         onSuccess: (task) => {
           // On Today, a task typed without a date belongs to today.
           if (page.dueToday && !defaults?.parentId && !task.due_date && today) {
             patch.mutate({ id: task.id, patch: { due_date: today } });
-          }
-          // In a type's list, what you add is of that type.
-          if (page.kind && page.kind !== task.kind && !defaults?.parentId) {
-            patch.mutate({ id: task.id, patch: { kind: page.kind } });
           }
           if (!opts.quiet) {
             toast({ message: `Added ${task.key}${opts.where ? ` to ${opts.where}` : ""}` });

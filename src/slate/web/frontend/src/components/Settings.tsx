@@ -6,12 +6,10 @@ import {
   type BackgroundAgent,
   type BackgroundAgentPatch,
   type CalendarAccountPatch,
-  type ItemTypeOut,
   type McpAgent,
   api,
 } from "../lib/api";
 import { formatRelative, formatShort } from "../lib/dates";
-import { later } from "../lib/later";
 import { useGo } from "../lib/nav";
 import {
   qk,
@@ -20,8 +18,6 @@ import {
   useApiKeyMutations,
   useApiKeys,
   useCalendarAccounts,
-  useItemTypeMutations,
-  useItemTypes,
   useMcpAgents,
   useMe,
   usePatchAgent,
@@ -37,359 +33,21 @@ import { useDesk } from "../stores/desk";
 import { useTheme } from "../stores/theme";
 import { useUI } from "../stores/ui";
 import { useAskAgent } from "./Composer";
-import { Switch } from "./Switch";
-import {
-  TYPE_COLORS,
-  TypeGlyph,
-  TypeMark,
-  TypeTile,
-  isBuiltin,
-  plural,
-  typeIcon,
-} from "./ItemType";
 import { Markdown } from "./Markdown";
 import { ModelKeySection } from "./ModelKey";
 import { Notifications } from "./Notifications";
 import { signOut } from "./Palette";
 import { Avatar } from "./People";
 import { ModeSeg, modeDoes } from "./Review";
-import { IconBack, IconPlus, StatusIcon } from "./icons";
+import { Switch } from "./Switch";
 
 const TABS = [
-  { to: "/settings/types", label: "Types" },
   { to: "/settings/rules", label: "How I work" },
   { to: "/settings/agents", label: "Agents" },
   { to: "/settings/calendars", label: "Calendars" },
   { to: "/settings/general", label: "General" },
   { to: "/settings/data", label: "Data" },
 ];
-
-function Label({ children, hint }: { children: React.ReactNode; hint?: string }) {
-  return (
-    <div className="mb-2">
-      <div className="text-ui font-semibold text-ink">{children}</div>
-      {hint && <div className="mt-0.5 text-meta text-ink3">{hint}</div>}
-    </div>
-  );
-}
-
-const slug = (s: string) =>
-  s
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
-
-const BLANK: ItemTypeOut = {
-  id: "new",
-  key: "",
-  name: "",
-  description: "",
-  color: TYPE_COLORS[2],
-  actionable: true,
-  lapse_missed: false,
-  position: 0,
-};
-
-/** Delete a type at once on screen; the request waits out the Undo toast. */
-function useDeleteType() {
-  const qc = useQueryClient();
-  return (type: ItemTypeOut) => {
-    const prev = qc.getQueryData<ItemTypeOut[]>(qk.itemTypes);
-    const put = () => qc.setQueryData(qk.itemTypes, prev);
-    qc.setQueryData<ItemTypeOut[]>(qk.itemTypes, (old) => old?.filter((t) => t.key !== type.key));
-    const job = later(() =>
-      api.deleteItemType(type.key).catch((err) => {
-        put();
-        useUI.getState().toast({
-          tone: "error",
-          message: err instanceof Error ? err.message : "Could not delete the type",
-        });
-      }),
-    );
-    useUI.getState().toast({
-      message: `Deleted the ${type.name} type`,
-      action: {
-        label: "Undo",
-        run: () => {
-          if (job.cancel()) put();
-        },
-      },
-    });
-  };
-}
-
-function TypeEditor({ type, isNew }: { type: ItemTypeOut; isNew: boolean }) {
-  const { create, patch } = useItemTypeMutations();
-  const remove = useDeleteType();
-  const go = useGo();
-  const types = useItemTypes().data ?? [];
-  const [draft, setDraft] = useState(type);
-  const value = draft;
-  const set = (p: Partial<ItemTypeOut>) => setDraft({ ...draft, ...p });
-  /** Existing types save each field as you leave it; a new one waits for Create. */
-  const commit = (p: Partial<Pick<ItemTypeOut, "name" | "description" | "color">>) => {
-    if (isNew) return;
-    const changed = Object.entries(p).some(([k, v]) => type[k as keyof ItemTypeOut] !== v);
-    if (changed) patch.mutate({ key: type.key, body: p });
-  };
-  const key = slug(draft.name);
-  const taken = isNew && types.some((t) => t.key === key);
-
-  return (
-    <div className="max-w-[560px] px-5 pb-12 pt-6 desk:px-8 desk:pt-7">
-      <div className="flex items-center gap-3">
-        <TypeTile type={{ key: isNew ? key || "star" : value.key, color: value.color }} size={40} />
-        <div className="min-w-0 flex-1">
-          <input
-            value={value.name}
-            aria-label="Type name"
-            placeholder="Name, such as Habit"
-            // biome-ignore lint/a11y/noAutofocus: a new type opens ready to name
-            autoFocus={isNew}
-            onChange={(e) => set({ name: e.target.value })}
-            onBlur={() => value.name.trim() && commit({ name: value.name.trim() })}
-            className="-mx-1 block w-full rounded px-1 text-heading font-semibold text-ink outline-none focus:bg-hover"
-          />
-          <p className="px-0 text-meta text-ink3">
-            {isNew
-              ? key
-                ? `Lists are titled ${plural(value)}. Key: ${key}`
-                : "Lists are titled by the plural of the name."
-              : `Lists are titled ${plural(value)}. Key: ${value.key}`}
-          </p>
-        </div>
-      </div>
-
-      <div className="mt-7">
-        <Label hint="Slate reads this to decide what belongs in this type. Write it the way you would explain it to a person.">
-          What belongs here
-        </Label>
-        <textarea
-          value={value.description}
-          rows={3}
-          aria-label="Description for the agent"
-          placeholder="Small things I want to do most days."
-          onChange={(e) => set({ description: e.target.value })}
-          onBlur={() => commit({ description: value.description })}
-          className="block w-full resize-none rounded-md border border-line2 bg-panel px-3 py-2 font-serif text-prose text-ink outline-none focus:border-ink/50"
-        />
-      </div>
-
-      <div className="mt-7">
-        <Label>Color</Label>
-        <div className="flex flex-wrap items-center gap-1">
-          {TYPE_COLORS.map((color) => (
-            <button
-              key={color}
-              type="button"
-              aria-label={color}
-              aria-pressed={value.color.toLowerCase() === color}
-              onClick={() => {
-                set({ color });
-                commit({ color });
-              }}
-              className="flex h-10 w-10 items-center justify-center desk:h-8 desk:w-8"
-            >
-              <span
-                className="h-5 w-5 rounded-full"
-                style={{
-                  background: color,
-                  boxShadow:
-                    value.color.toLowerCase() === color
-                      ? "0 0 0 2px rgb(var(--panel)), 0 0 0 3.5px rgb(var(--ink))"
-                      : undefined,
-                }}
-              />
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="mt-7">
-        <Label hint="Actionable items have a status, due date, priority, and repeat. Others, like notes, have none of them and stay out of Today and Upcoming.">
-          Actionable
-        </Label>
-        <div className="flex min-h-[48px] items-center gap-3 rounded-lg border border-line px-3.5">
-          <div className="min-w-0 flex-1 text-ui text-ink">
-            {value.actionable ? "Has a status and dates" : "No status or due date"}
-            {!isNew && (
-              <span className="ml-2 text-meta text-ink3">Set when the type is created.</span>
-            )}
-          </div>
-          <Switch
-            label="Actionable"
-            on={value.actionable}
-            disabled={!isNew}
-            onChange={(on) => set({ actionable: on, lapse_missed: on && value.lapse_missed })}
-          />
-        </div>
-      </div>
-
-      {value.actionable && (
-        <div className="mt-5">
-          <Label hint="For habits. A repeating item that is not done by its day counts as missed and moves on to today, so it never piles up as overdue. Done days in a row show as a streak.">
-            Missed days lapse
-          </Label>
-          <div className="flex min-h-[48px] items-center gap-3 rounded-lg border border-line px-3.5">
-            <div className="min-w-0 flex-1 text-ui text-ink">
-              {value.lapse_missed ? "Missed days lapse" : "Missed days stay overdue"}
-            </div>
-            <Switch
-              label="Missed days lapse"
-              on={value.lapse_missed}
-              onChange={(on) => {
-                set({ lapse_missed: on });
-                if (!isNew) patch.mutate({ key: type.key, body: { lapse_missed: on } });
-              }}
-            />
-          </div>
-        </div>
-      )}
-
-      <div className="mt-5">
-        <Label>In a list</Label>
-        <div className="flex h-row items-center gap-2 rounded-lg border border-line bg-panel px-4 text-ui">
-          {value.actionable ? (
-            <StatusIcon status="todo" />
-          ) : (
-            <span style={{ color: value.color }}>
-              <TypeGlyph icon={typeIcon({ key: key || value.key })} />
-            </span>
-          )}
-          <span className="min-w-0 flex-1 truncate text-ink">
-            An example {value.name.toLowerCase() || "item"}
-          </span>
-          {!isBuiltin(value) && value.name && <TypeMark type={value} />}
-          {value.actionable && <span className="text-meta text-ink3">Tomorrow</span>}
-        </div>
-      </div>
-
-      <div className="mt-8 flex min-h-[32px] flex-wrap items-center gap-3">
-        {isNew ? (
-          <>
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={!key || taken || create.isPending}
-              onClick={() =>
-                create.mutate(
-                  {
-                    key,
-                    name: draft.name.trim(),
-                    description: draft.description,
-                    color: draft.color,
-                    actionable: draft.actionable,
-                    lapse_missed: draft.actionable && draft.lapse_missed,
-                    position: types.length,
-                  },
-                  { onSuccess: (t) => go(`/settings/types/${t.key}`) },
-                )
-              }
-            >
-              Create type
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => go("/settings/types")}>
-              Cancel
-            </button>
-            {taken && <span className="text-meta text-red">A type with this key exists.</span>}
-          </>
-        ) : value.key === "task" ? (
-          <p className="text-meta text-ink3">
-            Every workspace has tasks. You can change them, but not delete them.
-          </p>
-        ) : (
-          <button
-            type="button"
-            className="btn hover:!text-red"
-            onClick={() => {
-              remove(value);
-              go("/settings/types");
-            }}
-          >
-            Delete type
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function TypesTab({ id }: { id?: string }) {
-  const types = useItemTypes().data;
-  const go = useGo();
-  const isNew = id === "new";
-  const open = isNew ? BLANK : types?.find((t) => t.key === id);
-  return (
-    <div className="flex min-h-0 flex-1">
-      <div
-        className={`scroll-thin w-full shrink-0 overflow-y-auto border-r border-line py-3 desk:w-[300px] ${
-          id ? "hidden desk:block" : ""
-        }`}
-      >
-        {!types &&
-          [1, 2, 3].map((n) => (
-            <div key={n} className="mx-2 flex h-[52px] items-center gap-3 px-2.5">
-              <span className="skel h-7 w-7" />
-              <span className="skel h-3 w-32" />
-            </div>
-          ))}
-        {types?.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => go(`/settings/types/${t.key}`)}
-            className={`mx-2 flex h-[56px] w-[calc(100%-16px)] items-center gap-3 rounded-md px-2.5 text-left ${
-              open?.key === t.key ? "bg-select" : "hover:bg-hover"
-            }`}
-          >
-            <TypeTile type={t} size={28} />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-ui font-medium text-ink">{t.name}</span>
-              <span className="block truncate text-meta text-ink3">{t.description}</span>
-            </span>
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={() => go("/settings/types/new")}
-          className={`mx-2 mt-1 flex h-11 w-[calc(100%-16px)] items-center gap-3 rounded-md px-2.5 text-ui text-ink2 hover:bg-hover hover:text-ink ${
-            isNew ? "bg-select text-ink" : ""
-          }`}
-        >
-          <span className="flex w-7 justify-center">
-            <IconPlus size={15} />
-          </span>
-          New type
-        </button>
-      </div>
-      <div
-        className={`scroll-thin min-w-0 flex-1 overflow-y-auto bg-panel ${id ? "" : "hidden desk:block"}`}
-      >
-        {id && (
-          <button
-            type="button"
-            onClick={() => go("/settings/types")}
-            className="ml-2 mt-2 flex h-11 items-center gap-1 rounded-md px-2 text-ui text-ink2 desk:hidden"
-          >
-            <IconBack size={15} />
-            Types
-          </button>
-        )}
-        {open ? (
-          <TypeEditor key={isNew ? "new" : open.key} type={open} isNew={isNew} />
-        ) : types && id ? (
-          <p className="px-8 py-10 text-ui text-ink3">This type does not exist.</p>
-        ) : (
-          <p className="hidden px-8 py-10 text-ui text-ink3 desk:block">
-            Choose a type to edit, or make a new one.
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}
 
 function RulesTab() {
   const s = useAgentSettings().data;
@@ -1265,7 +923,7 @@ function DataTab() {
         <div className="mt-3">
           <Row
             label="Export"
-            hint="Everything you wrote, as one JSON file: items, notes, projects, comments, history, and How I work. Keys and passwords are left out."
+            hint="Everything you wrote, as one JSON file: items, projects, comments, history, and How I work. Keys and passwords are left out."
           >
             <a href="/api/export" download className="btn inline-flex items-center">
               Download export
@@ -1284,10 +942,10 @@ function DataTab() {
   );
 }
 
-/** Settings takes the whole workspace: Types, How I work, Agents, Calendars, General, and Data. */
+/** Settings takes the whole workspace: How I work, Agents, Calendars, General, and Data. */
 export default function SettingsScreen({ path }: { path: string }) {
   const go = useGo();
-  const [, , tab = "types", id] = path.split("/");
+  const [, , tab = "rules"] = path.split("/");
   const current = `/settings/${tab}`;
   return (
     <div className="flex min-w-0 flex-1 flex-col">
@@ -1318,9 +976,7 @@ export default function SettingsScreen({ path }: { path: string }) {
           ))}
         </nav>
       </header>
-      {tab === "types" ? (
-        <TypesTab id={id} />
-      ) : tab === "rules" ? (
+      {tab === "rules" ? (
         <RulesTab />
       ) : tab === "agents" ? (
         <AgentsTab />

@@ -79,37 +79,6 @@ export interface Label {
   color: string;
 }
 
-/** A kind of item: task and note ship with Slate; the owner can add more (habit). */
-export interface ItemTypeOut {
-  id: string;
-  /** Stable slug, such as "habit". Tasks carry it as `kind`. */
-  key: string;
-  name: string;
-  /** What belongs in this type; the agent reads it. */
-  description: string;
-  /** #rrggbb */
-  color: string;
-  /** Actionable types have a status, due date, priority, and repeat. Notes do not. */
-  actionable: boolean;
-  /** Missed days lapse: a repeating item's missed runs are logged and it moves to today. */
-  lapse_missed: boolean;
-  position: number;
-}
-
-export interface ItemTypeIn {
-  key: string;
-  name: string;
-  description?: string;
-  color?: string;
-  actionable?: boolean;
-  lapse_missed?: boolean;
-  position?: number;
-}
-
-export type ItemTypePatch = Partial<
-  Pick<ItemTypeOut, "name" | "description" | "color" | "lapse_missed" | "position">
->;
-
 /** Who works on an item: the workspace's person or a named agent (an MCP identity). */
 export interface AssigneeRef {
   kind: "user" | "agent";
@@ -120,22 +89,16 @@ export interface Assignee extends AssigneeRef {
   name: string;
 }
 
-/** Another item, as linked from a task: a source note or a task made from a note. */
-export interface TaskLink {
-  id: string;
-  key: string;
-  title: string;
-  status: TaskStatus;
-}
-
 export interface Task {
   id: string;
   number: number;
   key: string;
   title: string;
   description: string;
-  /** The item type key: "task", "note", or one the owner defined. */
-  kind: string;
+  /** A raw capture waiting in the Triage queue to become a real task. */
+  needs_triage: boolean;
+  /** A routine: missed runs of a repeating habit lapse, and done runs build a streak. */
+  habit: boolean;
   status: TaskStatus;
   priority: Priority;
   project_id: string | null;
@@ -159,13 +122,7 @@ export interface Task {
   comment_count: number;
   subtask_count: number;
   open_subtask_count: number;
-  /** The note this task was made from. */
-  source_note_id: string | null;
-  /** Single-task responses only (detail, create, patch, complete). */
-  source_note?: TaskLink | null;
-  /** For a note, tasks made from it. Single-task responses only. */
-  tasks_from_note?: TaskLink[];
-  /** Runs done in a row, for a repeating item whose missed days lapse (a habit). */
+  /** Runs done in a row, for a repeating habit. Single-task responses only. */
   streak?: { current: number; best: number } | null;
   /** When it went to the Trash. Set only on items read from the Trash. */
   deleted_at?: string | null;
@@ -176,7 +133,8 @@ export interface Task {
 export interface TaskIn {
   title: string;
   description?: string;
-  kind?: string;
+  needs_triage?: boolean;
+  habit?: boolean;
   status?: TaskStatus;
   priority?: Priority;
   project_id?: string | null;
@@ -187,16 +145,15 @@ export interface TaskIn {
   due_time?: string | null;
   due_string?: string | null;
   assignee?: AssigneeRef | null;
-  /** Make the task from this note; both get linked. */
-  source_note_id?: string | null;
 }
 
 /** Leave a field out to keep it; send null to clear it. */
 export interface TaskPatch {
   title?: string;
   description?: string;
-  /** Moving to a non-actionable type clears the due date, repeat, and priority. */
-  kind?: string;
+  /** false once triaged: it leaves the Triage queue. */
+  needs_triage?: boolean;
+  habit?: boolean;
   status?: TaskStatus;
   priority?: Priority;
   project_id?: string | null;
@@ -285,6 +242,8 @@ export interface QuickAddIn {
   project_id?: string | null;
   area_id?: string | null;
   parent_id?: string | null;
+  /** Capture it into the Triage queue. */
+  needs_triage?: boolean;
 }
 
 export interface CalendarInfo {
@@ -427,8 +386,9 @@ export interface ProjectRankIn extends Placement {
 }
 
 export interface TaskQuery {
-  /** Item type keys; any of them. */
-  kind?: string[];
+  /** true for only the Triage queue, false to leave it out. */
+  needs_triage?: boolean;
+  habit?: boolean;
   project_id?: string;
   area_id?: string;
   inbox?: boolean;
@@ -833,12 +793,6 @@ export const api = {
     post<PendingChange>(`/api/pending-changes/${id}/apply`, input ? { input } : {}),
   dismissPending: (id: string) => post<PendingChange>(`/api/pending-changes/${id}/dismiss`),
   undoPending: (id: string) => post<PendingChange>(`/api/pending-changes/${id}/undo`),
-
-  itemTypes: () => get<ItemTypeOut[]>("/api/item-types"),
-  createItemType: (body: ItemTypeIn) => post<ItemTypeOut>("/api/item-types", body),
-  patchItemType: (key: string, body: ItemTypePatch) =>
-    patch<ItemTypeOut>(`/api/item-types/${ref(key)}`, body),
-  deleteItemType: (key: string) => del(`/api/item-types/${ref(key)}`),
 
   modelKey: () => get<ModelKeyView>("/api/model-key"),
   /** The server checks the key with the provider before storing it: allow a second or two. */

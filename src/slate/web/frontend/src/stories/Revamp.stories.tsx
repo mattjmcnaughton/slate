@@ -82,9 +82,12 @@ export const Inbox = view("/inbox");
 export const Project = view(`/projects/${pid(1)}`);
 export const ProjectBoard = view(`/projects/${pid(1)}`, { agentClosed: true, board: true });
 export const ProjectBoardDark = dark(ProjectBoard);
-export const Notes = view("/notes");
-export const Note = view(`/notes/${tid(45)}`);
-export const Habits = view("/types/habit");
+/** Raw captures wait here until they are shaped into tasks and marked triaged. */
+export const Triage = view("/triage");
+export const TriageDark = dark(Triage);
+/** A capture opened from Triage: the banner marks it triaged. */
+export const TriageItem = view("/triage", {}, { ui: { detailId: tid(46), selectedId: tid(46) } });
+export const PhoneTriage = phone(view("/triage"));
 /** Beside the agent, an item opens over its list, with a way back. */
 export const ItemDetail = view("/today", {}, { ui: { detailId: tid(10), selectedId: tid(10) } });
 /** With the agent hidden, an item opens beside its list. */
@@ -94,22 +97,10 @@ export const ItemDetailAgentClosed = view(
   { ui: { detailId: tid(10), selectedId: tid(10) } },
 );
 /** A habit: missed days lapse instead of going overdue, and done days count as a streak. */
-export const HabitDetail = view(
-  "/types/habit",
-  {},
-  { ui: { detailId: tid(8), selectedId: tid(8) } },
-);
+export const HabitDetail = view("/today", {}, { ui: { detailId: tid(8), selectedId: tid(8) } });
 export const HabitDetailDark = dark(HabitDetail);
 export const HabitDetailPhone = phone(
-  view("/types/habit", {}, { ui: { detailId: tid(8), selectedId: tid(8) } }),
-);
-/** A note makes tasks and lists the ones made from it. */
-export const NoteWithTasks = view(`/notes/${tid(46)}`);
-/** A task made from a note links back to it. */
-export const TaskFromNote = view(
-  `/projects/${pid(3)}`,
-  {},
-  { ui: { detailId: tid(26), selectedId: tid(26) } },
+  view("/today", {}, { ui: { detailId: tid(8), selectedId: tid(8) } }),
 );
 /** Rows the size of real rows hold the layout until the data lands. */
 export const ListLoading = view("/today", {}, { scenario: "loading" });
@@ -149,12 +140,6 @@ export const ReviewQueueEmpty = view("/review", { quiet: true });
 
 // --- Settings -----------------------------------------------------------------------------
 
-/** Habits ship with Slate: missed days lapse. */
-export const SettingsTypes = view("/settings/types/habit");
-export const SettingsTypesDark = dark(SettingsTypes);
-/** Notes have no status or due date. */
-export const SettingsTypeNote = view("/settings/types/note");
-export const SettingsNewType = view("/settings/types/new");
 export const SettingsHowIWork = view("/settings/rules");
 export const SettingsHowIWorkDark = dark(SettingsHowIWork);
 export const SettingsHowIWorkEditing = view("/settings/rules", { editingRules: true });

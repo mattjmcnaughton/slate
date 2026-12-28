@@ -272,22 +272,6 @@ class LabelRow(OwnedMixin, Base):
     updated_at: Mapped[datetime] = mapped_column(TS)
 
 
-class ItemTypeRow(OwnedMixin, Base):
-    __tablename__ = "item_types"
-    __table_args__ = _owned(
-        "item_types", UniqueConstraint("workspace_id", "key", name="uq_item_types_key")
-    )
-    key: Mapped[str] = mapped_column(String(40))
-    name: Mapped[str] = mapped_column(String(100))
-    description: Mapped[str] = mapped_column(Text, default="")
-    color: Mapped[str] = mapped_column(String(16))
-    actionable: Mapped[bool] = mapped_column(Boolean, default=True)
-    lapse_missed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    position: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(TS)
-    updated_at: Mapped[datetime] = mapped_column(TS)
-
-
 class TaskRow(OwnedMixin, Base):
     __tablename__ = "tasks"
     __table_args__ = _owned(
@@ -296,13 +280,6 @@ class TaskRow(OwnedMixin, Base):
         _ref("project_id", "projects", "fk_tasks_project"),
         _ref("area_id", "areas", "fk_tasks_area"),
         _ref("parent_id", "tasks", "fk_tasks_parent", "CASCADE"),
-        # Cleared by the repositories when the note is deleted (see the module docstring).
-        _ref("source_note_id", "tasks", "fk_tasks_source_note"),
-        ForeignKeyConstraint(
-            ["kind", "workspace_id"],
-            ["item_types.key", "item_types.workspace_id"],
-            name="fk_tasks_kind",
-        ),
         _ref("assignee_agent_id", "agents", "fk_tasks_assignee_agent"),
         CheckConstraint(
             "assignee_user_id IS NULL OR assignee_agent_id IS NULL",
@@ -318,7 +295,8 @@ class TaskRow(OwnedMixin, Base):
     number: Mapped[int] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(String(500))
     description: Mapped[str] = mapped_column(Text, default="")
-    kind: Mapped[str] = mapped_column(String(40), server_default="task")
+    needs_triage: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    habit: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     status: Mapped[str] = mapped_column(String(16))
     priority: Mapped[int] = mapped_column(Integer, default=0)
     project_id: Mapped[UUID | None] = mapped_column(Uuid)
@@ -341,7 +319,6 @@ class TaskRow(OwnedMixin, Base):
     assignee_agent_id: Mapped[UUID | None] = mapped_column(Uuid)
     rank: Mapped[str] = mapped_column(RANK)
     project_rank: Mapped[str | None] = mapped_column(RANK)
-    source_note_id: Mapped[UUID | None] = mapped_column(Uuid)
     # In the Trash since then; every read leaves these rows out unless it asks for them.
     deleted_at: Mapped[datetime | None] = mapped_column(TS)
     created_at: Mapped[datetime] = mapped_column(TS)

@@ -9,7 +9,6 @@ import {
   useAgenda,
   useAgentSettings,
   useAreas,
-  useItemTypes,
   useMe,
   useNeedsKey,
   usePendingChanges,
@@ -27,21 +26,19 @@ import { anyLayerOpen, useUI } from "../stores/ui";
 import { CalendarPanel } from "./Calendar";
 import { Composer, composer } from "./Composer";
 import { Conversation, ConversationList, useConversation } from "./Conversation";
-import { TypeGlyph, isBuiltin, plural, typeIcon } from "./ItemType";
 import { MenuHost } from "./Menus";
 import { ConfirmDialog, Keys, ShortcutSheet, Toasts } from "./Overlays";
 import { Palette } from "./Palette";
 import {
   AllPanel,
   InboxPanel,
-  NotePanel,
-  NotesPanel,
   ProjectPanel,
   ProjectsPanel,
   TodayPanel,
-  TypePanel,
+  TriagePanel,
   UpcomingPanel,
   useInbox,
+  useTriage,
 } from "./Panels";
 import { useProposalActions } from "./Proposals";
 import { QuickAddModal } from "./QuickAdd";
@@ -60,7 +57,6 @@ import {
   IconHistory,
   IconInbox,
   IconMoon,
-  IconNote,
   IconPlus,
   IconProjects,
   IconReview,
@@ -69,6 +65,7 @@ import {
   IconShrink,
   IconSun,
   IconToday,
+  IconTriage,
   IconUpcoming,
   Mark,
 } from "./icons";
@@ -96,14 +93,9 @@ export function panelOf(path: string): { title: string; node: React.ReactNode } 
         : { title: "Projects", node: <ProjectsPanel /> };
     case "areas":
       return { title: "Projects", node: <ProjectsPanel /> };
-    case "types":
-      return id
-        ? { title: "List", node: <TypePanel key={id} typeKey={decodeURIComponent(id)} /> }
-        : null;
-    case "notes":
-      return id
-        ? { title: "Note", node: <NotePanel key={id} id={id} /> }
-        : { title: "Notes", node: <NotesPanel /> };
+    case "triage":
+    case "notes": // Notes became captures in Triage; old links land there.
+      return { title: "Triage", node: <TriagePanel /> };
     case "review":
     case "pending":
       return { title: "Review", node: <ReviewPanel /> };
@@ -190,13 +182,12 @@ function Rail({ inert }: { inert: boolean }) {
   const areas = useAreas().data ?? [];
   const projects = useProjects().data ?? [];
   const inbox = useInbox();
-  const types = useItemTypes().data ?? [];
+  const triage = useTriage();
   const waiting = useWaiting();
   const todayCount = useTodayCount();
   const theme = useTheme();
   const go = useGo();
   const live = projects.filter((p) => p.status !== "done" && p.status !== "canceled");
-  const custom = types.filter((t) => !isBuiltin(t));
 
   return (
     <nav
@@ -231,8 +222,14 @@ function Rail({ inert }: { inert: boolean }) {
             count={inbox?.length}
             keys="g i"
           />
+          <RailItem
+            to="/triage"
+            icon={<IconTriage />}
+            label="Triage"
+            count={triage?.length}
+            keys="g n"
+          />
           <RailItem to="/all" icon={<IconAll />} label="All items" keys="g a" />
-          <RailItem to="/notes" icon={<IconNote />} label="Notes" keys="g n" />
           <RailItem
             to="/review"
             icon={<IconReview />}
@@ -242,24 +239,6 @@ function Rail({ inert }: { inert: boolean }) {
             keys="g r"
           />
         </div>
-
-        {custom.length > 0 && (
-          <div className="mt-5">
-            <div className="mb-1 px-2.5 text-meta font-medium text-ink3">Types</div>
-            {custom.map((t) => (
-              <RailItem
-                key={t.key}
-                to={`/types/${t.key}`}
-                icon={
-                  <span style={{ color: t.color }}>
-                    <TypeGlyph icon={typeIcon(t)} size={16} />
-                  </span>
-                }
-                label={plural(t)}
-              />
-            ))}
-          </div>
-        )}
 
         <div className="mt-5">
           <button
@@ -787,7 +766,6 @@ function Hints({ path }: { path: string }) {
 /** Phone: every view the rail offers, as a sheet above the tab bar. */
 function MoreSheet({ onClose }: { onClose: () => void }) {
   const go = useGo();
-  const types = useItemTypes().data ?? [];
   const projects = useProjects().data ?? [];
   const theme = useTheme();
   const open = (to: string) => {
@@ -820,20 +798,9 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
       >
         <div className="mx-auto mb-1 h-1 w-9 rounded-full bg-line2" />
         {item("/calendar", <IconCalendar size={18} />, "Calendar")}
+        {item("/triage", <IconTriage size={18} />, "Triage")}
         {item("/all", <IconAll size={18} />, "All items")}
-        {item("/notes", <IconNote size={18} />, "Notes")}
         {item("/projects", <IconProjects size={18} />, "Projects")}
-        {types
-          .filter((t) => !isBuiltin(t))
-          .map((t) =>
-            item(
-              `/types/${t.key}`,
-              <span style={{ color: t.color }}>
-                <TypeGlyph icon={typeIcon(t)} size={18} />
-              </span>,
-              plural(t),
-            ),
-          )}
         {projects
           .filter((p) => p.status === "active")
           .slice(0, 6)

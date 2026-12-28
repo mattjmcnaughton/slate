@@ -60,7 +60,7 @@ export function useGlobalKeys(extra?: () => Binding[]) {
       { keys: "g i", when: free, run: go("/inbox") },
       { keys: "g a", when: free, run: go("/all") },
       { keys: "g p", when: free, run: go("/projects") },
-      { keys: "g n", when: free, run: go("/notes") },
+      { keys: "g n", when: free, run: go("/triage") },
       { keys: "g r", when: free, run: go("/review") },
       { keys: "j", when: free, run: () => ui().move(1) },
       { keys: "k", when: free, run: () => ui().move(-1) },

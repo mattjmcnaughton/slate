@@ -40,8 +40,8 @@ export interface PageContext {
   /** New tasks without a date get today's date (Today page). */
   dueToday?: boolean;
   toggleView?: () => void;
-  /** New items get this item type (a type's own list). */
-  kind?: string;
+  /** New items wait in the Triage queue (the Triage page). */
+  needsTriage?: boolean;
 }
 
 interface UIState {

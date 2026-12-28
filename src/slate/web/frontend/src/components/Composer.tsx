@@ -5,19 +5,11 @@ import { sendOnEnter } from "../lib/composerKeys";
 import { formatDue, formatTime } from "../lib/dates";
 import { keyLabels } from "../lib/keys";
 import { useGo, usePath } from "../lib/nav";
-import {
-  useAgentSettings,
-  useItemTypes,
-  useLookups,
-  useNeedsKey,
-  useParse,
-  useToday,
-} from "../lib/queries";
+import { useAgentSettings, useLookups, useNeedsKey, useParse, useToday } from "../lib/queries";
 import { buildSpans } from "../lib/tokens";
 import { agentShowing, showAgent, useDesk } from "../stores/desk";
 import { useUI } from "../stores/ui";
 import { sendToAgent } from "./Conversation";
-import { plural } from "./ItemType";
 import { useAddTyped } from "./QuickAdd";
 import { IconClose, IconImage, IconMic, IconSend } from "./icons";
 
@@ -62,11 +54,9 @@ export function useAskAgent() {
 export function useWhere(): string {
   const page = useUI((s) => s.page);
   const lookups = useLookups();
-  const types = useItemTypes().data;
   if (page.projectId) return lookups.projects.get(page.projectId)?.name ?? "this project";
   if (page.areaId) return lookups.areas.get(page.areaId)?.name ?? "this area";
-  const type = page.kind ? types?.find((t) => t.key === page.kind) : undefined;
-  if (type) return plural(type);
+  if (page.needsTriage) return "Triage";
   return page.dueToday ? "Today" : "Inbox";
 }
 
@@ -83,7 +73,6 @@ function clock(seconds: number) {
 function screenName(path: string): string {
   if (path === "/") return "Today";
   if (path.startsWith("/projects/")) return "a project";
-  if (path.startsWith("/notes/")) return "a note";
   const name = path.replace(/^\//, "").split("/")[0];
   return name ? name[0].toUpperCase() + name.slice(1) : "Today";
 }

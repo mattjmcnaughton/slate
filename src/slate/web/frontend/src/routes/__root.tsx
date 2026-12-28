@@ -4,7 +4,7 @@ import { Connect } from "../components/Connect";
 import { Workspace } from "../components/Workspace";
 
 // One workspace for every path: it reads the path and opens the panel it names
-// ("/today" beside the agent, "/settings/types" full screen). See Workspace.panelOf.
+// ("/today" beside the agent, "/settings/rules" full screen). See Workspace.panelOf.
 // /connect stands alone: an MCP client's sign-in, answered outside the workspace.
 function Root() {
   const path = useRouterState({ select: (s) => s.location.pathname });

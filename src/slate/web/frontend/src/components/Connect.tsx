@@ -299,7 +299,7 @@ function Request({
             {app} will be able to
           </h2>
           <ul className="mt-2.5 space-y-2.5 text-ui text-ink">
-            <Can>Read your tasks, notes, projects, areas, and labels.</Can>
+            <Can>Read your tasks, projects, areas, and labels.</Can>
             <Can>
               Add and change items. Your Agent mode decides whether changes apply at once or wait
               for you as Pending changes.

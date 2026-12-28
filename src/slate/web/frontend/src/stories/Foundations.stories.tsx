@@ -1,7 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { TYPE_ICONS, TypeGlyph } from "../components/ItemType";
-import { Mark, PRIORITIES, PriorityIcon, STATUSES, StatusIcon } from "../components/icons";
+import {
+  IconFlame,
+  IconTriage,
+  Mark,
+  PRIORITIES,
+  PriorityIcon,
+  STATUSES,
+  StatusIcon,
+} from "../components/icons";
 import { useTheme } from "../stores/theme";
 
 /** The design tokens (src/index.css and tailwind.config.ts) and the rules for using them. */
@@ -298,7 +305,7 @@ function ControlSheet() {
           <Mark size={28} />
         </div>
       </Section>
-      <Section title="Status, priority, and type icons">
+      <Section title="Status, priority, habit, and triage icons">
         <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
           <span className="flex gap-3">
             {STATUSES.map((s) => (
@@ -311,9 +318,8 @@ function ControlSheet() {
             ))}
           </span>
           <span className="flex gap-2.5 text-ink2">
-            {TYPE_ICONS.map((i) => (
-              <TypeGlyph key={i} icon={i} size={16} />
-            ))}
+            <IconFlame size={16} />
+            <IconTriage size={16} />
           </span>
         </div>
       </Section>

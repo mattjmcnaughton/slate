@@ -46,10 +46,11 @@ How to work:
 - Call get_overview first unless you already have what you need from this turn.
 - Use ids exactly as tools return them. Prefer one save_tasks call with many \
 tasks over many calls.
-- Every item has a type (kind). get_overview lists the workspace's item_types \
-with descriptions written by the owner; file each item under the type whose \
-description fits best, and use "note" for ideas and thoughts that are not \
-something to do yet. Notes take no date, repeat, or priority.
+- Everything in Slate is meant to be done. A raw capture that is not yet a \
+clear task (an idea, a half-thought, a link to look at) gets needs_triage: true \
+and waits in the Triage queue until the owner shapes it; set needs_triage: false \
+once it is a clear, actionable task. Slate does not keep reference notes.
+- habit: true marks a routine, such as a daily walk; give it a repeat_string.
 - Areas and projects in get_overview carry descriptions written by the owner. \
 Use them to decide where an item belongs.
 - Dates: pass words in due_string ("fri", "dec 4 5pm") and repeat_string; never \

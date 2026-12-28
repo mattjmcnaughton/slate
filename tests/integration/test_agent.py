@@ -422,24 +422,26 @@ def test_stub_model_is_refused_on_a_public_origin():
         assert _send(c, "hi").status_code == 503
 
 
-def test_mcp_clients_get_how_i_work_and_file_notes(client):
+def test_mcp_clients_get_how_i_work_and_file_raw_captures_for_triage(client):
     key = _key(client, "mcp")
-    _set(client, mode="apply", instructions="Ideas go in notes, labeled #someday.")
+    _set(client, mode="apply", instructions="Half-formed ideas go to triage, labeled #someday.")
     overview = call(client, key, "get_overview", {})
-    assert overview["how_i_work"] == "Ideas go in notes, labeled #someday."
-    assert [t["key"] for t in overview["item_types"]] == ["task", "note", "habit"]
+    assert overview["how_i_work"] == "Half-formed ideas go to triage, labeled #someday."
+    assert "item_types" not in overview
     made = call(
-        client, key, "save_tasks", {"tasks": [{"title": "Try a weekly review", "kind": "note"}]}
-    )
-    assert made["tasks"][0]["kind"] == "note"
-    note_id = made["tasks"][0]["id"]
-    task = call(
         client,
         key,
         "save_tasks",
-        {"tasks": [{"title": "Schedule the review", "source_note_id": note_id}]},
+        {"tasks": [{"title": "Try a weekly review", "needs_triage": True}]},
     )
-    assert task["tasks"][0]["source_note_id"] == note_id
+    assert made["tasks"][0]["needs_triage"] is True
+    overview = call(client, key, "get_overview", {})
+    assert [t["key"] for t in overview["needs_triage"]] == [made["tasks"][0]["key"]]
+    queue = call(client, key, "find_tasks", {"needs_triage": True})
+    assert [t["key"] for t in queue["tasks"]] == [made["tasks"][0]["key"]]
+    ref = made["tasks"][0]["key"]
+    call(client, key, "save_tasks", {"tasks": [{"ref": ref, "needs_triage": False}]})
+    assert call(client, key, "find_tasks", {"needs_triage": True})["tasks"] == []
 
 
 def test_agents_read_and_write_area_and_project_descriptions(client):

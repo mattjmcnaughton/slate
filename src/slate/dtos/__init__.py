@@ -242,48 +242,6 @@ class LabelOut(Model):
     color: str
 
 
-# --- item types ------------------------------------------------------------------
-
-KIND_KEY = r"^[a-z][a-z0-9_-]{0,39}$"
-LAPSE_MISSED = (
-    "Missed days lapse: a repeating item's runs not done by their date are logged as "
-    "missed and it moves to today, instead of staying overdue. Habits have it on."
-)
-
-
-class ItemTypeIn(Model):
-    key: str = Field(pattern=KIND_KEY, description="Stable slug, such as 'habit'. Cannot change.")
-    name: str = Field(min_length=1, max_length=100)
-    description: str = Field(
-        default="", max_length=2000, description="What belongs in this type; the agent reads it."
-    )
-    color: str = Field(default="#6b7280", pattern=r"^#[0-9a-fA-F]{6}$")
-    actionable: bool = Field(
-        default=True, description="Actionable types have a status, due date, priority, and repeat."
-    )
-    lapse_missed: bool = Field(default=False, description=LAPSE_MISSED)
-    position: int = 0
-
-
-class ItemTypePatch(Model):
-    name: str | None = Field(default=None, min_length=1, max_length=100)
-    description: str | None = Field(default=None, max_length=2000)
-    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
-    lapse_missed: bool | None = Field(default=None, description=LAPSE_MISSED)
-    position: int | None = None
-
-
-class ItemTypeOut(Model):
-    id: UUID
-    key: str
-    name: str
-    description: str
-    color: str
-    actionable: bool
-    lapse_missed: bool
-    position: int
-
-
 # --- tasks -----------------------------------------------------------------------
 
 
@@ -301,7 +259,15 @@ class AssigneeOut(AssigneeIn):
 class TaskIn(Model):
     title: str = Field(min_length=1, max_length=500)
     description: str = ""
-    kind: str = Field(default="task", pattern=KIND_KEY, description="An item type key.")
+    needs_triage: bool = Field(
+        default=False,
+        description="A raw capture to turn into a real task: it waits in the Triage queue.",
+    )
+    habit: bool = Field(
+        default=False,
+        description="A routine: a repeating habit's missed runs lapse instead of staying "
+        "overdue, and done runs build a streak.",
+    )
     status: TaskStatus = TaskStatus.TODO
     priority: int = Field(default=0, ge=0, le=4)
     project_id: UUID | None = None
@@ -319,21 +285,15 @@ class TaskIn(Model):
         "Overrides due_date and due_time.",
     )
     assignee: AssigneeIn | None = None
-    source_note_id: UUID | None = Field(
-        default=None,
-        description="The note (a non-actionable item) this task is made from; both get linked.",
-    )
 
 
 class TaskPatch(Model):
     title: str | None = Field(default=None, min_length=1, max_length=500)
     description: str | None = None
-    kind: str | None = Field(
-        default=None,
-        pattern=KIND_KEY,
-        description="An item type key. Moving to a non-actionable type clears the due date, "
-        "duration, repeat, and priority.",
+    needs_triage: bool | None = Field(
+        default=None, description="false once triaged: it leaves the Triage queue."
     )
+    habit: bool | None = None
     status: TaskStatus | None = None
     priority: int | None = Field(default=None, ge=0, le=4)
     project_id: UUID | None = None
@@ -368,13 +328,6 @@ class TaskRankIn(Model):
     status: TaskStatus | None = Field(default=None, description="Also change the status.")
 
 
-class TaskLinkOut(Model):
-    id: UUID
-    key: str
-    title: str
-    status: TaskStatus
-
-
 class StreakOut(Model):
     current: int = Field(description="Runs done in a row, back from the latest; a miss resets it.")
     best: int
@@ -387,7 +340,8 @@ class TaskOut(Model):
     parent_key: str | None = None
     title: str
     description: str
-    kind: str
+    needs_triage: bool
+    habit: bool
     status: TaskStatus
     priority: int
     project_id: UUID | None
@@ -408,16 +362,9 @@ class TaskOut(Model):
     comment_count: int = 0
     subtask_count: int = 0
     open_subtask_count: int = 0
-    source_note_id: UUID | None = None
-    source_note: TaskLinkOut | None = Field(
-        default=None, description="The note this was made from. Single-task responses only."
-    )
-    tasks_from_note: list[TaskLinkOut] = Field(
-        default=[], description="For a note: tasks made from it. Single-task responses only."
-    )
     streak: StreakOut | None = Field(
         default=None,
-        description="For a repeating item of a lapse type (a habit). Single-task responses only.",
+        description="For a repeating habit. Single-task responses only.",
     )
     deleted_at: datetime | None = Field(
         default=None, description="When it went to the Trash. Set only in Trash responses."
@@ -504,6 +451,7 @@ class QuickAddIn(Model):
     project_id: UUID | None = None
     area_id: UUID | None = None
     parent_id: UUID | None = None
+    needs_triage: bool = Field(default=False, description="Capture it into the Triage queue.")
 
 
 # --- agenda ----------------------------------------------------------------------

@@ -5,15 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useIsPhone } from "../hooks/useMedia";
 import { type Ghost, type Project, type Task, api } from "../lib/api";
-import {
-  diffDays,
-  doneSince,
-  formatLong,
-  formatRelative,
-  formatShort,
-  monthName,
-  weekdayName,
-} from "../lib/dates";
+import { diffDays, doneSince, formatLong, formatShort, monthName, weekdayName } from "../lib/dates";
 import { keyLabels } from "../lib/keys";
 import { useGo } from "../lib/nav";
 import {
@@ -21,28 +13,23 @@ import {
   qk,
   useAgenda,
   useAreas,
-  useCreateTask,
-  useItemTypes,
   useLookups,
   useMcpAgents,
   useMe,
   usePatchArea,
   usePatchProject,
-  usePatchTask,
   useProjects,
   useRankProject,
-  useTask,
   useTasks,
   useToday,
 } from "../lib/queries";
 import { useDesk } from "../stores/desk";
 import { useUI } from "../stores/ui";
 import { useAskAgent } from "./Composer";
-import { TYPE_COLORS, TypeTile, plural } from "./ItemType";
 import { Markdown } from "./Markdown";
 import { QuickAdd } from "./QuickAdd";
 import { Grip, dropWithin, markDropped, swallowDropClick, useRankSensors } from "./Sortable";
-import { MakeTaskButton, TasksFromNote } from "./TaskDetail";
+import { TriagedButton } from "./TaskDetail";
 import { Empty, type Group, RowsSkeleton, TaskGroups, usePageContext } from "./TaskList";
 import { ProgressBar } from "./TaskMeta";
 import {
@@ -55,6 +42,9 @@ import {
   IconRepeat,
   STATUSES,
 } from "./icons";
+
+/** Colors a new area cycles through. Stored as #rrggbb, so they read in both themes. */
+const AREA_COLORS = ["#2f6fde", "#b7791f", "#1f7880", "#2e7d5b", "#b05d0e", "#b8324a", "#7a4bb0"];
 
 // The boards pull in more of dnd-kit; most visits never open them.
 const Board = lazy(() => import("./Board").then((m) => ({ default: m.Board })));
@@ -248,15 +238,19 @@ export function UpcomingPanel() {
   );
 }
 
-/** Inbox items are the actionable ones with no home yet; notes have their own list. */
+/** Inbox items have no home yet; raw captures wait in Triage instead. */
 export function useInbox() {
   const { data } = useTasks(LISTS.inbox);
-  const types = useItemTypes().data;
   if (!data) return undefined;
-  const passive = new Set((types ?? []).filter((t) => !t.actionable).map((t) => t.key));
   return data
-    .filter((t) => !passive.has(t.kind))
+    .filter((t) => !t.needs_triage)
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
+/** The Triage queue: raw captures meant to become tasks, oldest first. */
+export function useTriage() {
+  // Filtered here too, so a capture leaves at once when it is marked triaged.
+  return useTasks(LISTS.triage).data?.filter((t) => t.needs_triage);
 }
 
 export function InboxPanel() {
@@ -276,10 +270,10 @@ export function InboxPanel() {
             type="button"
             className={phone ? "btn-ghost btn-sm mr-1.5 font-medium" : "btn btn-sm"}
             title="Slate files these by the rules in How I work"
-            onClick={() => ask("Triage my Inbox by my rules")}
+            onClick={() => ask("File my Inbox by my rules")}
           >
             <span className="caret" />
-            Triage
+            File
           </button>
         ) : (
           <button type="button" className="btn-ghost btn-sm" onClick={() => go("/review")}>
@@ -351,9 +345,6 @@ export function AllPanel() {
   const boardTasks = useTasks(boardQuery, board && Boolean(today)).data;
   const compact = useCompact();
   usePageContext({ toggleView: () => setBoard(!board) }, [board]);
-  const types = useItemTypes().data ?? [];
-  const passive = new Set(types.filter((t) => !t.actionable).map((t) => t.key));
-  const actionable = (data ?? []).filter((t) => !passive.has(t.kind));
   return (
     <PanelFrame
       wide={board}
@@ -372,7 +363,7 @@ export function AllPanel() {
       {board ? (
         boardTasks ? (
           <Suspense fallback={<RowsSkeleton />}>
-            <Board tasks={boardTasks.filter((t) => !passive.has(t.kind))} order="overall" />
+            <Board tasks={boardTasks} order="overall" />
           </Suspense>
         ) : (
           <RowsSkeleton />
@@ -385,16 +376,8 @@ export function AllPanel() {
             ...STATUSES.filter((s) => s.value !== "done" && s.value !== "canceled").map((s) => ({
               key: s.value,
               title: s.label,
-              tasks: actionable.filter((t) => t.status === s.value),
+              tasks: data.filter((t) => t.status === s.value),
             })),
-            ...types
-              .filter((t) => !t.actionable)
-              .map((t) => ({
-                key: `kind-${t.key}`,
-                title: plural(t),
-                tasks: (data ?? []).filter((x) => x.kind === t.key),
-                fixed: true,
-              })),
           ]}
           empty={
             assignee ? (
@@ -432,7 +415,7 @@ function NewProject() {
       if (area === "new") {
         const made = await api.createArea({
           name: areaName.trim(),
-          color: TYPE_COLORS[areas.length % TYPE_COLORS.length],
+          color: AREA_COLORS[areas.length % AREA_COLORS.length],
           position: areas.length,
         });
         areaId = made.id;
@@ -845,216 +828,49 @@ function DescriptionField({
   );
 }
 
-/** Every item of one user-defined type, such as Habits. */
-export function TypePanel({ typeKey }: { typeKey: string }) {
-  const type = useItemTypes().data?.find((t) => t.key === typeKey);
-  const { data } = useTasks(LISTS.type(typeKey));
+/**
+ * Raw captures meant to become tasks. Each one waits here until it is shaped into a real
+ * task (a clear title, a home, a date) and marked triaged, or deleted.
+ */
+export function TriagePanel() {
+  const data = useTriage();
   const compact = useCompact();
-  const go = useGo();
-  usePageContext({ kind: typeKey }, [typeKey]);
+  const phone = useIsPhone();
+  const ask = useAskAgent();
+  usePageContext({ needsTriage: true }, []);
   return (
     <PanelFrame
-      title={
-        <span className="flex items-center gap-2">
-          {type && <TypeTile type={type} />}
-          {type ? plural(type) : "List"}
-        </span>
-      }
-      sub={data ? `${data.length} open` : undefined}
+      title="Triage"
+      sub={data ? `${data.length} to triage` : undefined}
       actions={
-        <button
-          type="button"
-          className="btn-ghost btn-sm"
-          onClick={() => go(`/settings/types/${typeKey}`)}
-        >
-          Edit type
-        </button>
+        data && data.length > 0 ? (
+          <button
+            type="button"
+            className={phone ? "btn-ghost btn-sm mr-1.5 font-medium" : "btn btn-sm"}
+            title="Slate turns these into tasks by the rules in How I work"
+            onClick={() => ask("Turn my Triage queue into clear tasks by my rules")}
+          >
+            <span className="caret" />
+            Shape
+          </button>
+        ) : undefined
       }
     >
-      {type?.description && (
-        <p className="max-w-[62ch] px-4 pt-3 font-serif text-body leading-[22px] text-ink2 desk:px-5">
-          {type.description}
-        </p>
-      )}
-      <AddLine placeholder={type ? `Add a ${type.name.toLowerCase()}` : undefined} />
+      <AddLine placeholder="Capture anything: it waits here until you make it a task" />
       {data ? (
         <TaskGroups
           compact={compact}
-          groups={[{ key: "type", tasks: data }]}
-          empty={<Empty title={`No ${type ? plural(type).toLowerCase() : "items"} yet`} />}
+          groups={[{ key: "triage", tasks: data, trailing: (t) => <TriagedButton task={t} /> }]}
+          empty={
+            <Empty
+              title="Nothing to triage"
+              body="Quick captures land here until you turn them into tasks."
+            />
+          }
         />
       ) : (
         <RowsSkeleton />
       )}
-    </PanelFrame>
-  );
-}
-
-/** A note in a list: no status circle and no date, just what it says. */
-export function NoteRow({ note }: { note: Task }) {
-  const go = useGo();
-  return (
-    <button
-      type="button"
-      onClick={() => go(`/notes/${note.id}`)}
-      className="flex min-h-[44px] w-full items-center gap-2 border-b border-line/70 bg-panel px-4 text-left hover:bg-hover desk:min-h-[36px] desk:px-5"
-    >
-      <span className="hidden w-[52px] shrink-0 text-meta tabular-nums text-ink3 desk:block">
-        {note.key}
-      </span>
-      <span className="max-w-[60%] shrink-0 truncate text-body text-ink desk:text-ui">
-        {note.title}
-      </span>
-      <span className="min-w-0 flex-1 truncate text-ui text-ink3">
-        {note.description
-          .replace(/[*`#]/g, "")
-          .replace(/\s*\n[-\s]*/g, " ")
-          .trim()}
-      </span>
-    </button>
-  );
-}
-
-export function NotesPanel() {
-  const { data } = useTasks(LISTS.notes);
-  const create = useCreateTask();
-  const [draft, setDraft] = useState("");
-  usePageContext({ kind: "note" }, []);
-  return (
-    <PanelFrame title="Notes" sub={data ? `${data.length} kept` : undefined}>
-      <form
-        className="px-2 pt-2 desk:px-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const title = draft.trim();
-          if (!title) return;
-          create.mutate(
-            { title, kind: "note" },
-            {
-              onSuccess: (t) => useUI.getState().toast({ message: `Kept ${t.key}` }),
-              onError: () => setDraft((now) => now || title),
-            },
-          );
-          setDraft("");
-        }}
-      >
-        <input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          aria-label="Write a note"
-          placeholder="Write a note: something to remember, not to do"
-          className="h-11 w-full rounded-md border border-transparent px-2.5 text-body outline-none hover:border-line focus:border-line2 focus:bg-panel desk:h-[42px] desk:text-ui"
-        />
-      </form>
-      {data ? (
-        <div className="mt-2 border-t border-line">
-          {data.map((n) => (
-            <NoteRow key={n.id} note={n} />
-          ))}
-          {data.length === 0 && <Empty title="No notes yet" />}
-        </div>
-      ) : (
-        <RowsSkeleton />
-      )}
-      <p className="px-5 py-4 text-meta text-ink3">
-        Notes have no status or due date, so they stay out of Today and Upcoming.
-      </p>
-    </PanelFrame>
-  );
-}
-
-/** One note: its title and Markdown body, edited in place. The body is the item's description. */
-export function NotePanel({ id }: { id: string }) {
-  const { data: note, isError } = useTask(id);
-  const lookups = useLookups();
-  const patch = usePatchTask();
-  const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(note?.description ?? "");
-  const [title, setTitle] = useState(note?.title ?? "");
-  useEffect(() => {
-    if (note && !editing) setTitle(note.title);
-  }, [note, editing]);
-  const back = { label: "Notes", to: "/notes" };
-  if (!note) {
-    return (
-      <PanelFrame title="" back={back}>
-        {isError ? <Empty title="This note does not exist" /> : <RowsSkeleton rows={3} />}
-      </PanelFrame>
-    );
-  }
-  const project = note.project_id ? lookups.projects.get(note.project_id) : undefined;
-  const save = () => {
-    setEditing(false);
-    if (value !== note.description) patch.mutate({ id: note.id, patch: { description: value } });
-  };
-  return (
-    <PanelFrame title="" sub={note.key} back={back}>
-      <article className="px-5 pb-10 pt-5 desk:px-6 desk:pt-6">
-        <input
-          value={title}
-          aria-label="Title"
-          onChange={(e) => setTitle(e.target.value)}
-          onBlur={() => {
-            const t = title.trim();
-            if (t && t !== note.title) patch.mutate({ id: note.id, patch: { title: t } });
-            else setTitle(note.title);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") e.currentTarget.blur();
-          }}
-          className="-mx-1 block w-full rounded px-1 font-serif text-heading text-ink outline-none focus:bg-hover/60"
-        />
-        <p className="mt-1 text-meta text-ink3">
-          Updated {formatRelative(note.updated_at)}
-          {project ? `, in ${project.name}` : ""}
-        </p>
-        {editing ? (
-          <textarea
-            // biome-ignore lint/a11y/noAutofocus: opened by a tap to write
-            autoFocus
-            value={value}
-            aria-label="Note"
-            onChange={(e) => setValue(e.target.value)}
-            onBlur={save}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) {
-                e.preventDefault();
-                e.stopPropagation();
-                e.currentTarget.blur();
-              }
-            }}
-            className="mt-4 block min-h-[220px] w-full resize-y rounded-md bg-hover/60 p-3 font-serif text-prose outline-none"
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              setValue(note.description);
-              setEditing(true);
-            }}
-            className="-mx-2 mt-3 block w-[calc(100%+16px)] rounded-md px-2 py-1 text-left hover:bg-hover/60"
-          >
-            {note.description.trim() ? (
-              <div className="md max-w-[62ch]">
-                <Markdown>{note.description}</Markdown>
-              </div>
-            ) : (
-              <span className="font-serif text-prose text-ink3">Write the note</span>
-            )}
-          </button>
-        )}
-        <TasksFromNote links={note.tasks_from_note ?? []} />
-        <div className="mt-6 flex gap-2">
-          <MakeTaskButton note={note} />
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => useUI.getState().openDetail(note.id)}
-          >
-            Details
-          </button>
-        </div>
-      </article>
     </PanelFrame>
   );
 }

@@ -32,14 +32,12 @@ export function prefetchPath(qc: QueryClient, path: string) {
       return qc.prefetchQuery(tasksQuery(LISTS.inbox));
     case "all":
       return qc.prefetchQuery(tasksQuery(LISTS.all));
-    case "notes":
-      return id ? undefined : qc.prefetchQuery(tasksQuery(LISTS.notes));
+    case "triage":
+      return qc.prefetchQuery(tasksQuery(LISTS.triage));
     case "projects":
       return id ? qc.prefetchQuery(tasksQuery(LISTS.project(id))) : undefined;
     case "areas":
       return id ? qc.prefetchQuery(tasksQuery(LISTS.area(id))) : undefined;
-    case "types":
-      return id ? qc.prefetchQuery(tasksQuery(LISTS.type(id))) : undefined;
     case "review":
       return qc.prefetchQuery({
         queryKey: qk.pending,

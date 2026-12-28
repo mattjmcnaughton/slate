@@ -3,10 +3,9 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-
 import { CSS } from "@dnd-kit/utilities";
 import { useEffect } from "react";
 import type { RankOrder, Task } from "../lib/api";
-import { useLookups, usePendingChanges, useRankTask, useToday, useTypeOf } from "../lib/queries";
+import { useLookups, usePendingChanges, useRankTask, useToday } from "../lib/queries";
 import { useDesk } from "../stores/desk";
 import { type PageContext, useUI } from "../stores/ui";
-import type { ItemType } from "./ItemType";
 import { Grip, dropWithin, markDropped, swallowDropClick, useRankSensors } from "./Sortable";
 import { TaskRow, useVisibleIds } from "./TaskRow";
 
@@ -21,6 +20,8 @@ export interface Group {
   tone?: "red";
   /** Rows in this group cannot be reordered (closed items, repeating ones). */
   fixed?: boolean;
+  /** An action at the end of each row. */
+  trailing?: (task: Task) => React.ReactNode;
 }
 
 type RowProps = React.ComponentProps<typeof TaskRow>;
@@ -102,23 +103,18 @@ export function TaskGroups({
   groups,
   hideWhere,
   empty,
-  typeOf,
   compact,
   rank,
 }: {
   groups: Group[];
   hideWhere?: boolean;
   empty?: React.ReactNode;
-  /** Look up an item's type; rows of user-defined types carry its mark. */
-  typeOf?: (task: Task) => ItemType | undefined;
   compact?: boolean;
   /** The owner's order these groups show: rows can be dragged within their group. */
   rank?: RankOrder;
 }) {
   const lookups = useLookups();
   const today = useToday();
-  const typeOfTask = useTypeOf();
-  const lookupType = typeOf ?? typeOfTask;
   const marks = useAgentMarks();
   const sensors = useRankSensors();
   const rankTask = useRankTask();
@@ -181,7 +177,7 @@ export function TaskGroups({
       lookups,
       hideWhere,
       hideDue: g.hideDue && !t.due_time,
-      type: lookupType(t),
+      trailing: g.trailing?.(t),
       compact,
       agentMark: marks.has(t.id),
     };

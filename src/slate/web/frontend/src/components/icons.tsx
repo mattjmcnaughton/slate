@@ -239,8 +239,14 @@ export const IconSignOut = (p: IconProps) => (
 export const IconFlag = (p: IconProps) => <Icon {...p} d="M3.5 14V2.5M3.5 3h8l-1.5 3 1.5 3h-8" />;
 export const IconCheck = (p: IconProps) => <Icon {...p} d="M3.5 8.5l3 3 6-7" />;
 
-export const IconNote = (p: IconProps) => (
-  <Icon {...p} d="M4 2.5h5.5L12 5v8.5H4zM9.5 2.5V5H12M6 8h4M6 10.5h2.5" />
+/** A funnel: raw captures that still need shaping into tasks. */
+export const IconTriage = (p: IconProps) => <Icon {...p} d="M2.5 3.5h11l-4 5v4.5l-3 1v-5.5z" />;
+/** A habit: a routine that builds a streak. */
+export const IconFlame = (p: IconProps) => (
+  <Icon
+    {...p}
+    d="M8 14c2.4 0 4.2-1.7 4.2-4 0-1.8-1-3-2-4.2-.3 1-.8 1.6-1.5 2C8.9 6 8.3 3.8 6.6 2.5c.1 1.8-.7 3-1.6 4.1-.7.9-1.2 2-1.2 3.4 0 2.3 1.8 4 4.2 4z"
+  />
 );
 export const IconReview = (p: IconProps) => (
   <Icon {...p} d="M2.5 4h8M2.5 8h4.5M2.5 12h4.5M9.5 10.2l1.7 1.7 3-3.4" />

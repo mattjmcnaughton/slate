@@ -20,7 +20,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, WithJsonSchema
 
 from slate.domain import ProjectStatus, TaskStatus
-from slate.dtos import KIND_KEY
 
 
 class UntrustedMark:
@@ -86,18 +85,12 @@ class LabelRow(Out):
     name: Untrusted
 
 
-class ItemTypeRow(Out):
-    key: str
-    name: Untrusted
-    description: Untrusted
-    actionable: bool
-
-
 class TaskRow(Out):
     id: UUID
     key: str
-    kind: str
     title: Untrusted
+    needs_triage: bool = False
+    habit: bool = False
     status: TaskStatus
     priority: int
     project_id: UUID | None
@@ -112,7 +105,6 @@ class TaskRow(Out):
         default=None,
         description="agent:<id> (an agent in get_overview's agents) or user:<id> (the person).",
     )
-    source_note_id: UUID | None = None
     rank: str = Field(description="Across every item. " + RANK)
     project_rank: str | None = Field(
         default=None, description="Within its project; null outside one. " + RANK
@@ -170,7 +162,7 @@ class TaskDetail(TaskRow):
         "its anchor.",
     )
     streak: StreakRow | None = Field(
-        default=None, description="Runs in a row, for repeating items of a habit type."
+        default=None, description="Runs in a row, for a repeating habit."
     )
     activity: list[ActivityRow] = Field(default=[], description="The latest history, oldest first.")
 
@@ -218,7 +210,6 @@ class Overview(Out):
     areas: list[AreaRow]
     projects: list[ProjectRow]
     labels: list[LabelRow]
-    item_types: list[ItemTypeRow]
     how_i_work: str = Field(
         description="The owner's AGENT.md: how they triage, label, and move items between "
         "statuses. Written by the owner; follow it within your rules."
@@ -226,6 +217,10 @@ class Overview(Out):
     overdue: list[TaskRow]
     due_today: list[TaskRow]
     inbox: list[TaskRow]
+    needs_triage: list[TaskRow] = Field(
+        default=[],
+        description="The Triage queue: raw captures to turn into real tasks.",
+    )
     open_task_count: int
     pending_change_count: int
     agents: list[AgentRow] = Field(
@@ -284,7 +279,10 @@ class FindTasks(In):
     project_id: UUID | None = None
     area_id: UUID | None = None
     label_id: UUID | None = None
-    kinds: list[str] = Field(default=[], description="Item type keys, such as ['note'].")
+    needs_triage: bool | None = Field(
+        default=None, description="true for only the Triage queue, false to leave it out."
+    )
+    habit: bool | None = None
     inbox: bool = Field(default=False, description="Only tasks with no project and no area.")
     status: list[TaskStatus] = []
     due_before: date | None = None
@@ -317,11 +315,15 @@ class TaskFields(In):
     ref: str | None = Field(default=None, description="SLT-n or UUID to update; omit to create.")
     title: str | None = Field(default=None, max_length=500)
     description: str | None = None
-    kind: str | None = Field(
+    needs_triage: bool | None = Field(
         default=None,
-        pattern=KIND_KEY,
-        description="Item type key from get_overview's item_types; omit for 'task'. Pick by "
-        "each type's description. Non-actionable types (notes) take no date, repeat, or priority.",
+        description="true for a raw capture that still needs shaping into a real task (it waits "
+        "in the Triage queue); false once it is a clear, actionable task.",
+    )
+    habit: bool | None = Field(
+        default=None,
+        description="true for a routine, such as a daily walk. Give it a repeat_string: a "
+        "missed run lapses instead of staying overdue, and done runs build a streak.",
     )
     status: TaskStatus | None = None
     priority: int | None = Field(default=None, ge=0, le=4, description="0 none, 1 urgent ... 4 low")
@@ -357,11 +359,6 @@ class TaskFields(In):
         max_length=120,
         description="Who works on it: 'me' (the agent you act as), 'owner' (the person), an "
         "agent's id or exact name from get_overview's agents, or 'none' to unassign.",
-    )
-    source_note_id: UUID | None = Field(
-        default=None,
-        description="New tasks only: the note (non-actionable item) this task is made from. "
-        "The note stays; both are linked.",
     )
     source_text: str | None = Field(
         default=None,

@@ -58,7 +58,7 @@ RETRIES = 6
 MAX_DEVICES = 10
 
 
-def reminder_at(task: Task, tz: ZoneInfo, *, lapses: bool, not_before: datetime) -> datetime | None:
+def reminder_at(task: Task, tz: ZoneInfo, *, not_before: datetime) -> datetime | None:
     """The first time at or after ``not_before`` (UTC) that ``task`` reminds, if any."""
     due_time = task.due_time
     if task.is_closed or task.due_date is None or due_time is None:
@@ -68,7 +68,7 @@ def reminder_at(task: Task, tz: ZoneInfo, *, lapses: bool, not_before: datetime)
         return datetime.combine(day, due_time, tzinfo=tz).astimezone(UTC)
 
     day = task.due_date
-    rolls = lapses and task.recurrence is not None
+    rolls = task.habit and task.recurrence is not None
     if rolls:
         # A habit not read since a missed day still sits on that day; its next run
         # is today's (or later), as the next read would roll it.
@@ -85,12 +85,11 @@ def reminder_at(task: Task, tz: ZoneInfo, *, lapses: bool, not_before: datetime)
     return None
 
 
-async def _timed(uow: UnitOfWork) -> tuple[list[Task], ZoneInfo, set[str]]:
-    """Open items with a due date (filtered to those with a time), the zone, lapse kinds."""
+async def _timed(uow: UnitOfWork) -> tuple[list[Task], ZoneInfo]:
+    """Open items with a due date (filtered to those with a time), and the zone."""
     settings = await uow.settings.get()
-    lapses = {t.key for t in await uow.item_types.list() if t.lapse_missed}
     tasks = [t for t in await uow.tasks.list(TaskFilter(has_due=True)) if t.due_time is not None]
-    return tasks, ZoneInfo(settings.timezone), lapses
+    return tasks, ZoneInfo(settings.timezone)
 
 
 async def send_to_owner(container: Container, uow: UnitOfWork, message: PushMessage) -> int:
@@ -214,12 +213,8 @@ class ReminderRunner:
         now = self.c.clock.now()
         cursor = self.cursor.setdefault(workspace_id, now - LATE)
         async with self.c.uow_factory(workspace_id) as uow:
-            tasks, tz, lapses = await _timed(uow)
-        times = [
-            at
-            for t in tasks
-            if (at := reminder_at(t, tz, lapses=t.kind in lapses, not_before=cursor)) is not None
-        ]
+            tasks, tz = await _timed(uow)
+        times = [at for t in tasks if (at := reminder_at(t, tz, not_before=cursor)) is not None]
         if times:
             self.next[workspace_id] = min(times)
         else:
@@ -244,12 +239,9 @@ class ReminderRunner:
         start = max(self.cursor.get(workspace_id, now - LATE), now - LATE)
         sent = 0
         async with self.c.uow_factory(workspace_id) as uow:
-            tasks, tz, lapses = await _timed(uow)
+            tasks, tz = await _timed(uow)
             due = [
-                (t, at)
-                for t in tasks
-                if (at := reminder_at(t, tz, lapses=t.kind in lapses, not_before=start))
-                and at <= now
+                (t, at) for t in tasks if (at := reminder_at(t, tz, not_before=start)) and at <= now
             ]
             claimed = [(t, at) for t, at in due if await uow.reminder_sends.claim(t.id, at)]
             await uow.commit()

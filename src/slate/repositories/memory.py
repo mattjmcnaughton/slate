@@ -25,7 +25,6 @@ from slate.domain import (
     Area,
     CalendarAccount,
     Comment,
-    ItemType,
     Label,
     ModelKey,
     OAuthCode,
@@ -36,7 +35,6 @@ from slate.domain import (
     Settings,
     Task,
     Workspace,
-    default_item_types,
 )
 from slate.rank import key_between
 from slate.repositories.base import NotFoundError
@@ -186,26 +184,6 @@ class MemoryLabelRepository(_Repo[Label]):
                 task.label_ids.remove(id)
 
 
-class MemoryItemTypeRepository(_Repo[ItemType]):
-    name = "item_types"
-
-    async def list(self) -> builtins.list[ItemType]:
-        return sorted(self._all(), key=lambda t: (t.position, t.key))
-
-    async def get_by_key(self, key: str) -> ItemType | None:
-        return next((t for t in self._all() if t.key == key), None)
-
-    def _before_add(self, e: Any) -> None:
-        if any(t.key == e.key for t in self.mine(self.name)):
-            raise ValueError(f"duplicate item type {e.key}")
-
-    async def delete(self, id: UUID) -> None:
-        row = self._row(id)
-        if row is not None and any(t.kind == row.key for t in self.mine("tasks")):
-            raise ValueError(f"item type {row.key} is in use")
-        await super().delete(id)
-
-
 class MemoryAgentRepository(_Repo[Agent]):
     name = "agents"
 
@@ -316,9 +294,6 @@ class MemoryTaskRepository(_Repo[Task]):
         if row is None or row.workspace_id != self.ws:
             raise NotFoundError(f"{self.name} {id}")
         del self.rows[id]
-        for row in self.mine(self.name):
-            if row.source_note_id == id:
-                row.source_note_id = None
         for child in [t.id for t in self.mine(self.name) if t.parent_id == id]:
             await self.delete(child)
         for name in ("comments", "activity"):
@@ -528,11 +503,6 @@ class MemoryWorkspaceRepository:
         w = copy.deepcopy(workspace)
         w.created_at = w.created_at or self.clock.now()
         self.rows[w.id] = w
-        types = self.db.table("item_types")
-        for t in default_item_types():
-            t.workspace_id = w.id
-            t.created_at = t.updated_at = w.created_at
-            types[t.id] = t
         return copy.deepcopy(w)
 
 
@@ -706,7 +676,6 @@ class MemoryUnitOfWork:
         self.areas = MemoryAreaRepository(db, clock, workspace_id)
         self.projects = MemoryProjectRepository(db, clock, workspace_id)
         self.labels = MemoryLabelRepository(db, clock, workspace_id)
-        self.item_types = MemoryItemTypeRepository(db, clock, workspace_id)
         self.agents = MemoryAgentRepository(db, clock, workspace_id)
         self.calendar_accounts = MemoryCalendarAccountRepository(db, clock, workspace_id)
         self.tasks = MemoryTaskRepository(db, clock, workspace_id)

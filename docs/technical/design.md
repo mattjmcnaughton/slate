@@ -24,13 +24,16 @@ quick add). Product scope: https://ampcode.com/artifacts/personal-task-manager-v
     (`fixed | after_completion`), `recurrence_dtstart`, `recurrence_text`,
     and `completed_runs`
   - labels, comments, an activity log
+  - `needs_triage`: a raw capture meant to become a task. It waits in the Triage
+    queue (`/triage`, and left out of the Inbox) until it is marked triaged.
+  - `habit`: a routine. A repeating habit's missed runs lapse instead of staying
+    overdue, and done runs build a streak.
 - **Label**: name and color.
-- **Item type**: per workspace; `key` (a stable slug items refer to), `name`,
-  `description` (what belongs in it; the agent reads it), `color`, `actionable`,
-  `position`. Every workspace starts with `task` and `note`. Each task has a `kind`
-  (an item type key, default `task`). Non-actionable kinds (notes) have no due
-  date, repeat, or priority, so they never show in Today or Upcoming; changing an
-  item to one clears those fields. `task` cannot be deleted, nor can a type in use.
+
+Everything is meant to be done: there are no reference notes and no custom item
+types. Migration `0022_triage_and_habits` turned notes into tasks that need triage,
+items of a lapsing type into habits, and items of any other custom type into a label
+named after it.
 - **Settings**: per workspace; `timezone` (default `America/New_York`). All dates are
   local to this zone. Timestamps (`created_at`, etc.) are stored in UTC.
 
@@ -40,14 +43,13 @@ Deleting a task is a soft delete: `tasks.deleted_at` is stamped on the task and 
 subtasks, and every read (lists, the agenda, reminders, calendar sync,
 the agents) leaves stamped rows out. `TaskFilter(trashed=True)` is the one way in.
 
-- The Trash keeps an item `TRASH_DAYS` (30). Comments, history, labels, and the link
-  from tasks made from a trashed note stay, so a restore puts everything back. Calendar
+- The Trash keeps an item `TRASH_DAYS` (30). Comments, history, and labels stay, so a
+  restore puts everything back. Calendar
   sync removes a trashed block from the Slate calendar and puts it back after a restore.
 - Restoring a task restores the subtasks stamped with the same instant. A subtask
   deleted on its own is listed on its own, and can be restored once its parent is live.
 - Nothing wakes the database to empty the Trash: expired rows are deleted for good when
   another task is deleted or the Trash is read.
-- An item type used only by items in the Trash still counts as in use.
 - `GET /api/export` (`services/export.py`) returns everything the owner wrote as one
   JSON document, including closed and trashed tasks. It leaves out keys, calendar
   passwords, push devices, the assistant conversation, and Pending changes. A REST key
@@ -243,15 +245,15 @@ The agents:
   and filler words ignored) become a `merge_tasks` change: the newer item is
   canceled, its labels move to the older one, and both get a linking comment.
 - `triage`: one model call per run for every new Inbox item (a run never sees more
-  than a bulk add's 25), given the owner's AGENT.md ("How I work") and the item type
-  descriptions. Changes type, project, labels, priority, or date. A call that fails
+  than a bulk add's 25), given the owner's AGENT.md ("How I work") and the area and
+  project descriptions. Changes project, labels, priority, or date. A call that fails
   leaves the items for the next run.
 - `categorize`: one model call per run; moves project-less items, old ones too,
   into the project they clearly belong in.
 - `cleanup`: one model call per run for items whose title and description run to
   at least 15 words, worked through in the order they were last saved. Rewrites
-  unstructured free text as a structured note (title, Markdown body, and a
-  non-actionable type such as note), keeping every point and adding none. An item
+  unstructured free text as a clear task (a title that says what to do and a
+  structured Markdown body), keeping every point and adding none. An item
   it proposed or rewrote comes up again only after the owner saves it. Text longer
   than 4,000 characters is left alone, because a rewrite replaces the whole text
   and must have read all of it.
@@ -299,7 +301,7 @@ the audio is never stored.
 `services/reminders.py`, `services/push.py`. An open item with a due date and a due
 time notifies the workspace owner at that time over Web Push, on every device they
 turned reminders on for (Settings → General). Repeating items remind at each run;
-habits (lapse types) remind daily even when Slate is not opened, since the next run
+habits remind daily even when Slate is not opened, since the next run
 is worked out without waiting for a read to roll the habit forward. Tapping a
 reminder opens Today.
 

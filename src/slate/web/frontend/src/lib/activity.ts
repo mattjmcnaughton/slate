@@ -55,6 +55,7 @@ const FIELD: Record<string, string> = {
   duration_minutes: "duration",
   recurrence: "repeat",
   label_ids: "labels",
+  kind: "type", // item types, before they became attributes
 };
 
 /**
@@ -93,10 +94,11 @@ export function describeActivity(
       }
       return due ? `Missed the run due ${formatShort(due)}` : "Missed a run";
     }
+    // Notes are gone; their links live on in the history.
     case "made_task":
-      return `Made a task from this note: ${str(d.key) ?? "a task"}`;
+      return `Made a task from this when it was a note: ${str(d.key) ?? "a task"}`;
     case "made_from_note":
-      return `Made from note ${str(d.key) ?? ""}`.trim();
+      return `Made from the note ${str(d.key) ?? ""}`.trim();
     case "commented":
       return "Commented";
     case "status":
@@ -104,6 +106,8 @@ export function describeActivity(
       const field = String(d.field ?? "");
       if (field === "title") return `Renamed to “${str(d.to) ?? ""}”`;
       if (field === "description") return "Edited the description";
+      if (field === "needs_triage") return d.to ? "Sent to Triage" : "Triaged";
+      if (field === "habit") return d.to ? "Made this a habit" : "Stopped tracking as a habit";
       const from = value(field, d.from, lookups);
       const to = value(field, d.to, lookups);
       const name = FIELD[field] ?? field;

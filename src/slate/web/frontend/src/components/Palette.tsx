@@ -8,10 +8,10 @@ import { forgetLists } from "../lib/persist";
 import { disablePush } from "../lib/push";
 import { syncCalendarNow, useDebounced, useLookups, useToday } from "../lib/queries";
 import { agentShowing, showAgent, useDesk } from "../stores/desk";
-import { composer } from "./Composer";
-import { toggleAgent } from "./Shell";
 import { useTheme } from "../stores/theme";
 import { type MenuKind, targetIds, useUI } from "../stores/ui";
+import { composer } from "./Composer";
+import { toggleAgent } from "./Shell";
 import { DueChip } from "./TaskMeta";
 import {
   Dot,
@@ -24,7 +24,6 @@ import {
   IconExport,
   IconInbox,
   IconMoon,
-  IconNote,
   IconPlus,
   IconProjects,
   IconReview,
@@ -32,12 +31,13 @@ import {
   IconSettings,
   IconSignOut,
   IconSun,
+  IconSync,
   IconTag,
   IconToday,
   IconTrash,
+  IconTriage,
   IconUpcoming,
   PriorityIcon,
-  IconSync,
   StatusIcon,
 } from "./icons";
 
@@ -241,12 +241,12 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
         run: go("/projects"),
       },
       {
-        id: "notes",
+        id: "triage",
         group: "Go to",
-        label: "Notes",
-        icon: <IconNote size={14} />,
+        label: "Triage",
+        icon: <IconTriage size={14} />,
         keys: "g n",
-        run: go("/notes"),
+        run: go("/triage"),
       },
       {
         id: "review",
@@ -262,13 +262,6 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
         label: "Settings",
         icon: <IconSettings size={14} />,
         run: go("/settings"),
-      },
-      {
-        id: "types",
-        group: "Go to",
-        label: "Settings: Types",
-        icon: <IconSettings size={14} />,
-        run: go("/settings/types"),
       },
       {
         id: "rules",

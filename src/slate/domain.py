@@ -98,69 +98,6 @@ class Project:
     updated_at: datetime | None = None
 
 
-DEFAULT_KIND = "task"
-
-
-@dataclass
-class ItemType:
-    """A kind of item in a workspace, such as task, note, habit, or practice.
-
-    ``key`` is a stable slug that items refer to; ``name`` and ``description``
-    can change. The description tells the agent what belongs in this type.
-    Actionable types have a status, due date, priority, and repeat; the others
-    (notes) only have a title, body, labels, and a place. With ``lapse_missed``
-    (habits), a repeating item's missed runs lapse instead of staying overdue.
-    """
-
-    key: str
-    name: str
-    description: str = ""
-    color: str = "#6b7280"
-    actionable: bool = True
-    lapse_missed: bool = False
-    position: int = 0
-    workspace_id: UUID | None = None
-    id: UUID = field(default_factory=new_id)
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
-
-
-def default_item_types() -> list[ItemType]:
-    """The types every new workspace starts with."""
-    return [
-        ItemType(
-            key="task",
-            name="Task",
-            description="Something to do: it can be finished, and may have a due date or repeat.",
-            color="#2f6fde",
-            position=0,
-        ),
-        ItemType(
-            key="note",
-            name="Note",
-            description=(
-                "An idea, practice, reference, or thought worth keeping that is not "
-                "something to do yet."
-            ),
-            color="#b7791f",
-            actionable=False,
-            position=1,
-        ),
-        ItemType(
-            key="habit",
-            name="Habit",
-            description=(
-                "Something done regularly to build a routine, such as stretching, reading, "
-                "or a daily walk. It repeats; a missed day lapses instead of piling up as "
-                "overdue, and done days build a streak."
-            ),
-            color="#1f7880",
-            lapse_missed=True,
-            position=2,
-        ),
-    ]
-
-
 @dataclass
 class Label:
     name: str
@@ -175,7 +112,11 @@ class Label:
 class Task:
     title: str
     description: str = ""
-    kind: str = DEFAULT_KIND  # an ItemType key
+    # A raw capture waiting to be turned into a real task (the Triage queue).
+    needs_triage: bool = False
+    # Repeats to build a routine: missed runs lapse instead of staying overdue,
+    # and done runs build a streak.
+    habit: bool = False
     status: TaskStatus = TaskStatus.TODO
     priority: int = 0
     project_id: UUID | None = None
@@ -197,7 +138,6 @@ class Task:
     # appends new items to the end of both.
     rank: str = ""
     project_rank: str | None = None
-    source_note_id: UUID | None = None  # the note this was made from
     # In the Trash since then. Only the repositories' trash and restore set it.
     deleted_at: datetime | None = None
     number: int | None = None  # per workspace; the key is SLT-<number>
@@ -235,8 +175,8 @@ class Activity:
     """One entry in a task's history.
 
     ``kind`` is one of: created, updated, status, completed_run, missed_run,
-    completed, reopened, commented, assigned, unassigned, made_task (on a note),
-    made_from_note. ``data`` holds kind-specific details, such as
+    completed, reopened, commented, assigned, unassigned. ``data`` holds
+    kind-specific details, such as
     ``{"field": "due_date", "from": "2026-11-20", "to": "2026-11-21"}``.
     When an agent made the change, ``data["via"]`` says which kind (``agent`` for
     the sidebar, ``mcp``, or a background agent's key) and ``data["agent_id"]``
@@ -523,7 +463,8 @@ class TaskFilter:
     statuses: tuple[TaskStatus, ...] = ()
     priorities: tuple[int, ...] = ()
     label_id: UUID | None = None
-    kinds: tuple[str, ...] = ()
+    needs_triage: bool | None = None
+    habit: bool | None = None
     due_before: date | None = None  # inclusive
     due_after: date | None = None  # inclusive
     ids: tuple[UUID, ...] | None = None  # only these tasks

@@ -27,7 +27,6 @@ from slate.domain import (
     Area,
     CalendarAccount,
     Comment,
-    ItemType,
     Label,
     ModelKey,
     OAuthCode,
@@ -40,7 +39,6 @@ from slate.domain import (
     Task,
     TaskStatus,
     Workspace,
-    default_item_types,
     new_id,
 )
 from slate.models import (
@@ -52,7 +50,6 @@ from slate.models import (
     AreaRow,
     CalendarAccountRow,
     CommentRow,
-    ItemTypeRow,
     LabelRow,
     ModelKeyRow,
     OAuthCodeRow,
@@ -89,11 +86,6 @@ _SIMPLE = {
         ("name", "area_id", "description", "target_date", "color", "rank"),
     ),
     "labels": (LabelRow, Label, ("name", "color")),
-    "item_types": (
-        ItemTypeRow,
-        ItemType,
-        ("key", "name", "description", "color", "actionable", "lapse_missed", "position"),
-    ),
     "comments": (CommentRow, Comment, ("task_id", "body", "via", "agent_id")),
     "agents": (AgentRow, Agent, ("name", "client_id")),
     "calendar_accounts": (
@@ -151,7 +143,8 @@ def _task_to_entity(row: TaskRow, label_ids: list[UUID]) -> Task:
         number=row.number,
         title=row.title,
         description=row.description or "",
-        kind=row.kind,
+        needs_triage=row.needs_triage,
+        habit=row.habit,
         status=TaskStatus(row.status),
         priority=row.priority,
         project_id=row.project_id,
@@ -168,7 +161,6 @@ def _task_to_entity(row: TaskRow, label_ids: list[UUID]) -> Task:
         assignee_agent_id=row.assignee_agent_id,
         rank=row.rank,
         project_rank=row.project_rank,
-        source_note_id=row.source_note_id,
         deleted_at=row.deleted_at,
         created_at=row.created_at,
         updated_at=row.updated_at,
@@ -179,7 +171,8 @@ def _fill_task_row(row: TaskRow, t: Task) -> None:
     for f in (
         "title",
         "description",
-        "kind",
+        "needs_triage",
+        "habit",
         "priority",
         "project_id",
         "area_id",
@@ -193,7 +186,6 @@ def _fill_task_row(row: TaskRow, t: Task) -> None:
         "assignee_agent_id",
         "rank",
         "project_rank",
-        "source_note_id",
     ):
         setattr(row, f, getattr(t, f))
     row.status = str(t.status)
@@ -350,28 +342,6 @@ class SqlLabelRepository(_SqlRepo):
                 TaskLabelRow.workspace_id == self.ws, TaskLabelRow.label_id == id
             )
         )
-        await super().delete(id)
-
-
-class SqlItemTypeRepository(_SqlRepo):
-    name = "item_types"
-
-    async def list(self) -> builtins.list[ItemType]:
-        q = select(ItemTypeRow).where(ItemTypeRow.workspace_id == self.ws)
-        rows = (await self.s.execute(q.order_by(ItemTypeRow.position, ItemTypeRow.key))).scalars()
-        return [_to_entity(self.name, r) for r in rows]
-
-    async def get_by_key(self, key: str) -> ItemType | None:
-        q = select(ItemTypeRow).where(ItemTypeRow.workspace_id == self.ws, ItemTypeRow.key == key)
-        row = (await self.s.execute(q)).scalar_one_or_none()
-        return _to_entity(self.name, row) if row else None
-
-    async def delete(self, id: UUID) -> None:
-        row = await self._row(id)
-        if row is not None:
-            q = select(TaskRow.id).where(TaskRow.workspace_id == self.ws, TaskRow.kind == row.key)
-            if (await self.s.execute(q.limit(1))).first():
-                raise ValueError(f"item type {row.key} is in use")
         await super().delete(id)
 
 
@@ -570,13 +540,6 @@ class SqlTaskRepository(_Owned):
             )
         ).scalars()
         ids = [id, *child_ids]
-        # Tasks made from a deleted note stay; their link is cleared here rather
-        # than by the foreign key (a composite SET NULL would null workspace_id).
-        await self.s.execute(
-            update(TaskRow)
-            .where(TaskRow.workspace_id == self.ws, TaskRow.source_note_id.in_(ids))
-            .values(source_note_id=None)
-        )
         for model in (TaskLabelRow, CommentRow, ActivityRow):
             await self.s.execute(
                 delete(model).where(model.workspace_id == self.ws, model.task_id.in_(ids))
@@ -620,8 +583,10 @@ class SqlTaskRepository(_Owned):
             q = q.where(TaskRow.parent_id == f.parent_id)
         if f.priorities:
             q = q.where(TaskRow.priority.in_(f.priorities))
-        if f.kinds:
-            q = q.where(TaskRow.kind.in_(f.kinds))
+        if f.needs_triage is not None:
+            q = q.where(TaskRow.needs_triage.is_(f.needs_triage))
+        if f.habit is not None:
+            q = q.where(TaskRow.habit.is_(f.habit))
         if f.assignee_user_id is not None:
             q = q.where(TaskRow.assignee_user_id == f.assignee_user_id)
         if f.assignee_agent_id is not None:
@@ -1024,17 +989,6 @@ class SqlWorkspaceRepository:
         )
         self.s.add(row)
         await self.s.flush()
-        for t in default_item_types():
-            self.s.add(
-                ItemTypeRow(
-                    id=t.id,
-                    workspace_id=row.id,
-                    **{f: getattr(t, f) for f in _SIMPLE["item_types"][2]},
-                    created_at=row.created_at,
-                    updated_at=row.created_at,
-                )
-            )
-        await self.s.flush()
         return self._entity(row)
 
 
@@ -1320,7 +1274,6 @@ class SqlUnitOfWork:
         self.areas = SqlAreaRepository(s, c, ws)
         self.projects = SqlProjectRepository(s, c, ws)
         self.labels = SqlLabelRepository(s, c, ws)
-        self.item_types = SqlItemTypeRepository(s, c, ws)
         self.agents = SqlAgentRepository(s, c, ws)
         self.calendar_accounts = SqlCalendarAccountRepository(s, c, ws)
         self.tasks = SqlTaskRepository(s, c, ws)
