@@ -7,9 +7,10 @@ import {
   type BackgroundAgentPatch,
   type CalendarAccountPatch,
   type McpAgent,
+  type Unavailable,
   api,
 } from "../lib/api";
-import { formatRelative, formatShort } from "../lib/dates";
+import { formatRelative, formatShort, formatTime } from "../lib/dates";
 import { useGo } from "../lib/nav";
 import {
   qk,
@@ -676,6 +677,155 @@ function GeneralTab() {
   );
 }
 
+const HALF_HOURS = Array.from(
+  { length: 48 },
+  (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`,
+);
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+/** A time of day, on the half hour. A time set another way keeps its own option. */
+function TimeSelect({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const at = value.slice(0, 5);
+  const options = HALF_HOURS.includes(at) ? HALF_HOURS : [...HALF_HOURS, at].sort();
+  return (
+    <select
+      aria-label={label}
+      value={at}
+      onChange={(e) => onChange(e.target.value)}
+      className="field h-10 w-auto desk:h-8"
+    >
+      {options.map((t) => (
+        <option key={t} value={t}>
+          {formatTime(t)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/**
+ * When the day runs, and the times of the week nothing should be planned in. Plan, the
+ * agents' free time, and the calendar's shading all read these. Each change saves at once.
+ */
+function PlanningHours() {
+  const settings = useSettings().data;
+  const patch = usePatchSettings();
+  if (!settings) return null;
+  const blocks = settings.unavailable;
+  const save = (unavailable: Unavailable[]) => patch.mutate({ unavailable });
+  const change = (at: number, fields: Partial<Unavailable>) =>
+    save(blocks.map((u, i) => (i === at ? { ...u, ...fields } : u)));
+  return (
+    <>
+      <Row
+        label="Planning hours"
+        hint="Plan and your agents look for free time between these hours."
+      >
+        <div className="flex flex-wrap items-center gap-2 text-ui text-ink2">
+          <TimeSelect
+            label="Day starts"
+            value={settings.day_start}
+            onChange={(day_start) => patch.mutate({ day_start })}
+          />
+          <span>to</span>
+          <TimeSelect
+            label="Day ends"
+            value={settings.day_end}
+            onChange={(day_end) => patch.mutate({ day_end })}
+          />
+        </div>
+      </Row>
+      <Row
+        label="Unavailable times"
+        hint="Nothing is planned in these, by Plan or by an agent. For example Work, Monday to Friday, 9 to 6."
+      >
+        <div className="flex flex-col gap-4">
+          {blocks.map((u, i) => {
+            const name = u.label || "Unavailable time";
+            return (
+              <div
+                // Rows have no id; a saved label remounts its input with the new text.
+                key={`${i}-${u.label}`}
+                className="flex flex-wrap items-center gap-2 text-ui text-ink2"
+              >
+                <input
+                  aria-label="What it is"
+                  placeholder="Work"
+                  defaultValue={u.label}
+                  maxLength={60}
+                  onBlur={(e) => {
+                    if (e.target.value.trim() !== u.label)
+                      change(i, { label: e.target.value.trim() });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                  className="field h-10 w-full max-w-[160px] desk:h-8"
+                />
+                <div className="seg" role="group" aria-label={`Days of ${name}`}>
+                  {DAYS.map((day, d) => (
+                    <button
+                      key={day}
+                      type="button"
+                      aria-label={day}
+                      aria-pressed={u.days.includes(d)}
+                      onClick={() => {
+                        const days = u.days.includes(d)
+                          ? u.days.filter((x) => x !== d)
+                          : [...u.days, d];
+                        // A time on no day is removed with Remove, not by its last day.
+                        if (days.length) change(i, { days });
+                      }}
+                    >
+                      {day.slice(0, 2)}
+                    </button>
+                  ))}
+                </div>
+                <TimeSelect
+                  label={`${name} starts`}
+                  value={u.start}
+                  onChange={(start) => change(i, { start })}
+                />
+                <span>to</span>
+                <TimeSelect
+                  label={`${name} ends`}
+                  value={u.end}
+                  onChange={(end) => change(i, { end })}
+                />
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  aria-label={`Remove ${name}`}
+                  onClick={() => save(blocks.filter((_, j) => j !== i))}
+                >
+                  Remove
+                </button>
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            className="btn btn-sm self-start"
+            onClick={() =>
+              save([...blocks, { label: "", days: [0, 1, 2, 3, 4], start: "09:00", end: "17:00" }])
+            }
+          >
+            Add a time
+          </button>
+        </div>
+      </Row>
+    </>
+  );
+}
+
 function CalendarsTab() {
   const qc = useQueryClient();
   const data = useCalendarAccounts().data;
@@ -706,6 +856,7 @@ function CalendarsTab() {
           </p>
         )}
         <div className="mt-3">
+          <PlanningHours />
           {accounts.length > 0 && (
             <Row
               label="Sync Slate's items"

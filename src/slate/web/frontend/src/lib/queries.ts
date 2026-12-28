@@ -723,8 +723,9 @@ export function usePatchSettings() {
   return useMutation({
     mutationFn: api.patchSettings,
     onError: errorToast,
-    onSuccess: (s) => {
+    onSuccess: (s, sent) => {
       qc.setQueryData(qk.settings, s);
+      if (sent.timezone === undefined) return;
       qc.invalidateQueries({ queryKey: ["agenda"] });
       useUI.getState().toast({ message: `Time zone set to ${s.timezone}` });
     },

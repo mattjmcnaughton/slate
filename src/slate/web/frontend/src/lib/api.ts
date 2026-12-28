@@ -17,8 +17,20 @@ export interface User {
   via: string;
 }
 
+/** A time of the week when nothing should be planned. Days: 0 is Monday, 6 is Sunday. */
+export interface Unavailable {
+  label: string;
+  days: number[];
+  start: string;
+  end: string;
+}
+
 export interface Settings {
   timezone: string;
+  /** Plan and the agents look for free time between these, as "09:00:00". */
+  day_start: string;
+  day_end: string;
+  unavailable: Unavailable[];
 }
 
 export interface Recurrence {
@@ -735,7 +747,7 @@ export const api = {
 
   me: () => get<User>("/api/me"),
   settings: () => get<Settings>("/api/settings"),
-  patchSettings: (body: Settings) => patch<Settings>("/api/settings", body),
+  patchSettings: (body: Partial<Settings>) => patch<Settings>("/api/settings", body),
 
   areas: () => get<Area[]>("/api/areas"),
   createArea: (body: AreaIn) => post<Area>("/api/areas", body),

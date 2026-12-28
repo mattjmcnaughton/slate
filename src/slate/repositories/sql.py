@@ -711,6 +711,7 @@ class SqlSettingsRepository(_Owned):
             agent_mode=AgentMode(row.agent_mode or "suggest"),
             agent_instructions=row.agent_instructions or "",
             background_agents=dict(row.background_agents or {}),
+            planning=dict(row.planning or {}),
         )
 
     async def save(self, settings: Settings) -> Settings:
@@ -722,6 +723,7 @@ class SqlSettingsRepository(_Owned):
         row.agent_mode = str(settings.agent_mode)
         row.agent_instructions = settings.agent_instructions
         row.background_agents = dict(settings.background_agents)
+        row.planning = dict(settings.planning)
         await self.s.flush()
         return settings
 

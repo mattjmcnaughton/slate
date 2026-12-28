@@ -8,7 +8,7 @@
  * from data already loaded: no AI call, no extra query.
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type CalendarSync, type ExternalEvent, type Finished, type Task, api } from "../lib/api";
 import {
   addDays,
@@ -20,6 +20,7 @@ import {
   formatRelative,
   formatTime,
   monthName,
+  weekday,
   weekdayName,
 } from "../lib/dates";
 import { isEditable } from "../lib/keys";
@@ -34,6 +35,7 @@ import {
   useCalendarEvents,
   useCalendarSync,
   useLookups,
+  useSettings,
 } from "../lib/queries";
 import { useUI } from "../stores/ui";
 import { type EventDraft, EventSheet } from "./CalendarEvent";
@@ -43,9 +45,14 @@ import { IconCheck, IconChevron, IconChevronLeft, IconRepeat, IconSync } from ".
 const HOUR = 52; // px per hour
 const START = 7; // first hour drawn
 const END = 24;
-const DAY_START = 9 * 60; // Plan places work between 9 and 6
-const DAY_END = 18 * 60;
 const GUESS = 30; // minutes Plan assumes for an item with no duration
+
+/** A time the owner marked unavailable, on one day. */
+interface Band {
+  start: number; // minutes from midnight
+  end: number;
+  label: string;
+}
 
 type Kind = "block" | "point" | "ghost" | "suggested";
 interface Placed {
@@ -94,6 +101,28 @@ const NavContext = createContext<Nav>({ setFocus: () => {}, shift: () => {} });
 const isOpen = (t: Task) => t.status !== "done" && t.status !== "canceled";
 const mins = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 const clock = (m: number) => formatTime(addMinutes("00:00", m));
+
+/**
+ * The owner's planning hours (9 to 6 until they are loaded) and, for a date, the times
+ * they marked unavailable. Plan looks for free time inside the hours and outside those.
+ */
+function usePlanning() {
+  const s = useSettings().data;
+  return useMemo(() => {
+    const blocks = s?.unavailable ?? [];
+    return {
+      // Nothing is drawn before the grid's first hour, so nothing is placed there.
+      start: Math.max(START * 60, s ? mins(s.day_start) : 9 * 60),
+      end: s ? mins(s.day_end) : 18 * 60,
+      on: (date: string): Band[] =>
+        blocks
+          // The server counts days from Monday; weekday() counts from Sunday.
+          .filter((u) => u.days.includes((weekday(date) + 6) % 7))
+          .map((u) => ({ start: mins(u.start), end: mins(u.end), label: u.label })),
+    };
+  }, [s]);
+}
+type Hours = ReturnType<typeof usePlanning>;
 
 function colorOf(t: Task, l: Lookups): string {
   const p = t.project_id ? l.projects.get(t.project_id) : undefined;
@@ -313,18 +342,24 @@ function RangeBar({ week }: { week: boolean }) {
   );
 }
 
-/** Plan: each Anytime item, longest first, into the first free gap between 9 and 6. */
-function plan(day: Day, items: Task[], from: number): Placed[] {
-  const busy = [...day.timed.filter((p) => p.minutes > 0 && isOpen(p.task)), ...day.events].map(
-    (p) => [p.start, p.start + p.minutes] as const,
-  );
+/**
+ * Plan: each Anytime item, longest first, into the first free gap in the owner's planning
+ * hours, around what is on the calendar and the times marked unavailable.
+ */
+function plan(day: Day, items: Task[], from: number, hours: Hours): Placed[] {
+  const busy = [
+    ...[...day.timed.filter((p) => p.minutes > 0 && isOpen(p.task)), ...day.events].map(
+      (p) => [p.start, p.start + p.minutes] as const,
+    ),
+    ...hours.on(day.date).map((b) => [b.start, b.end] as const),
+  ];
   const out: Placed[] = [];
   const todo = [...items].sort(
     (a, b) => (b.duration_minutes ?? GUESS) - (a.duration_minutes ?? GUESS),
   );
   for (const t of todo) {
     const need = t.duration_minutes ?? GUESS;
-    let at = Math.max(DAY_START, Math.ceil(from / 15) * 15);
+    let at = Math.max(hours.start, Math.ceil(from / 15) * 15);
     for (;;) {
       const clash = [...busy, ...out.map((p) => [p.start, p.start + p.minutes] as const)].find(
         ([s, e]) => at < e && s < at + need,
@@ -332,7 +367,7 @@ function plan(day: Day, items: Task[], from: number): Placed[] {
       if (!clash) break;
       at = Math.ceil(clash[1] / 15) * 15;
     }
-    if (at + need > DAY_END) continue;
+    if (at + need > hours.end) continue;
     out.push({
       key: `plan-${t.id}`,
       task: t,
@@ -500,10 +535,34 @@ function CalendarErrors({ errors }: { errors: string[] }) {
   );
 }
 
-function Grid({ children, now }: { children: React.ReactNode; now?: number }) {
+function Grid({
+  children,
+  now,
+  bands,
+}: {
+  children: React.ReactNode;
+  now?: number;
+  /** Times marked unavailable, shaded behind the day's blocks. */
+  bands?: Band[];
+}) {
   const hours = Array.from({ length: END - START }, (_, i) => START + i);
   return (
     <div className="relative" style={{ height: (END - START) * HOUR }}>
+      {bands?.map((b) => {
+        const top = Math.max(b.start, START * 60);
+        return (
+          <div
+            key={`${b.start}-${b.end}-${b.label}`}
+            title={`${b.label || "Unavailable"}, ${clock(b.start)} to ${clock(b.end)}`}
+            className="absolute inset-x-0 overflow-hidden bg-hover/70"
+            style={{ top: ((top - START * 60) / 60) * HOUR, height: ((b.end - top) / 60) * HOUR }}
+          >
+            <span className="absolute bottom-1 right-1.5 max-w-full truncate text-micro text-ink3">
+              {b.label || "Unavailable"}
+            </span>
+          </div>
+        );
+      })}
       {hours.map((h) => (
         <div
           key={h}
@@ -770,8 +829,9 @@ function DayView({ planning }: { planning: boolean }) {
   const hasCalendars = Boolean(useCalendarAccounts().data?.accounts.length);
   const setSelected = nav.setFocus;
   const date = nav.focus ?? today;
-  // After 6 there is no free time left today, so Plan works on tomorrow.
-  const rollover = planning && date === today && now > DAY_END - 60;
+  const hours = usePlanning();
+  // In the last hour of the day there is no free time left, so Plan works on tomorrow.
+  const rollover = planning && date === today && now > hours.end - 60;
   const shownDate = rollover && date ? addDays(date, 1) : date;
   const day = days.find((d) => d.date === shownDate);
   const isToday = shownDate === today;
@@ -782,16 +842,18 @@ function DayView({ planning }: { planning: boolean }) {
   // the current run, so Plan leaves those alone.
   const movable = (t: Task) => t.due_date === shownDate || t.due_date === date || late.includes(t);
   const suggestions =
-    planning && day ? plan(day, [...late, ...anytime].filter(movable), isToday ? now : 0) : [];
+    planning && day
+      ? plan(day, [...late, ...anytime].filter(movable), isToday ? now : 0, hours)
+      : [];
   const apply = useApplyPlan();
   const placed = new Set(suggestions.map((s) => s.task.id));
   const blocks = lay<Laid>([...(day?.timed ?? []), ...(day?.events ?? []), ...suggestions]);
   const sub = day ? `${formatLong(day.date)} · ${formatDuration(day.planned)} planned` : undefined;
-  const fits = `fits ${suggestions.length} anytime ${suggestions.length === 1 ? "item" : "items"} into free time between 9 and 6.`;
+  const fits = `fits ${suggestions.length} anytime ${suggestions.length === 1 ? "item" : "items"} into free time between ${clock(hours.start)} and ${clock(hours.end)}.`;
   const banner = !suggestions.length
     ? "Nothing left to place."
     : rollover
-      ? `It's after 6, so Plan ${fits.replace("free time", "tomorrow's free time")}`
+      ? `It's after ${clock(hours.end - 60)}, so Plan ${fits.replace("free time", "tomorrow's free time")}`
       : `Plan ${fits}`;
 
   return (
@@ -863,7 +925,7 @@ function DayView({ planning }: { planning: boolean }) {
       <div className="flex pr-2 pt-2 desk:pr-4">
         <Gutter />
         <div className="relative min-w-0 flex-1">
-          <Grid now={isToday ? now : undefined}>
+          <Grid now={isToday ? now : undefined} bands={day ? hours.on(day.date) : undefined}>
             {blocks.map((p) => (
               <Laid key={p.key} p={p} lookups={lookups} />
             ))}
@@ -880,6 +942,7 @@ function WeekView() {
   const lookups = useLookups();
   const go = useGo();
   const now = useNowMinutes();
+  const hours = usePlanning();
   const total = days.reduce((s, d) => s + d.planned, 0);
   const first = days[0]?.date;
   const last = days[days.length - 1]?.date;
@@ -1053,7 +1116,7 @@ function WeekView() {
           <Gutter />
           {days.map((d) => (
             <div key={d.date} className="relative min-w-0 flex-1 border-l border-line/60">
-              <Grid now={d.date === today ? now : undefined}>
+              <Grid now={d.date === today ? now : undefined} bands={hours.on(d.date)}>
                 {lay<Laid>([...d.timed, ...d.events]).map((p) => (
                   <Laid key={p.key} p={p} lookups={lookups} compact />
                 ))}

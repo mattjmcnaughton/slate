@@ -364,6 +364,8 @@ async def test_agent_settings_pending_changes_and_messages(raw_factory):
         s = await uow.settings.get()
         assert (s.agent_enabled, s.agent_mode, s.agent_instructions) == (False, "suggest", "")
         s.agent_enabled, s.agent_mode, s.agent_instructions = True, AgentMode.APPLY, "Be brief"
+        assert s.planning == {}
+        s.planning = {"day_start": "07:00:00", "unavailable": [{"label": "Work", "days": [0]}]}
         await uow.settings.save(s)
         p = await uow.pending_changes.add(
             PendingChange(
@@ -382,6 +384,7 @@ async def test_agent_settings_pending_changes_and_messages(raw_factory):
     async with raw_factory(ws_a) as uow:
         s = await uow.settings.get()
         assert (s.agent_enabled, s.agent_mode, s.agent_instructions) == (True, "apply", "Be brief")
+        assert s.planning["unavailable"] == [{"label": "Work", "days": [0]}]
         got = await uow.pending_changes.get(p.id)
         assert got.input == {"tasks": [{"title": "x"}]} and got.status == PendingStatus.PENDING
         got.status, got.result = PendingStatus.APPLIED, {"ok": 1}

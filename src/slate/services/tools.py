@@ -57,6 +57,7 @@ from slate.dtos import tools as t
 from slate.repositories.base import NotFoundError
 from slate.scheduling import next_due, occurrences
 from slate.scheduling.types import RecurrenceMode
+from slate.services import planning
 from slate.services.agenda import finished_by_day
 from slate.services.calendar_provider import CalendarError
 from slate.services.tasks import TaskService, ValidationError, assignee_ref, parse_task_ref
@@ -1125,7 +1126,9 @@ def _merged(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
 
 async def get_free_busy(svc: TaskService, a: t.FreeBusyIn) -> t.FreeBusy:
     _range(a)
-    if a.day_end <= a.day_start:
+    hours = planning.read(await svc.uow.settings.get())
+    day_start, day_end = a.day_start or hours.day_start, a.day_end or hours.day_end
+    if day_end <= day_start:
         raise ValidationError("day_end is not after day_start")
     found, errors = await _calendars().list_events(_container(svc), svc.uow, a.start, a.end)
     spans: dict[date, list[tuple[int, int]]] = {}
@@ -1143,11 +1146,16 @@ async def get_free_busy(svc: TaskService, a: t.FreeBusyIn) -> t.FreeBusy:
     for task, day in await _slate_blocks(svc, a.start, a.end):
         if task.due_time and task.duration_minutes:
             block(day, task.due_time, task.duration_minutes)
-    first = a.day_start.hour * 60 + a.day_start.minute
-    last = a.day_end.hour * 60 + a.day_end.minute
+    first = day_start.hour * 60 + day_start.minute
+    last = day_end.hour * 60 + day_end.minute
     days = []
     for i in range((a.end - a.start).days + 1):
         day = a.start + timedelta(days=i)
+        taken = planning.unavailable_on(hours, day)
+        for u in taken:
+            spans.setdefault(day, []).append(
+                (u.start.hour * 60 + u.start.minute, u.end.hour * 60 + u.end.minute)
+            )
         busy = _merged(spans.get(day, []))
         free, at = [], first
         for lo, hi in busy:
@@ -1162,6 +1170,9 @@ async def get_free_busy(svc: TaskService, a: t.FreeBusyIn) -> t.FreeBusy:
                 busy=[t.Interval(start=_clock(lo), end=_clock(hi)) for lo, hi in busy],
                 free=[t.Interval(start=_clock(lo), end=_clock(hi)) for lo, hi in free],
                 all_day=all_day.get(day, []),
+                unavailable=[
+                    t.UnavailableRow(start=u.start, end=u.end, label=u.label) for u in taken
+                ],
             )
         )
     return t.FreeBusy(days=days, errors=[e["message"] for e in errors])
@@ -1709,7 +1720,8 @@ CATALOG: tuple[CatalogTool, ...] = (
         "get_free_busy",
         "read",
         "When the owner is busy and free on each day from start to end, from the same events "
-        "and Slate blocks as find_events. Use it before giving an item a time.",
+        "and Slate blocks as find_events, within the owner's planning hours and around the "
+        "times they marked unavailable. Use it before giving an item a time.",
         t.FreeBusyIn,
         get_free_busy,
     ),

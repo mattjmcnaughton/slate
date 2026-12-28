@@ -143,6 +143,7 @@ class WorkspaceRow(Base):
     agent_mode: Mapped[str] = mapped_column(String(16), default="suggest")
     agent_instructions: Mapped[str] = mapped_column(Text, default="")
     background_agents: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=dict)
+    planning: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(TS)
 
 

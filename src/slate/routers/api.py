@@ -66,6 +66,7 @@ from slate.dtos import (
 )
 from slate.repositories.base import NotFoundError
 from slate.services import agents as agent_service
+from slate.services import planning
 from slate.services.accounts import issue_key, rename_key, revoke_key
 from slate.services.agenda import build_agenda, finished_by_day, project_progress
 from slate.services.export import export_workspace
@@ -184,24 +185,33 @@ async def me(user: UserDep) -> UserOut:
 
 @router.get("/settings", response_model=SettingsOut, tags=["account"])
 async def get_settings(svc: ServiceDep) -> SettingsOut:
-    return SettingsOut(timezone=(await svc.uow.settings.get()).timezone)
+    s = await svc.uow.settings.get()
+    return SettingsOut(timezone=s.timezone, **planning.read(s).model_dump())
 
 
 @router.patch("/settings", response_model=SettingsOut, tags=["account"])
 async def patch_settings(
     body: SettingsPatch, svc: ServiceDep, user: BrowserUserDep, request: Request
 ) -> SettingsOut:
-    try:
-        ZoneInfo(body.timezone)
-    except (ZoneInfoNotFoundError, ValueError) as e:
-        raise HTTPException(422, f"Unknown time zone {body.timezone}") from e
     s = await svc.uow.settings.get()
-    s.timezone = body.timezone
+    if body.timezone is not None:
+        try:
+            ZoneInfo(body.timezone)
+        except (ZoneInfoNotFoundError, ValueError) as e:
+            raise HTTPException(422, f"Unknown time zone {body.timezone}") from e
+        s.timezone = body.timezone
+    hours = body.model_dump(include={"day_start", "day_end", "unavailable"}, exclude_none=True)
+    try:
+        plan = planning.Planning.model_validate(planning.read(s).model_dump() | hours)
+    except ValueError as e:
+        raise HTTPException(422, "The day ends after it starts") from e
+    s.planning = planning.stored(plan)
     await svc.uow.settings.save(s)
     await svc.uow.commit()
-    # Daily agents run at an hour in this zone; their schedule is held in memory.
-    await request.app.state.background.refresh(user.workspace_id)
-    return SettingsOut(timezone=s.timezone)
+    if body.timezone is not None:
+        # Daily agents run at an hour in this zone; their schedule is held in memory.
+        await request.app.state.background.refresh(user.workspace_id)
+    return SettingsOut(timezone=s.timezone, **plan.model_dump())
 
 
 # --- API keys (browser session only) ---------------------------------------------------

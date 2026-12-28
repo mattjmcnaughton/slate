@@ -29,7 +29,10 @@ export const Day = view("/calendar", { agentClosed: true });
 export const DayDark = dark(Day);
 export const DayPhone = phone(view("/calendar"));
 export const DayPhoneDark = dark(DayPhone);
-/** Plan places Anytime items, longest first, into gaps between 9 and 6. No AI call. */
+/**
+ * Plan places Anytime items, longest first, into gaps in the owner's planning hours,
+ * around the times marked unavailable (shaded). No AI call.
+ */
 export const DayPlan = view("/calendar/plan", { agentClosed: true });
 export const DayPlanPhone = phone(view("/calendar/plan"));
 export const DayPlanPhoneDark = dark(DayPlanPhone);

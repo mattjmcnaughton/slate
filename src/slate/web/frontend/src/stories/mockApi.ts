@@ -23,6 +23,7 @@ import type {
   PendingChange,
   Project,
   Recurrence,
+  Settings,
   Task,
   TaskStatus,
   Token,
@@ -901,6 +902,14 @@ const emptyDb = (): Db => ({
   seq: 1,
 });
 
+// The time zone and planning hours. Work is unavailable on weekdays, as an owner might set.
+const workspaceSettings: Settings = {
+  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  day_start: "08:00:00",
+  day_end: "21:00:00",
+  unavailable: [{ label: "Work", days: [0, 1, 2, 3, 4], start: "09:00:00", end: "17:00:00" }],
+};
+
 let scenario: Scenario = "demo";
 // Filled at the end of the module, once the seed constants below exist.
 let db: Db;
@@ -1511,9 +1520,10 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
         via: "dev",
       };
     case "GET settings":
-      return { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+      return workspaceSettings;
     case "PATCH settings":
-      return body;
+      Object.assign(workspaceSettings, body);
+      return workspaceSettings;
     case "GET areas":
       return db.areas;
     case "GET labels":

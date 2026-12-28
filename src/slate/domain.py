@@ -205,6 +205,8 @@ class Settings:
     agent_instructions: str = ""  # AGENT.md
     # Background agents by key: {"mode": ..., "last_run_at": iso, "day": iso, "calls": n}.
     background_agents: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Planning hours and unavailable times, as stored (``services/planning.py``).
+    planning: dict[str, Any] = field(default_factory=dict)
 
 
 class PendingStatus(StrEnum):
@@ -355,6 +357,7 @@ class Workspace:
     agent_mode: str = "suggest"
     agent_instructions: str = ""
     background_agents: dict[str, dict[str, Any]] = field(default_factory=dict)
+    planning: dict[str, Any] = field(default_factory=dict)
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None
 

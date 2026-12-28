@@ -964,3 +964,48 @@ def test_review_forgets_what_agents_did_after_thirty_days_and_keeps_what_waits(c
         "New task: Newest",
     ]
     assert rows[0]["id"] == waiting["pending_change_ids"][0] and rows[0]["status"] == "pending"
+
+
+def test_free_time_is_found_in_the_owners_hours_and_around_unavailable_times(client):
+    key, _ = _mcp_key(client)
+    assert client.get("/api/settings").json() == {
+        "timezone": "America/New_York",
+        "day_start": "09:00:00",
+        "day_end": "18:00:00",
+        "unavailable": [],
+    }
+    work = {"label": "Work", "days": [4, 0, 1, 2, 3], "start": "09:00", "end": "17:30"}
+    r = client.patch(
+        "/api/settings", json={"day_start": "07:00", "day_end": "22:00", "unavailable": [work]}
+    )
+    assert r.status_code == 200 and r.json()["unavailable"][0]["days"] == [0, 1, 2, 3, 4]
+    # Sending one field keeps the others; a day that ends before it starts is refused.
+    assert (
+        client.patch("/api/settings", json={"timezone": "Europe/Rome"}).json()["day_end"]
+        == "22:00:00"
+    )
+    assert client.patch("/api/settings", json={"day_end": "06:00"}).status_code == 422
+    bad = {**work, "end": "08:00"}
+    assert client.patch("/api/settings", json={"unavailable": [bad]}).status_code == 422
+    assert len(client.get("/api/settings").json()["unavailable"]) == 1
+
+    # 2026-11-23 is a Monday and 2026-11-22 a Sunday. A Slate block is busy on both.
+    for day in ("2026-11-22", "2026-11-23"):
+        block = {"title": "Run", "due_date": day, "due_time": "07:30", "duration_minutes": 45}
+        assert client.post("/api/tasks", json=block).status_code == 201
+    spans = lambda rows: [(r["start"][:5], r["end"][:5]) for r in rows]  # noqa: E731
+    sun, mon = call(client, key, "get_free_busy", {"start": "2026-11-22", "end": "2026-11-23"})[
+        "days"
+    ]
+    assert spans(sun["free"]) == [("07:00", "07:30"), ("08:15", "22:00")]
+    assert sun["unavailable"] == []
+    assert spans(mon["busy"]) == [("07:30", "08:15"), ("09:00", "17:30")]
+    assert spans(mon["free"]) == [("07:00", "07:30"), ("08:15", "09:00"), ("17:30", "22:00")]
+    assert [(u["label"]["untrusted"], u["start"][:5]) for u in mon["unavailable"]] == [
+        ("Work", "09:00")
+    ]
+    # An agent can still ask about other hours.
+    asked = {"start": "2026-11-23", "end": "2026-11-23", "day_start": "12:00", "day_end": "19:00"}
+    assert spans(call(client, key, "get_free_busy", asked)["days"][0]["free"]) == [
+        ("17:30", "19:00")
+    ]

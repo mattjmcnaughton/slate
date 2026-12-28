@@ -294,10 +294,20 @@ class Interval(Out):
     end: time
 
 
+class UnavailableRow(Interval):
+    label: Untrusted = Field(description="What the owner called it, such as Work.")
+
+
 class FreeBusyDay(Out):
     date: date
-    busy: list[Interval] = Field(description="Timed events and Slate blocks, merged.")
+    busy: list[Interval] = Field(
+        description="Timed events, Slate blocks, and the owner's unavailable times, merged."
+    )
     free: list[Interval] = Field(description="The gaps between day_start and day_end.")
+    unavailable: list[UnavailableRow] = Field(
+        default=[],
+        description="Times the owner marked unavailable that day. They count as busy.",
+    )
     all_day: list[Untrusted] = Field(
         default=[], description="All-day events that day. They do not count as busy."
     )
@@ -388,8 +398,12 @@ class DateRange(In):
 
 
 class FreeBusyIn(DateRange):
-    day_start: time = Field(default=time(9), description="Free time is looked for from here.")
-    day_end: time = Field(default=time(18), description="And up to here.")
+    day_start: time | None = Field(
+        default=None,
+        description="Free time is looked for from here. Leave out to use the owner's "
+        "planning hours.",
+    )
+    day_end: time | None = Field(default=None, description="And up to here.")
 
 
 class SaveEvent(In):

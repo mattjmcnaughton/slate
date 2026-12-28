@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from slate.domain import ApiKeyKind, ProjectStatus, TaskStatus
+from slate.services.planning import Planning, Unavailable
 
 
 class Model(BaseModel):
@@ -136,12 +137,19 @@ class ConsentResult(Model):
     redirect_to: str = Field(description="Where the browser goes next: back to the client.")
 
 
-class SettingsOut(Model):
+class SettingsOut(Planning):
+    """The time zone, and the planning hours Plan and the agents look for free time in."""
+
     timezone: str
 
 
 class SettingsPatch(Model):
-    timezone: str
+    """Unsent fields stay as they are. ``unavailable`` replaces the whole list."""
+
+    timezone: str | None = None
+    day_start: time | None = None
+    day_end: time | None = None
+    unavailable: list[Unavailable] | None = Field(default=None, max_length=20)
 
 
 class RecurrenceOut(Model):
