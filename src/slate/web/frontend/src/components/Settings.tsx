@@ -7,13 +7,15 @@ import {
   type BackgroundAgentPatch,
   type CalendarAccountPatch,
   type McpAgent,
+  type Skip,
   type Unavailable,
   api,
 } from "../lib/api";
-import { formatRelative, formatShort, formatTime } from "../lib/dates";
+import { addDays, formatRelative, formatShort, formatTime, weekday } from "../lib/dates";
 import { useGo } from "../lib/nav";
 import {
   qk,
+  useAgenda,
   useAgentSettings,
   useAgents,
   useApiKeyMutations,
@@ -42,6 +44,7 @@ import { SUGGEST } from "./Panels";
 import { Avatar } from "./People";
 import { ModeSeg, modeDoes } from "./Review";
 import { Switch } from "./Switch";
+import { IconClose } from "./icons";
 
 const TABS = [
   { to: "/settings/rules", label: "How I work" },
@@ -774,11 +777,123 @@ function TimeSelect({
 }
 
 /**
+ * The dates one unavailable time is skipped on, such as Work in a week off: the time is
+ * free on those dates and back afterwards, and its weekly rule is untouched.
+ */
+function Skips({
+  name,
+  skip,
+  today,
+  onChange,
+}: {
+  name: string;
+  skip: Skip[];
+  today: string;
+  onChange: (skip: Skip[]) => void;
+}) {
+  const [picking, setPicking] = useState<Skip | null>(null);
+  const monday = addDays(today, -((weekday(today) + 6) % 7));
+  const week = { start: monday, end: addDays(monday, 6) };
+  const same = (a: Skip, b: Skip) => a.start === b.start && a.end === b.end;
+  const add = (s: Skip) => {
+    if (!skip.some((x) => same(x, s))) onChange([...skip, s]);
+  };
+  const dates = (s: Skip) =>
+    s.start === s.end
+      ? formatShort(s.start, today)
+      : `${formatShort(s.start, today)} to ${formatShort(s.end, today)}`;
+  // Skips that are over stay stored for a while, for the calendar's past days; hide them.
+  const shown = skip.filter((s) => s.end >= today);
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-ui text-ink2">
+      {shown.map((s) => (
+        <span
+          key={`${s.start}-${s.end}`}
+          className="inline-flex h-8 items-center gap-1 rounded-md bg-accent/20 pl-2.5 pr-1 text-ink"
+        >
+          {same(s, week) ? "Skipped this week" : `Skipped ${dates(s)}`}
+          <button
+            type="button"
+            aria-label={`Stop skipping ${name} ${dates(s)}`}
+            title="Stop skipping"
+            className="icon-btn h-6 w-6"
+            onClick={() => onChange(skip.filter((x) => !same(x, s)))}
+          >
+            <IconClose size={11} />
+          </button>
+        </span>
+      ))}
+      {picking ? (
+        // On a line of its own, so the two dates and their buttons stay together.
+        <div className="flex basis-full flex-wrap items-center gap-2">
+          <input
+            type="date"
+            aria-label={`Skip ${name} from`}
+            value={picking.start}
+            min={today}
+            onChange={(e) => {
+              const start = e.target.value;
+              if (start) setPicking({ start, end: picking.end < start ? start : picking.end });
+            }}
+            className="field h-10 w-auto desk:h-8"
+          />
+          <span>to</span>
+          <input
+            type="date"
+            aria-label={`Skip ${name} to`}
+            value={picking.end}
+            min={picking.start}
+            onChange={(e) => e.target.value && setPicking({ ...picking, end: e.target.value })}
+            className="field h-10 w-auto desk:h-8"
+          />
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={picking.end < picking.start}
+            onClick={() => {
+              add(picking);
+              setPicking(null);
+            }}
+          >
+            Skip
+          </button>
+          <button type="button" className="btn-ghost btn-sm" onClick={() => setPicking(null)}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <>
+          {!shown.some((s) => same(s, week)) && (
+            <button
+              type="button"
+              className="btn-ghost btn-sm"
+              aria-label={`Skip ${name} this week`}
+              onClick={() => add(week)}
+            >
+              Skip this week
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn-ghost btn-sm"
+            aria-label={`Skip ${name} on dates`}
+            onClick={() => setPicking({ start: today, end: today })}
+          >
+            Skip dates
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
  * When the day runs, and the times of the week nothing should be planned in. Plan, the
  * agents' free time, and the calendar's shading all read these. Each change saves at once.
  */
 function PlanningHours() {
   const settings = useSettings().data;
+  const today = useAgenda().data?.today;
   const patch = usePatchSettings();
   if (!settings) return null;
   const blocks = settings.unavailable;
@@ -807,7 +922,7 @@ function PlanningHours() {
       </Row>
       <Row
         label="Unavailable times"
-        hint="Nothing is planned in these, by Plan or by an agent. For example Work, Monday to Friday, 9 to 6."
+        hint="Nothing is planned in these, by Plan or by an agent. For example Work, Monday to Friday, 9 to 6. Skip one for a day off or a week away: it is free on those dates and back afterwards."
       >
         <div className="flex flex-col gap-4">
           {blocks.map((u, i) => {
@@ -816,60 +931,70 @@ function PlanningHours() {
               <div
                 // Rows have no id; a saved label remounts its input with the new text.
                 key={`${i}-${u.label}`}
-                className="flex flex-wrap items-center gap-2 text-ui text-ink2"
+                className="flex flex-col gap-1.5"
               >
-                <input
-                  aria-label="What it is"
-                  placeholder="Work"
-                  defaultValue={u.label}
-                  maxLength={60}
-                  onBlur={(e) => {
-                    if (e.target.value.trim() !== u.label)
-                      change(i, { label: e.target.value.trim() });
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") e.currentTarget.blur();
-                  }}
-                  className="field h-10 w-full max-w-[160px] desk:h-8"
-                />
-                <div className="seg" role="group" aria-label={`Days of ${name}`}>
-                  {DAYS.map((day, d) => (
-                    <button
-                      key={day}
-                      type="button"
-                      aria-label={day}
-                      aria-pressed={u.days.includes(d)}
-                      onClick={() => {
-                        const days = u.days.includes(d)
-                          ? u.days.filter((x) => x !== d)
-                          : [...u.days, d];
-                        // A time on no day is removed with Remove, not by its last day.
-                        if (days.length) change(i, { days });
-                      }}
-                    >
-                      {day.slice(0, 2)}
-                    </button>
-                  ))}
+                <div className="flex flex-wrap items-center gap-2 text-ui text-ink2">
+                  <input
+                    aria-label="What it is"
+                    placeholder="Work"
+                    defaultValue={u.label}
+                    maxLength={60}
+                    onBlur={(e) => {
+                      if (e.target.value.trim() !== u.label)
+                        change(i, { label: e.target.value.trim() });
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") e.currentTarget.blur();
+                    }}
+                    className="field h-10 w-full max-w-[160px] desk:h-8"
+                  />
+                  <div className="seg" role="group" aria-label={`Days of ${name}`}>
+                    {DAYS.map((day, d) => (
+                      <button
+                        key={day}
+                        type="button"
+                        aria-label={day}
+                        aria-pressed={u.days.includes(d)}
+                        onClick={() => {
+                          const days = u.days.includes(d)
+                            ? u.days.filter((x) => x !== d)
+                            : [...u.days, d];
+                          // A time on no day is removed with Remove, not by its last day.
+                          if (days.length) change(i, { days });
+                        }}
+                      >
+                        {day.slice(0, 2)}
+                      </button>
+                    ))}
+                  </div>
+                  <TimeSelect
+                    label={`${name} starts`}
+                    value={u.start}
+                    onChange={(start) => change(i, { start })}
+                  />
+                  <span>to</span>
+                  <TimeSelect
+                    label={`${name} ends`}
+                    value={u.end}
+                    onChange={(end) => change(i, { end })}
+                  />
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    aria-label={`Remove ${name}`}
+                    onClick={() => save(blocks.filter((_, j) => j !== i))}
+                  >
+                    Remove
+                  </button>
                 </div>
-                <TimeSelect
-                  label={`${name} starts`}
-                  value={u.start}
-                  onChange={(start) => change(i, { start })}
-                />
-                <span>to</span>
-                <TimeSelect
-                  label={`${name} ends`}
-                  value={u.end}
-                  onChange={(end) => change(i, { end })}
-                />
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm"
-                  aria-label={`Remove ${name}`}
-                  onClick={() => save(blocks.filter((_, j) => j !== i))}
-                >
-                  Remove
-                </button>
+                {today && (
+                  <Skips
+                    name={name}
+                    skip={u.skip ?? []}
+                    today={today}
+                    onChange={(skip) => change(i, { skip })}
+                  />
+                )}
               </div>
             );
           })}

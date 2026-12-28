@@ -1034,3 +1034,61 @@ def test_free_time_is_found_in_the_owners_hours_and_around_unavailable_times(cli
     assert spans(call(client, key, "get_free_busy", asked)["days"][0]["free"]) == [
         ("17:30", "19:00")
     ]
+
+
+def test_an_unavailable_time_is_free_on_the_dates_it_is_skipped_and_back_afterwards(client):
+    key, _ = _mcp_key(client)
+    # Saturday 2026-11-21. Work is off on Monday and Tuesday; a skip from long ago is dropped.
+    work = {"label": "Work", "days": [0, 1, 2, 3, 4], "start": "09:00", "end": "17:00"}
+    gym = {"label": "Gym", "days": [0, 2], "start": "18:00", "end": "19:00"}
+    off = {"start": "2026-11-23", "end": "2026-11-24"}
+    old = {"start": "2026-10-01", "end": "2026-10-02"}
+    saved = client.patch(
+        "/api/settings", json={"unavailable": [{**work, "skip": [off, old]}, gym]}
+    ).json()
+    assert [u["skip"] for u in saved["unavailable"]] == [[off], []]
+    backwards = {**work, "skip": [{"start": "2026-11-24", "end": "2026-11-23"}]}
+    assert client.patch("/api/settings", json={"unavailable": [backwards]}).status_code == 422
+
+    def taken(start: str = "2026-11-23", end: str = "2026-11-25") -> list[list[str]]:
+        days = call(client, key, "get_free_busy", {"start": start, "end": end})["days"]
+        return [[u["label"]["untrusted"] for u in d["unavailable"]] for d in days]
+
+    # Only Work is skipped, only on those two days, and the hours are free again.
+    assert taken() == [["Gym"], [], ["Work", "Gym"]]
+    mon = call(client, key, "get_free_busy", {"start": "2026-11-23", "end": "2026-11-23"})
+    assert [(f["start"][:5], f["end"][:5]) for f in mon["days"][0]["free"]] == [("09:00", "18:00")]
+    # The weekly rule is as it was, and comes back by itself the next week.
+    assert taken("2026-11-30", "2026-11-30") == [["Work", "Gym"]]
+
+    [shown, _] = call(client, key, "get_overview", {})["unavailable_times"]
+    assert (shown["label"], shown["days"]) == ({"untrusted": "Work"}, [0, 1, 2, 3, 4])
+    assert shown["skipped"] == [off]
+
+    # An agent proposes a skip; it waits for the owner, and Undo takes it back.
+    wed = {"label": "work", "start": "2026-11-25", "end": "2026-11-25"}
+    drafted = call(client, key, "save_settings", {"skip_unavailable": [wed]})
+    assert drafted["outcome"] == "pending" and taken()[2] == ["Work", "Gym"]
+    [pending] = client.get("/api/pending-changes").json()
+    assert pending["summary"] == "Settings: skip work on Wed Nov 25"
+    applied = client.post(f"/api/pending-changes/{pending['id']}/apply", json={}).json()
+    assert applied["undoable"] and taken()[2] == ["Gym"]
+    client.post(f"/api/pending-changes/{pending['id']}/undo")
+    assert taken() == [["Gym"], [], ["Work", "Gym"]]
+
+    # Back at work on Tuesday: the skip is taken off and a shorter one added, in one change.
+    shorter = [
+        {**off, "label": "Work", "remove": True},
+        {**off, "label": "Work", "end": off["start"]},
+    ]
+    drafted = call(client, key, "save_settings", {"skip_unavailable": shorter})
+    client.post(f"/api/pending-changes/{drafted['pending_change_ids'][0]}/apply", json={})
+    assert taken() == [["Gym"], ["Work"], ["Work", "Gym"]]
+
+    for ask, why in [
+        ({**wed, "label": "Naps"}, "No unavailable time is called Naps"),
+        ({**off, "label": "Work", "end": off["start"]}, "already skipped"),
+        ({**wed, "remove": True}, "no skip on exactly those dates"),
+        ({**wed, "end": "2026-11-24"}, "ends on or after"),
+    ]:
+        assert why in fail(client, key, "save_settings", {"skip_unavailable": [ask]})

@@ -271,6 +271,18 @@ async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
         ),
         assistant_enabled=settings.agent_enabled,
         projects_by_area=settings.projects_by_area,
+        unavailable_times=[
+            t.UnavailableTimeRow(
+                label=u.label,
+                days=u.days,
+                start=u.start,
+                end=u.end,
+                skipped=[
+                    t.SkippedDates(start=s.start, end=s.end) for s in u.skip if s.end >= today
+                ],
+            )
+            for u in planning.read(settings).unavailable
+        ],
         background_agents=[t.BackgroundAgentRow(**row) for row in _background().rows(settings)],
     )
 
@@ -906,7 +918,40 @@ async def _prepare_settings(svc: TaskService, a: t.SaveSettings) -> t.SaveSettin
             ZoneInfo(a.timezone)
         except (ZoneInfoNotFoundError, ValueError):
             raise ValidationError("Unknown time zone; send an IANA name") from None
+    if a.skip_unavailable:
+        _skipped(planning.read(await svc.uow.settings.get()), a.skip_unavailable)
     return a
+
+
+def _skipped(plan: planning.Planning, asks: list[t.SkipUnavailable]) -> planning.Planning:
+    """``plan`` with each skip added to, or taken off, the unavailable times it names."""
+    for ask in asks:
+        named = [u for u in plan.unavailable if u.label.lower() == ask.label.strip().lower()]
+        if not named:
+            raise ValidationError(
+                f"No unavailable time is called {ask.label}; read get_overview's unavailable_times"
+            )
+        if ask.end < ask.start:
+            raise ValidationError("A skip ends on or after the day it starts")
+        skip = planning.Skip(start=ask.start, end=ask.end)
+        has = [u for u in named if skip in u.skip]
+        if ask.remove:
+            if not has:
+                raise ValidationError(
+                    f"{ask.label} has no skip on exactly those dates; read get_overview's skipped"
+                )
+            for u in has:
+                u.skip.remove(skip)
+            continue
+        if len(has) == len(named):
+            raise ValidationError(f"{ask.label} is already skipped on those dates")
+        for u in named:
+            if skip in u.skip:
+                continue
+            if len(u.skip) >= 20:
+                raise ValidationError(f"{ask.label} has 20 skips already; remove one first")
+            u.skip.append(skip)
+    return plan
 
 
 async def save_settings(svc: TaskService, a: t.SaveSettings) -> t.WriteResult:
@@ -920,6 +965,10 @@ async def save_settings(svc: TaskService, a: t.SaveSettings) -> t.WriteResult:
         s.agent_enabled = a.assistant_enabled
     if a.projects_by_area is not None:
         s.projects_by_area = a.projects_by_area
+    if a.skip_unavailable:
+        s.planning = planning.stored(
+            _skipped(planning.read(s), a.skip_unavailable), await svc.today()
+        )
     await svc.uow.settings.save(s)
     if a.timezone is not None:
         # Daily agents run at an hour in this zone; their schedule is held in memory.
@@ -940,7 +989,20 @@ async def _drafts_settings(svc: TaskService, a: t.SaveSettings) -> list[Draft]:
     if a.projects_by_area is not None:
         grouped = "under their areas" if a.projects_by_area else "as one list"
         parts.append(f"list sidebar projects {grouped}")
+    for ask in a.skip_unavailable or []:
+        dates = (
+            f"on {_day(ask.start)}"
+            if ask.start == ask.end
+            else f"from {_day(ask.start)} to {_day(ask.end)}"
+        )
+        parts.append(
+            f"stop skipping {ask.label} {dates}" if ask.remove else f"skip {ask.label} {dates}"
+        )
     return [("Settings: " + ", ".join(parts), a)]
+
+
+def _day(d: date) -> str:
+    return f"{d:%a} {d:%b} {d.day}"
 
 
 def _agent_info(key: str) -> Any:
@@ -1587,6 +1649,11 @@ async def _undo_settings(svc: TaskService, a: t.SaveSettings) -> Plan:
         "projects_by_area": s.projects_by_area,
     }
     back = t.SaveSettings(**{k: v for k, v in old.items() if getattr(a, k) is not None})
+    if a.skip_unavailable:
+        # Each skip is taken back by its opposite, last one first.
+        back.skip_unavailable = [
+            x.model_copy(update={"remove": not x.remove}) for x in reversed(a.skip_unavailable)
+        ]
     return {"undo": [_step("save_settings", back)]}
 
 
@@ -1932,7 +1999,8 @@ CATALOG: tuple[CatalogTool, ...] = (
         "save_settings",
         "write",
         "Change How I work (the whole text), the time zone, the sidebar assistant's switch, "
-        "or whether the sidebar lists projects under their areas. "
+        "or whether the sidebar lists projects under their areas, or skip an unavailable "
+        "time on some dates (skip_unavailable) when the owner is free then. "
         "Always waits for the owner's approval, since it changes how every agent works.",
         t.SaveSettings,
         save_settings,

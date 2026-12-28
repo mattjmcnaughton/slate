@@ -17,12 +17,20 @@ export interface User {
   via: string;
 }
 
+/** Dates an unavailable time is skipped on, first and last day included. */
+export interface Skip {
+  start: string;
+  end: string;
+}
+
 /** A time of the week when nothing should be planned. Days: 0 is Monday, 6 is Sunday. */
 export interface Unavailable {
   label: string;
   days: number[];
   start: string;
   end: string;
+  /** Dates it does not apply on: free then, and back afterwards. */
+  skip?: Skip[];
 }
 
 export interface Settings {

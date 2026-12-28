@@ -208,6 +208,21 @@ class BackgroundAgentRow(Out):
     last_run_at: str | None
 
 
+class SkippedDates(Out):
+    start: date
+    end: date
+
+
+class UnavailableTimeRow(Out):
+    label: Untrusted = Field(description="What the owner called it, such as Work.")
+    days: list[int] = Field(description="Weekdays it covers: 0 is Monday, 6 is Sunday.")
+    start: time
+    end: time
+    skipped: list[SkippedDates] = Field(
+        description="Dates it is skipped on, first and last day included: free then."
+    )
+
+
 class Overview(Out):
     today: date
     timezone: str
@@ -242,6 +257,11 @@ class Overview(Out):
     )
     background_agents: list[BackgroundAgentRow] = Field(
         default=[], description="Agents that run in the background on the owner's AI key."
+    )
+    unavailable_times: list[UnavailableTimeRow] = Field(
+        default=[],
+        description="Times of the week nothing is planned in, each with the dates it is "
+        "skipped on. get_free_busy has already taken both into account.",
     )
 
 
@@ -596,6 +616,19 @@ class DeleteRecord(In):
     id: UUID
 
 
+class SkipUnavailable(In):
+    label: str = Field(
+        max_length=60, description="The unavailable time's label from get_overview, such as Work."
+    )
+    start: date = Field(description="The first day it is skipped.")
+    end: date = Field(description="The last day it is skipped; the same day for one day.")
+    remove: bool = Field(
+        default=False,
+        description="true takes back a skip: send the start and end of one listed in "
+        "get_overview's skipped. To shorten a skip, remove it and add the shorter one.",
+    )
+
+
 class SaveSettings(In):
     how_i_work: str | None = Field(
         default=None,
@@ -609,6 +642,13 @@ class SaveSettings(In):
     projects_by_area: bool | None = Field(
         default=None,
         description="true lists the sidebar's projects under their areas; false as one list.",
+    )
+    skip_unavailable: list[SkipUnavailable] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=10,
+        description="Free an unavailable time on some dates without changing its weekly "
+        "rule, such as Work while the owner is off this week. It is back after the last day.",
     )
 
 

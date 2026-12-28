@@ -118,6 +118,8 @@ function usePlanning() {
         blocks
           // The server counts days from Monday; weekday() counts from Sunday.
           .filter((u) => u.days.includes((weekday(date) + 6) % 7))
+          // Skipped on this date: the time is free, and nothing is shaded.
+          .filter((u) => !u.skip?.some((s) => s.start <= date && date <= s.end))
           .map((u) => ({ start: mins(u.start), end: mins(u.end), label: u.label })),
     };
   }, [s]);

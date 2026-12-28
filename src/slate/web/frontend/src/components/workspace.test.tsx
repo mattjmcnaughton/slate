@@ -407,6 +407,46 @@ describe("first run", () => {
   });
 });
 
+describe("unavailable times", () => {
+  afterEach(cleanup);
+
+  it("skipping Work this week frees this week on the calendar, and next week it is back", async () => {
+    const open = (route: string) =>
+      render(<StoryApp params={{ route, desk: { conversation: "none" } }}>{null}</StoryApp>);
+    const shaded = () => screen.queryAllByTitle("Work, 9am to 5pm");
+
+    open("/calendar/week");
+    await waitFor(() => expect(shaded()).toHaveLength(5));
+    cleanup();
+
+    open("/settings/calendars");
+    fireEvent.click(await screen.findByRole("button", { name: "Skip Work this week" }));
+    expect(await screen.findByText("Skipped this week")).toBeTruthy();
+    // The weekly rule is as it was.
+    expect(screen.getByRole("button", { name: "Monday" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(screen.queryByRole("button", { name: "Skip Work this week" })).toBeNull();
+    cleanup();
+
+    open("/calendar/week");
+    await screen.findByRole("button", { name: "Next week" });
+    await waitFor(() => expect(screen.queryAllByText("Team standup").length).toBeGreaterThan(0));
+    expect(shaded()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Next week" }));
+    await waitFor(() => expect(shaded()).toHaveLength(5));
+    cleanup();
+
+    // Taking the skip back shades this week again.
+    open("/settings/calendars");
+    fireEvent.click(await screen.findByRole("button", { name: /^Stop skipping Work / }));
+    await screen.findByRole("button", { name: "Skip Work this week" });
+    cleanup();
+    open("/calendar/week");
+    await waitFor(() => expect(shaded()).toHaveLength(5));
+  });
+});
+
 describe("bring your own key", () => {
   afterEach(cleanup);
 

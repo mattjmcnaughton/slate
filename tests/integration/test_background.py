@@ -675,3 +675,24 @@ def test_the_morning_plan_puts_what_is_due_into_free_time_or_moves_it_and_undo_r
     [applied] = [p for p in _changes(c, "applied") if p["origin"] == "plan"]
     assert applied["undoable"] and applied["plan"]["start"] == "14:00"
     assert sender.sent[-1][1].body == "Your plan for today is on your calendar: 1 with a time."
+
+
+def test_the_morning_plan_uses_an_unavailable_time_on_a_day_it_is_skipped(fake_schedule):
+    c = _app_from(_container(model_key_secret=SECRET))
+    assert save_key(c).status_code == 200
+    # Saturday 9:00 in New York, and chores from 10 to 12 are skipped today.
+    today = "2026-11-21"
+    chores = {"label": "Chores", "days": [5], "start": "10:00", "end": "12:00"}
+    chores["skip"] = [{"start": today, "end": today}]
+    c.patch("/api/settings", json={"day_start": "08:00", "unavailable": [chores]})
+    c.patch("/api/agents/plan", json={"enabled": True})
+    passport = _add(c, "Renew passport", due_date=today)
+    calls = fake_schedule(
+        lambda: [background.Slot(ref=passport["key"], start="10:30", reason="Errand.")]
+    )
+    assert c.post("/api/agents/plan/run").json() == {"proposed": 1, "applied": 0}
+    assert (
+        "<free_times>\n- 09:00 to 18:00\n</free_times>\n<unavailable>\n</unavailable>" in calls[0]
+    )
+    [p] = [p for p in _changes(c, "pending") if p["origin"] == "plan"]
+    assert p["plan"] == {"date": today, "start": "10:30", "minutes": 30}

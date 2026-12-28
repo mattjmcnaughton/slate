@@ -209,7 +209,7 @@ async def patch_settings(
         plan = planning.Planning.model_validate(planning.read(s).model_dump() | hours)
     except ValueError as e:
         raise HTTPException(422, "The day ends after it starts") from e
-    s.planning = planning.stored(plan)
+    s.planning = planning.stored(plan, await svc.today())
     await svc.uow.settings.save(s)
     await svc.uow.commit()
     if body.timezone is not None:
