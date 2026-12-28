@@ -33,6 +33,11 @@ interface Props {
   grip?: React.ReactNode;
   /** No swiping while the row is being dragged. */
   noSwipe?: boolean;
+  /**
+   * A run of a repeating item finished today. The item itself is open at its next date,
+   * so the row is drawn done and offers nothing that would finish that next run.
+   */
+  ran?: boolean;
 }
 
 const SWIPE = 72;
@@ -48,13 +53,14 @@ export function TaskRow({
   agentMark,
   grip,
   noSwipe,
+  ran,
 }: Props) {
   const selected = useUI((s) => s.selectedId === task.id);
   const checked = useUI((s) => s.checkedIds.includes(task.id));
   const open = useUI((s) => s.detailId === task.id);
   const toggle = useToggleComplete();
   const ref = useRef<HTMLDivElement>(null);
-  const closed = task.status === "done" || task.status === "canceled";
+  const closed = ran || task.status === "done" || task.status === "canceled";
   const [dx, setDxState] = useState(0);
   const dxRef = useRef(0);
   const setDx = (v: number) => {
@@ -77,7 +83,7 @@ export function TaskRow({
   const onTouchMove = (e: React.TouchEvent) => {
     const s = start.current;
     if (!s) return;
-    if (noSwipe) {
+    if (noSwipe || ran) {
       start.current = null;
       setDx(0);
       return;
@@ -126,7 +132,7 @@ export function TaskRow({
           if (e.key === "Enter") openTask();
         }}
         onMouseMove={() => {
-          if (!selected) useUI.getState().select(task.id);
+          if (!selected && !ran) useUI.getState().select(task.id);
         }}
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
@@ -154,22 +160,36 @@ export function TaskRow({
             <PriorityIcon priority={task.priority} />
           </span>
         )}
-        <button
-          type="button"
-          aria-label={closed ? `Reopen ${task.title}` : `Complete ${task.title}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            toggle(task.id);
-          }}
-          className="-m-1.5 rounded-full p-1.5 hover:bg-line/60"
-        >
-          <span className="block desk:hidden">
-            <StatusIcon status={task.status} size={18} />
+        {ran ? (
+          <span
+            className="-m-1.5 p-1.5"
+            title="A run done today. The next run is open; this one cannot be reopened."
+          >
+            <span className="block desk:hidden">
+              <StatusIcon status="done" size={18} />
+            </span>
+            <span className="hidden desk:block">
+              <StatusIcon status="done" />
+            </span>
           </span>
-          <span className="hidden desk:block">
-            <StatusIcon status={task.status} />
-          </span>
-        </button>
+        ) : (
+          <button
+            type="button"
+            aria-label={closed ? `Reopen ${task.title}` : `Complete ${task.title}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggle(task.id);
+            }}
+            className="-m-1.5 rounded-full p-1.5 hover:bg-line/60"
+          >
+            <span className="block desk:hidden">
+              <StatusIcon status={task.status} size={18} />
+            </span>
+            <span className="hidden desk:block">
+              <StatusIcon status={task.status} />
+            </span>
+          </button>
+        )}
         <span
           className={`min-w-0 flex-1 truncate text-body desk:text-ui ${
             closed ? "text-ink3 line-through decoration-ink3/50" : "text-ink"
@@ -216,8 +236,8 @@ export function TaskRow({
               <Where task={task} lookups={lookups} />
             </span>
           )}
-          <DeadlineChip task={task} today={today} />
-          {hideDue ? (
+          {!ran && <DeadlineChip task={task} today={today} />}
+          {hideDue || ran ? (
             task.recurrence && (
               <span className="text-ink3" title={task.recurrence.text}>
                 <IconRepeat size={12} />

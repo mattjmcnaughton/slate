@@ -232,6 +232,37 @@ describe("the agent beside the lists", () => {
     expect(within(today).queryByText(/d late$/)).toBeNull();
   });
 
+  it("Done shows what got done today under Today, and an item reopens from there", async () => {
+    render(
+      <StoryApp params={{ route: "/today", desk: { conversation: "none" } }}>{null}</StoryApp>,
+    );
+    const today = await screen.findByRole("region", { name: "Today" });
+    await within(today).findByText("Call the dentist to reschedule");
+    expect(within(today).queryByText("Email the landlord about the lease")).toBeNull();
+
+    const toggle = screen.getByRole("button", { name: "Show done today" });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(within(today).getByText("Done today")).toBeTruthy();
+    expect(within(today).getByText("Email the landlord about the lease")).toBeTruthy();
+    // Finished yesterday: not today's.
+    expect(within(today).queryByText("Pay rent")).toBeNull();
+
+    fireEvent.click(
+      within(today).getByRole("button", { name: "Reopen Email the landlord about the lease" }),
+    );
+    // Due today, so it is back under To do, open.
+    expect(
+      await within(today).findByRole("button", {
+        name: "Complete Email the landlord about the lease",
+      }),
+    ).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(within(today).queryByText("Done today")).toBeNull();
+    expect(within(today).queryByText("Pick up the dry cleaning")).toBeNull();
+  });
+
   it("the detail shows Area and Project apart; a project brings its area, another area drops it", async () => {
     const { unmount } = render(
       <StoryApp

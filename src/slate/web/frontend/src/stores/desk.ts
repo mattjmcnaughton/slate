@@ -39,6 +39,7 @@ const AGENT_FULL = "slate-agent-full";
 const AGENT_WIDTH = "slate-agent-width";
 const SETUP_HIDDEN = "slate-setup-hidden";
 const SETUP_SKIPPED = "slate-setup-skipped";
+const TODAY_DONE = "slate-today-done";
 
 /** The agent column's width: what it opens at, and the least it can be dragged to. */
 export const AGENT_WIDTH_DEFAULT = 420;
@@ -127,6 +128,9 @@ interface DeskState {
   /** Setup steps answered "not now": they count as dealt with. Remembered on this device. */
   setupSkipped: string[];
   skipSetup: (key: string) => void;
+  /** Today lists what got done today under the open items. Remembered on this device. */
+  todayDone: boolean;
+  setTodayDone: (on: boolean) => void;
   /** Projects open as a board instead of a list. */
   board: boolean;
   setBoard: (board: boolean) => void;
@@ -194,6 +198,11 @@ export const useDesk = create<DeskState>((set) => ({
       writeList(SETUP_SKIPPED, setupSkipped);
       return { setupSkipped };
     }),
+  todayDone: readFlag(TODAY_DONE),
+  setTodayDone: (todayDone) => {
+    writeFlag(TODAY_DONE, todayDone);
+    set({ todayDone });
+  },
   board: false,
   setBoard: (board) => set({ board }),
   reviewCursor: 0,
