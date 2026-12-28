@@ -27,6 +27,8 @@ export interface Unavailable {
 
 export interface Settings {
   timezone: string;
+  /** The sidebar lists projects under their areas; false lists them as one list. */
+  projects_by_area: boolean;
   /** Plan and the agents look for free time between these, as "09:00:00". */
   day_start: string;
   day_end: string;

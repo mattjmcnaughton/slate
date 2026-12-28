@@ -297,11 +297,14 @@ async def test_settings(uow_factory):
     async with uow_factory() as uow:
         s = await uow.settings.get()
         assert s.timezone == "America/New_York"
+        assert s.projects_by_area is True
         s.timezone = "Europe/Rome"
+        s.projects_by_area = False
         await uow.settings.save(s)
         await uow.commit()
     async with uow_factory() as uow:
-        assert (await uow.settings.get()).timezone == "Europe/Rome"
+        s = await uow.settings.get()
+        assert (s.timezone, s.projects_by_area) == ("Europe/Rome", False)
 
 
 async def test_workspaces_are_isolated(raw_factory):

@@ -358,6 +358,7 @@ class MemorySettingsRepository(_Owned):
             agent_instructions=w.agent_instructions,
             background_agents=copy.deepcopy(w.background_agents),
             planning=copy.deepcopy(w.planning),
+            projects_by_area=w.projects_by_area,
         )
 
     async def save(self, settings: Settings) -> Settings:
@@ -368,6 +369,7 @@ class MemorySettingsRepository(_Owned):
         w.agent_instructions = settings.agent_instructions
         w.background_agents = copy.deepcopy(settings.background_agents)
         w.planning = copy.deepcopy(settings.planning)
+        w.projects_by_area = settings.projects_by_area
         return copy.deepcopy(settings)
 
 
