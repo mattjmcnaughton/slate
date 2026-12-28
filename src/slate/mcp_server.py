@@ -23,6 +23,7 @@ from fastmcp.server.middleware import Middleware
 from fastmcp.tools import Tool, ToolResult
 from mcp.types import ToolAnnotations
 
+from slate import audit
 from slate.auth import User
 from slate.domain import ApiKeyKind
 from slate.services.accounts import check_key
@@ -142,8 +143,12 @@ class CatalogMCPTool(Tool):
             agent_id=UUID(agent_id) if agent_id else None,
             container=self.container,
         )
+        actor = audit.AuditContext(
+            audit.MCP, "" if agent_id else "MCP client", "mcp", actor_id=agent_id
+        )
         try:
-            result = await call_tool(ctx, self.spec.name, dict(arguments))
+            with audit.acting_as(actor):
+                result = await call_tool(ctx, self.spec.name, dict(arguments))
         except ToolError as e:
             raise MCPToolError(f"{e.code}: {e.message}") from None
         if self.spec.kind != "read":

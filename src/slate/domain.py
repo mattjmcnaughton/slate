@@ -197,6 +197,53 @@ class Activity:
     created_at: datetime | None = None
 
 
+@dataclass
+class AuditEvent:
+    """One entry in the workspace's audit log (``slate/audit.py``): who changed what.
+
+    Append-only: never updated or deleted. ``changes`` holds only the fields that
+    changed, as ``{field: {"before": x, "after": y}}`` in JSON form; a secret field is
+    ``{field: {"changed": true}}``. ``item_id`` is the record whose history the entry
+    belongs to (a comment's task, otherwise the target). ``reverses_id`` marks an
+    entry written by undoing that one. ``seq``, ``prev_hash``, and ``hash`` form the
+    workspace's hash chain and are set when the entry is stored.
+    """
+
+    action: str  # verb style: task.updated, task.deleted, auth.signed_in
+    target_type: str
+    target_id: str | None
+    actor_type: str  # owner | assistant | background | mcp | system
+    actor_name: str
+    source: str  # ui | rest | mcp | agent | system
+    group_id: UUID
+    changes: dict[str, Any] = field(default_factory=dict)
+    actor_id: str | None = None
+    target_label: str = ""
+    item_id: str | None = None
+    meta: dict[str, Any] = field(default_factory=dict)
+    reverses_id: UUID | None = None
+    workspace_id: UUID | None = None
+    seq: int = 0
+    prev_hash: str = ""
+    hash: str = ""
+    id: UUID = field(default_factory=new_id)
+    occurred_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class AuditFilter:
+    actor_type: str | None = None
+    actor_id: str | None = None
+    action: str | None = None  # exact, or a prefix ending in "." such as "task."
+    target_type: str | None = None
+    item_id: str | None = None
+    group_id: UUID | None = None
+    since: datetime | None = None
+    until: datetime | None = None  # exclusive
+    before_seq: int | None = None  # newer pages first: entries below this seq
+    limit: int = 50
+
+
 class AgentMode(StrEnum):
     SUGGEST = "suggest"  # agent writes become Pending changes
     APPLY = "apply"  # agent writes run now (deletes still pend)

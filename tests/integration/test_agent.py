@@ -21,6 +21,7 @@ CATALOG = {
     "find_tasks",
     "get_task",
     "list_pending_changes",
+    "list_activity",
     "save_tasks",
     "complete_task",
     "reopen_task",
@@ -1094,3 +1095,66 @@ def test_an_unavailable_time_is_free_on_the_dates_it_is_skipped_and_back_afterwa
         ({**wed, "end": "2026-11-24"}, "ends on or after"),
     ]:
         assert why in fail(client, key, "save_settings", {"skip_unavailable": [ask]})
+
+
+def _log(c: TestClient, **params) -> list[dict]:
+    r = c.get("/api/audit", params=params)
+    assert r.status_code == 200, r.text
+    return r.json()["entries"]
+
+
+def test_the_audit_log_names_each_door_and_undoes_from_before_values(client):
+    key, agent_id = _mcp_key(client)
+    _set(client, mode="apply")
+    task = client.post("/api/tasks", json={"title": "Pay rent"}).json()
+    made = call(client, key, "save_tasks", {"tasks": [{"ref": task["key"], "priority": 1}]})
+    client.patch(f"/api/tasks/{task['id']}", json={"title": "Pay January rent"})
+
+    history = _log(client, item_id=task["id"])  # newest first
+    assert [e["action"] for e in history] == ["task.updated", "task.updated", "task.created"]
+    mine, theirs, created = history
+    assert (mine["actor"]["type"], mine["source"]) == ("owner", "ui")
+    assert (theirs["actor"]["type"], theirs["actor"]["name"]) == ("mcp", "Claude Code")
+    assert theirs["actor"]["id"] == agent_id and theirs["source"] == "mcp"
+    assert theirs["changes"] == {"priority": {"before": 0, "after": 1}}
+    assert mine["group_id"] != theirs["group_id"]
+    # The sign-in and the MCP key's creation are logged; the key's secret is not.
+    actions = {e["action"] for e in _log(client)}
+    assert {"auth.signed_in", "api_key.created"} <= actions
+
+    # Review's Undo of what the agent did runs on those same entries.
+    [pid] = made["pending_change_ids"]
+    applied = client.get("/api/pending-changes", params={"status": "applied"}).json()
+    assert next(p for p in applied if p["id"] == pid)["undoable"] is True
+    assert client.post(f"/api/pending-changes/{pid}/undo").status_code == 200
+    assert client.get(f"/api/tasks/{task['id']}").json()["priority"] == 0
+    undo, decision = _log(client, item_id=task["id"])[1::-1]
+    assert decision["action"] == "review.undone"
+    assert undo["reverses_id"] == theirs["id"] and undo["actor"]["type"] == "owner"
+
+    # Undoing the owner's own rename from Activity: once, and never over a later edit.
+    r = client.post("/api/audit/undo", json={"ids": [mine["id"]]})
+    assert r.status_code == 200, r.text
+    assert client.get(f"/api/tasks/{task['id']}").json()["title"] == "Pay rent"
+    assert client.post("/api/audit/undo", json={"ids": [mine["id"]]}).status_code == 409
+    client.patch(f"/api/tasks/{task['id']}", json={"title": "Pay rent today"})
+    r = client.post("/api/audit/undo", json={"ids": [r.json()["entries"][0]["id"]]})
+    assert r.status_code == 409
+    assert r.json()["detail"]["conflicts"] == [
+        {"field": "title", "expected": "Pay rent", "now": "Pay rent today"}
+    ]
+    assert client.get(f"/api/tasks/{task['id']}").json()["title"] == "Pay rent today"
+
+    verified = client.get("/api/audit/verify").json()
+    assert verified["ok"] and verified["entries"] == verified["head_seq"]
+
+    # Over MCP: the work's history, without keys or sign-ins.
+    seen = call(client, key, "list_activity", {"item": task["key"]})["entries"]
+    assert [e["action"] for e in seen][-1] == "task.created"
+    everything = call(client, key, "list_activity", {"limit": 200})["entries"]
+    assert not {e["action"].split(".")[0] for e in everything} & {"api_key", "auth", "ai_key"}
+    # And no key can undo from the log: that needs the browser.
+    rest = _key(client)
+    assert (
+        client.post("/api/audit/undo", headers=rest, json={"ids": [mine["id"]]}).status_code == 403
+    )

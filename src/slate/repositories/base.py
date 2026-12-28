@@ -30,6 +30,8 @@ if TYPE_CHECKING:
         AgentMessage,
         ApiKey,
         Area,
+        AuditEvent,
+        AuditFilter,
         CalendarAccount,
         Comment,
         Label,
@@ -44,6 +46,7 @@ if TYPE_CHECKING:
         TaskFilter,
         Workspace,
     )
+    from slate.repositories.audited import Trail
 
 
 class NotFoundError(LookupError):
@@ -253,6 +256,35 @@ class AgentMessageRepository(Protocol):
         ...
 
 
+class AuditRepository(Protocol):
+    """The audit log's storage (``slate/audit.py``). Reads see this unit of work's
+    workspace; ``lock``, ``tail``, and ``add`` name the workspace, since a sign-in is
+    logged from a unit of work opened without one. Nothing updates or deletes."""
+
+    async def lock(self, workspace_id: UUID) -> None:
+        """Hold the workspace's chain until commit (Postgres: an advisory lock; SQLite
+        already lets one writer at a time; memory has nothing to race)."""
+        ...
+
+    async def tail(self, workspace_id: UUID) -> tuple[int, str] | None:
+        """(seq, hash) of the workspace's newest entry; None when it has none."""
+        ...
+
+    async def add(self, event: AuditEvent, /) -> None: ...
+    async def get(self, id: UUID) -> AuditEvent | None: ...
+    async def list(self, f: AuditFilter) -> builtins.list[AuditEvent]:
+        """Newest first."""
+        ...
+
+    async def chain(self, after_seq: int, limit: int) -> builtins.list[AuditEvent]:
+        """Entries with seq > ``after_seq``, oldest first: the chain, page by page."""
+        ...
+
+    async def reversals(self, ids: builtins.list[UUID]) -> builtins.list[AuditEvent]:
+        """Entries written by undoing any of ``ids``, oldest first."""
+        ...
+
+
 class UserRepository(Protocol):
     async def get(self, id: UUID) -> Account | None: ...
     async def record_sign_in(self, account: Account) -> Account:
@@ -389,6 +421,12 @@ class UnitOfWork(Protocol):
     def agent_conversations(self) -> AgentConversationRepository: ...
     @property
     def agent_messages(self) -> AgentMessageRepository: ...
+    @property
+    def audit(self) -> AuditRepository: ...
+    @property
+    def trail(self) -> Trail:
+        """What this unit of work will append to the audit log when it commits."""
+        ...
 
     async def __aenter__(self) -> Self: ...
     async def __aexit__(self, *exc: object) -> None:

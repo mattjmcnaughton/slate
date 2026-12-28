@@ -25,6 +25,7 @@ from uuid import UUID
 
 import structlog
 
+from slate import audit
 from slate.agents.model import STUB, AgentUnavailableError, resolve_model, stub_allowed
 from slate.conversations import resume_target, title_for
 from slate.domain import AgentConversation, AgentMessage
@@ -281,12 +282,15 @@ class AgentTurns:
     async def _run(self, turn: Turn, queue: asyncio.Queue) -> tuple[str, list[str], dict]:
         pending: list[str] = []
         ctx = ToolContext(self.c.uow_factory, self.c.clock, turn.user, "agent", container=self.c)
+        # Everything one reply writes is one group in the audit log.
+        actor = audit.AuditContext(audit.ASSISTANT, audit.ASSISTANT_NAME, "agent")
 
         async def call(name: str, arguments: dict) -> dict:
             await queue.put(sse("tool", {"name": name, "status": "started"}))
             started = time.perf_counter()
             try:
-                result = await call_tool(ctx, name, arguments)
+                with audit.acting_as(actor):
+                    result = await call_tool(ctx, name, arguments)
             except Exception:
                 log.info("agent_tool", tool=name, outcome="rejected")
                 await queue.put(sse("tool", {"name": name, "status": "failed"}))

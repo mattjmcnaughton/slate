@@ -45,6 +45,7 @@ from pydantic import ValidationError as PydanticValidationError
 from slate.domain import (
     AgentMode,
     Area,
+    AuditFilter,
     Comment,
     Label,
     PendingChange,
@@ -56,9 +57,11 @@ from slate.domain import (
     task_key,
 )
 from slate.dtos import tools as t
+from slate.repositories.audited import AlreadyReversedError
 from slate.repositories.base import NotFoundError
 from slate.scheduling import next_due, occurrences
 from slate.scheduling.types import RecurrenceMode
+from slate.services import audit as audit_log
 from slate.services import planning
 from slate.services.agenda import finished_by_day
 from slate.services.calendar_provider import CalendarError
@@ -95,8 +98,10 @@ class ToolContext:
 
 
 Draft = tuple[str, BaseModel]  # (summary, input for one Pending change)
-# What a Review entry keeps about a write that ran: ``undo`` ([{tool, input}], run in
-# order; empty when it cannot be taken back) and, for an item, ``task_id`` and ``changes``.
+# What a Review entry keeps about a write that ran: ``audit_ids``, the audit log entries
+# it made, which its Undo reverses (``services/audit.py``), with ``no_undo`` when one of
+# them cannot be; ``undo`` ([{tool, input}], run in order) for a calendar event, and on
+# entries from before the log; and, for an item, ``task_id`` and ``changes``.
 Detail = dict[str, Any]
 # A write that makes something new answers with a function of the write's result.
 Plan = Detail | Callable[[Any], Awaitable[Detail]]
@@ -120,9 +125,11 @@ class CatalogTool:
     always_review: bool = False
     # Runs instead of the Agent-mode dispatch, with its own rules and transactions.
     direct: Callable[[ToolContext, Any], Awaitable[BaseModel]] | None = None
-    # Writes: called before the write runs, says what takes it back (see "undo" below).
-    # Without one the write is still kept in Review, with no Undo.
-    undo: Callable[[TaskService, Any], Awaitable[Plan]] | None = None
+    # Writes: called before the write runs, says what Review shows about it (the item,
+    # what changed in words). Undo comes from the audit log entries the write makes;
+    # only calendar events, which live on the calendar server and not in the log, also
+    # say here what takes them back (``undo`` steps, see below).
+    detail: Callable[[TaskService, Any], Awaitable[Plan]] | None = None
 
 
 class ToolService(TaskService):
@@ -179,7 +186,7 @@ def _pending_row(p: PendingChange) -> t.PendingRow:
         agent_id=p.agent_id,
         reason=(p.detail or {}).get("reason"),
         input=json.dumps(p.input),
-        undoable=p.status == PendingStatus.APPLIED and bool(_undo_recipe(p.detail)),
+        undoable=undoable(p),
         created_at=p.created_at.isoformat() if p.created_at else None,
     )
 
@@ -414,6 +421,40 @@ async def list_pending_changes(svc: TaskService, a: t.ListPendingChanges) -> t.P
     rows = await svc.uow.pending_changes.list(status)
     # Newest first, so the limit keeps what is most likely still relevant.
     return t.PendingList(pending_changes=[_pending_row(p) for p in reversed(rows)][: a.limit])
+
+
+async def list_activity(svc: TaskService, a: t.ListActivity) -> t.AuditList:
+    item = a.item
+    if item and item.upper().startswith("SLT-"):
+        item = str((await svc.get(item)).id)
+    found = await svc.uow.audit.list(
+        AuditFilter(
+            item_id=item, action=a.action, actor_type=a.actor_type, since=a.since, limit=a.limit
+        )
+    )
+    found = [e for e in found if e.action.split(".", 1)[0] not in audit_log.PRIVATE_FAMILIES]
+    undone = {r.reverses_id for r in await svc.uow.audit.reversals([e.id for e in found])}
+    return t.AuditList(
+        entries=[
+            t.AuditRow(
+                id=e.id,
+                seq=e.seq,
+                occurred_at=e.occurred_at.isoformat() if e.occurred_at else "",
+                action=e.action,
+                actor_type=e.actor_type,
+                actor_name=e.actor_name,
+                source=e.source,
+                group_id=e.group_id,
+                target_type=e.target_type,
+                target_label=e.target_label,
+                item_id=e.item_id,
+                changes=json.dumps(e.changes, ensure_ascii=False),
+                reverses_id=e.reverses_id,
+                undone=e.id in undone,
+            )
+            for e in found
+        ]
+    )
 
 
 # --- writes: tasks -------------------------------------------------------------------
@@ -1412,58 +1453,15 @@ async def _drafts_delete_event(svc: TaskService, a: t.EventRef) -> list[Draft]:
     return [(f"Delete the event {at.title} ({at.when}) from {at.calendar_name}", a)]
 
 
-# --- undo: what takes a write back ------------------------------------------------------
+# --- detail: what Review shows about a write ------------------------------------------
 #
-# Each function is a write's ``CatalogTool.undo``. It is called before the write runs,
-# while what the write replaces can still be read, and answers with a ``Plan``. Steps are
-# catalog tools, so an undo is checked and logged like any other write.
+# Each function is a write's ``CatalogTool.detail``. It is called before the write runs,
+# while what the write replaces can still be read, and answers with a ``Plan``. Undo is
+# not here: it reverses the audit log entries the write made.
 
 
 def _step(tool: str, input: BaseModel) -> dict[str, Any]:
     return {"tool": tool, "input": _input_json(input)}
-
-
-def _key(task: Task) -> str:
-    return task_key(task.number or 0)
-
-
-def _old_fields(task: Task, f: t.TaskFields, parent: str | None) -> t.TaskFields:
-    """The fields that put ``task`` back after the update ``f``."""
-    sent = f.model_fields_set
-    simple = (
-        "title",
-        "description",
-        "needs_triage",
-        "habit",
-        "appointment",
-        "location",
-        "people",
-        "status",
-        "priority",
-        "label_ids",
-    )
-    old: dict[str, Any] = {k: getattr(task, k) for k in simple if k in sent}
-    if sent & {"project_id", "area_id"}:  # a project replaces the area, so both go back
-        old |= {"project_id": task.project_id, "area_id": task.area_id}
-    repeat = bool(f.repeat_string) or f.clear_repeat
-    if repeat:
-        old |= (
-            {"repeat_string": task.recurrence.text} if task.recurrence else {"clear_repeat": True}
-        )
-    if repeat or "due_date" in sent or f.clear_due:  # a new repeat also moves the date
-        old |= (
-            {"due_date": task.due_date, "due_time": task.due_time}
-            if task.due_date
-            else {"clear_due": True}
-        )
-    # Marking a timed item an appointment can give it a length, which goes back too.
-    if "duration_minutes" in sent or (f.appointment and not task.appointment):
-        old["duration_minutes"] = task.duration_minutes or 0
-    if "assignee" in sent:
-        old["assignee"] = assignee_ref(task) or "none"
-    if f.parent or f.clear_parent:
-        old |= {"parent": parent} if parent else {"clear_parent": True}
-    return t.TaskFields(ref=_key(task), **old)
 
 
 async def _changes(svc: TaskService, old: Task, f: t.TaskFields, new: t.TaskRow) -> list[Detail]:
@@ -1529,167 +1527,32 @@ async def _changes(svc: TaskService, old: Task, f: t.TaskFields, new: t.TaskRow)
     ]
 
 
-async def _undo_save_tasks(svc: TaskService, a: t.SaveTasks) -> Plan:
-    before = [await svc.get(f.ref) if f.ref else None for f in a.tasks]
-    olds = []
-    for f, task in zip(a.tasks, before, strict=True):
-        if task is not None:
-            parent = await svc.uow.tasks.get(task.parent_id) if task.parent_id else None
-            olds.append(_old_fields(task, f, _key(parent) if parent else None))
+async def _detail_save_tasks(svc: TaskService, a: t.SaveTasks) -> Plan:
+    before = await svc.get(a.tasks[0].ref) if len(a.tasks) == 1 and a.tasks[0].ref else None
 
     async def after(result: t.WriteResult) -> Detail:
-        steps = [_step("save_tasks", t.SaveTasks(tasks=olds))] if olds else []
-        steps += [  # a new item goes to the Trash
-            _step("delete_task", t.TaskRef(ref=row.key))
-            for row, task in zip(result.tasks, before, strict=True)
-            if task is None
-        ]
-        detail: Detail = {"undo": steps}
-        if len(before) == 1 and before[0] is not None:
-            detail["changes"] = await _changes(svc, before[0], a.tasks[0], result.tasks[0])
-        return detail
+        if before is None:
+            return {}
+        return {"changes": await _changes(svc, before, a.tasks[0], result.tasks[0])}
 
     return after
 
 
-def _status_back(task: Task, **more: Any) -> list[Detail]:
-    """Puts an item's status back. A repeating item is only ever finished by run, so one
-    that was done for good cannot be set back to done."""
-    if task.status == TaskStatus.DONE and task.recurrence is not None:
-        return []
-    fields = t.TaskFields(ref=_key(task), status=task.status, **more)
-    return [_step("save_tasks", t.SaveTasks(tasks=[fields]))]
-
-
-async def _undo_complete(svc: TaskService, a: t.TaskRef) -> Plan:
-    task = await svc.get(a.ref)
-    # Finishing a run of a repeating item moves it on to its next date and counts the
-    # run. Nothing takes that back, as in the app.
-    return {"undo": [] if task.recurrence is not None else _status_back(task)}
-
-
-async def _undo_reopen(svc: TaskService, a: t.TaskRef) -> Plan:
-    return {"undo": _status_back(await svc.get(a.ref))}
-
-
-async def _undo_claim(svc: TaskService, a: t.TaskRef) -> Plan:
-    task = await svc.get(a.ref)
-    return {"undo": _status_back(task, assignee=assignee_ref(task) or "none")}
-
-
-async def _undo_merge(svc: TaskService, a: t.MergeTasks) -> Plan:
+async def _detail_merge(svc: TaskService, a: t.MergeTasks) -> Plan:
     keep, dup = await svc.get(a.keep), await svc.get(a.duplicate)
-    return {
-        "undo": [await merge_undo(svc, a)],
-        "task_id": str(keep.id),
-        "duplicate_id": str(dup.id),
-    }
+    return {"task_id": str(keep.id), "duplicate_id": str(dup.id)}
 
 
-async def _undo_delete(svc: TaskService, a: t.TaskRef) -> Plan:
-    return {"undo": [_step("restore_task", a)], "task_id": str((await svc.get(a.ref)).id)}
+async def _detail_item(svc: TaskService, a: t.TaskRef | t.AddComment) -> Plan:
+    return {"task_id": str((await svc.get(a.ref)).id)}
 
 
-async def _undo_restore(svc: TaskService, a: t.TaskRef) -> Plan:
-    return {"undo": [_step("delete_task", a)]}
-
-
-async def _undo_comment(svc: TaskService, a: t.AddComment) -> Plan:
-    task = await svc.get(a.ref)
-
-    async def after(_: t.WriteResult) -> Detail:
-        made = (await svc.uow.comments.list_for_task(task.id))[-1]
-        back = t.DeleteRecord(type="comment", id=made.id)
-        return {"undo": [_step("delete_record", back)], "task_id": str(task.id)}
-
-    return after
-
-
-async def _undo_edit_comment(svc: TaskService, a: t.EditComment) -> Plan:
-    c = await _comment(svc, a.id)
-    return {
-        "undo": [_step("edit_comment", t.EditComment(id=c.id, body=c.body))],
-        "task_id": str(c.task_id),
-    }
-
-
-def _next(rows: list[Any], me: Any, field: str) -> Any | None:
-    """The record just after ``me`` in an order of rank keys: where it goes back before."""
-    at = getattr(me, field)
-    later = [x for x in rows if x.id != me.id and (getattr(x, field) or "") > at]
-    return min(later, key=lambda x: getattr(x, field), default=None)
-
-
-async def _undo_rank_task(svc: TaskService, a: t.RankTask) -> Plan:
-    task = await svc.get(a.ref)
-    field = "project_rank" if a.order == "project" else "rank"
-    if not getattr(task, field):
-        return {"undo": []}
-    rows = await svc.list(
-        TaskFilter(
-            include_closed=True, project_id=task.project_id if a.order == "project" else None
-        )
-    )
-    after = _next(rows, task, field)
-    where: Detail = {"before": _key(after)} if after else {"place": "bottom"}
-    return {"undo": [_step("rank_task", t.RankTask(ref=_key(task), order=a.order, **where))]}
-
-
-async def _undo_rank_project(svc: TaskService, a: t.RankProject) -> Plan:
-    rows = await svc.uow.projects.list()
-    project = next((p for p in rows if p.id == a.id), None)
-    if project is None or not project.rank:
-        return {"undo": []}
-    after = _next(rows, project, "rank")
-    where: Detail = {"before": after.id} if after else {"place": "bottom"}
-    return {"undo": [_step("rank_project", t.RankProject(id=a.id, **where))]}
-
-
-def _undo_named(
-    repo_name: str, kind: Literal["project", "area", "label"], model: type[BaseModel]
-) -> Callable[[TaskService, Any], Awaitable[Plan]]:
-    """For save_project, save_area, and save_label: the old values of what was sent, or
-    for a new record, its delete."""
-
-    async def undo(svc: TaskService, a: Any) -> Plan:
-        repo = getattr(svc.uow, repo_name)
-        if a.id is not None:
-            e = await repo.get(a.id)
-            old: Detail = {k: getattr(e, k) for k in a.model_fields_set - {"id"}}
-            # Areas and labels keep a value sent as null, so one that was empty before
-            # cannot be emptied again.
-            if kind != "project" and any(v is None for v in old.values()):
-                return {"undo": []}
-            return {"undo": [_step(f"save_{kind}", model.model_validate({"id": a.id, **old}))]}
-        had = {x.id for x in await repo.list()}
-
-        async def after(_: t.WriteResult) -> Detail:
-            made = [x.id for x in await repo.list() if x.id not in had]
-            return {"undo": [_step("delete_record", t.DeleteRecord(type=kind, id=i)) for i in made]}
-
-        return after
-
-    return undo
-
-
-async def _undo_settings(svc: TaskService, a: t.SaveSettings) -> Plan:
-    s = await svc.uow.settings.get()
-    old: Detail = {
-        "how_i_work": s.agent_instructions,
-        "timezone": s.timezone,
-        "assistant_enabled": s.agent_enabled,
-        "projects_by_area": s.projects_by_area,
-    }
-    back = t.SaveSettings(**{k: v for k, v in old.items() if getattr(a, k) is not None})
-    if a.skip_unavailable:
-        # Each skip is taken back by its opposite, last one first.
-        back.skip_unavailable = [
-            x.model_copy(update={"remove": not x.remove}) for x in reversed(a.skip_unavailable)
-        ]
-    return {"undo": [_step("save_settings", back)]}
+async def _detail_edit_comment(svc: TaskService, a: t.EditComment) -> Plan:
+    return {"task_id": str((await _comment(svc, a.id)).task_id)}
 
 
 async def _undo_event(svc: TaskService, a: t.SaveEvent) -> Plan:
+    """An event lives on the calendar server, outside the log: the steps that take it back."""
     at = await _event_target(svc, a)
 
     def here(href: str) -> str:
@@ -1755,7 +1618,7 @@ async def review_pending_change(ctx: ToolContext, a: t.ReviewPendingChange) -> t
         )
     if a.action != "apply" and a.input is not None:
         raise ValidationError("input is only for apply")
-    if a.action == "undo" and any(TOOLS[s["tool"]].always_review for s in _undo_recipe(p.detail)):
+    if a.action == "undo" and await _undo_needs_owner(ctx, p):
         raise ToolError(
             "owner_only", "Undoing this deletes or changes settings; the owner does that in Slate."
         )
@@ -1771,6 +1634,16 @@ async def review_pending_change(ctx: ToolContext, a: t.ReviewPendingChange) -> t
     if a.action == "undo" and p.status == before:
         summary = f"Cannot undo ({p.status}): {p.summary}"
     return t.WriteResult(outcome="applied", summary=summary, pending_change_ids=[p.id])
+
+
+async def _undo_needs_owner(ctx: ToolContext, p: PendingChange) -> bool:
+    """Whether undoing ``p`` deletes for good or changes settings: the owner's call."""
+    ids = (p.detail or {}).get("audit_ids")
+    if not ids:
+        return any(TOOLS[s["tool"]].always_review for s in _undo_recipe(p.detail))
+    async with ctx.uow_factory(ctx.user.workspace_id) as uow:
+        made = [e for i in ids if (e := await uow.audit.get(UUID(i))) is not None]
+    return audit_log.needs_owner(made)
 
 
 async def _not_queued(svc: TaskService, a: Any) -> t.WriteResult:
@@ -1860,6 +1733,16 @@ CATALOG: tuple[CatalogTool, ...] = (
         list_pending_changes,
     ),
     CatalogTool(
+        "list_activity",
+        "read",
+        "The audit log, newest first: who changed what (the owner, the assistant, a "
+        "background agent, an MCP client, or Slate), when, and each changed field's before "
+        "and after. Give item for one item's history. Keys, sign-ins, and calendar "
+        "connections are left out.",
+        t.ListActivity,
+        list_activity,
+    ),
+    CatalogTool(
         "save_tasks",
         "write",
         "Create or update one or many tasks in one call (omit ref to create). Follow "
@@ -1876,7 +1759,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         _prepare_save_tasks,
         _drafts_save_tasks,
         items="tasks",
-        undo=_undo_save_tasks,
+        detail=_detail_save_tasks,
     ),
     CatalogTool(
         "complete_task",
@@ -1886,7 +1769,6 @@ CATALOG: tuple[CatalogTool, ...] = (
         complete_task,
         _prepare_ref,
         _one_task("Complete"),
-        undo=_undo_complete,
     ),
     CatalogTool(
         "claim",
@@ -1897,7 +1779,6 @@ CATALOG: tuple[CatalogTool, ...] = (
         claim,
         _prepare_claim,
         _one_task("Claim"),
-        undo=_undo_claim,
     ),
     CatalogTool(
         "reopen_task",
@@ -1907,7 +1788,6 @@ CATALOG: tuple[CatalogTool, ...] = (
         reopen_task,
         _prepare_ref,
         _one_task("Reopen"),
-        undo=_undo_reopen,
     ),
     CatalogTool(
         "merge_tasks",
@@ -1918,7 +1798,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         merge_tasks,
         _prepare_merge,
         _drafts_merge,
-        undo=_undo_merge,
+        detail=_detail_merge,
     ),
     CatalogTool(
         "delete_task",
@@ -1929,7 +1809,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         delete_task,
         _prepare_ref,
         _drafts_delete,
-        undo=_undo_delete,
+        detail=_detail_item,
     ),
     CatalogTool(
         "restore_task",
@@ -1940,7 +1820,6 @@ CATALOG: tuple[CatalogTool, ...] = (
         restore_task,
         _prepare_restore,
         _drafts_restore,
-        undo=_undo_restore,
     ),
     CatalogTool(
         "add_comment",
@@ -1950,7 +1829,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         add_comment,
         _prepare_comment,
         _drafts_comment,
-        undo=_undo_comment,
+        detail=_detail_item,
     ),
     CatalogTool(
         "rank_task",
@@ -1963,7 +1842,6 @@ CATALOG: tuple[CatalogTool, ...] = (
         rank_task,
         _prepare_rank_task,
         _drafts_rank_task,
-        undo=_undo_rank_task,
     ),
     CatalogTool(
         "rank_project",
@@ -1974,7 +1852,6 @@ CATALOG: tuple[CatalogTool, ...] = (
         rank_project,
         _prepare_rank_project,
         _drafts_rank_project,
-        undo=_undo_rank_project,
     ),
     CatalogTool(
         "save_project",
@@ -1985,7 +1862,6 @@ CATALOG: tuple[CatalogTool, ...] = (
         save_project,
         _prepare_project,
         _drafts_named("project"),
-        undo=_undo_named("projects", "project", t.SaveProject),
     ),
     CatalogTool(
         "save_area",
@@ -1996,7 +1872,6 @@ CATALOG: tuple[CatalogTool, ...] = (
         _save_named("areas", Area, "area"),
         lambda svc, a: _prepare_named("areas", svc, a),
         _drafts_named("area"),
-        undo=_undo_named("areas", "area", t.SaveArea),
     ),
     CatalogTool(
         "save_label",
@@ -2006,7 +1881,6 @@ CATALOG: tuple[CatalogTool, ...] = (
         _save_named("labels", Label, "label"),
         lambda svc, a: _prepare_named("labels", svc, a),
         _drafts_named("label"),
-        undo=_undo_named("labels", "label", t.SaveLabel),
     ),
     CatalogTool(
         "edit_comment",
@@ -2016,7 +1890,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         edit_comment,
         _prepare_edit_comment,
         _drafts_edit_comment,
-        undo=_undo_edit_comment,
+        detail=_detail_edit_comment,
     ),
     CatalogTool(
         "delete_record",
@@ -2041,7 +1915,6 @@ CATALOG: tuple[CatalogTool, ...] = (
         _prepare_settings,
         _drafts_settings,
         always_review=True,
-        undo=_undo_settings,
     ),
     CatalogTool(
         "save_background_agent",
@@ -2074,7 +1947,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         save_event,
         _prepare_event,
         _drafts_event,
-        undo=_undo_event,
+        detail=_undo_event,
     ),
     CatalogTool(
         "delete_event",
@@ -2227,22 +2100,44 @@ KEEP_DAYS = 30
 async def _run(
     svc: TaskService, tool: CatalogTool, args: BaseModel
 ) -> tuple[t.WriteResult, Detail]:
-    """Run a write, and work out the Review detail that takes it back."""
-    plan: Plan = {"undo": []}
+    """Run a write, and keep what Review shows about it and the log entries it made."""
+    plan: Plan = {}
     try:
-        if tool.undo is not None:
-            plan = await tool.undo(svc, args)
-    except Exception as e:  # the write matters more than its undo
-        log.warning("undo_plan_failed", tool=tool.name, error=type(e).__name__)
+        if tool.detail is not None:
+            plan = await tool.detail(svc, args)
+    except Exception as e:  # the write matters more than its description
+        log.warning("detail_failed", tool=tool.name, error=type(e).__name__)
+    mark = svc.uow.trail.mark()
     result = await tool.run(svc, args)
     assert isinstance(result, t.WriteResult)
     if not isinstance(plan, dict):
         try:
             plan = await plan(result)
         except Exception as e:
-            log.warning("undo_plan_failed", tool=tool.name, error=type(e).__name__)
-            plan = {"undo": []}
-    return result, plan
+            log.warning("detail_failed", tool=tool.name, error=type(e).__name__)
+            plan = {}
+    return result, {"undo": [], **plan, **logged(svc.uow, mark)}
+
+
+def logged(uow: Any, mark: int) -> Detail:
+    """The audit log entries a write made since ``mark``: what its Undo reverses, and
+    why it cannot when one of them cannot be (``services/audit.py``)."""
+    made = uow.trail.since(mark)
+    if not made:
+        return {}
+    out: Detail = {"audit_ids": [str(e.id) for e in made]}
+    if blocked := next((why for e in made if (why := audit_log.irreversible(e))), None):
+        out["no_undo"] = blocked
+    return out
+
+
+def undoable(p: PendingChange) -> bool:
+    d = p.detail or {}
+    if p.status != PendingStatus.APPLIED:
+        return False
+    if d.get("audit_ids"):
+        return not d.get("no_undo")
+    return bool(_undo_recipe(d))
 
 
 async def _keep(
@@ -2394,6 +2289,10 @@ async def apply_pending(
         # owner may have edited the item or the input since a background agent proposed.
         if detail["undo"]:
             p.detail = (p.detail or {}) | {"revert": detail["undo"]}
+        if detail.get("audit_ids"):
+            p.detail = (p.detail or {}) | {
+                k: detail[k] for k in ("audit_ids", "no_undo") if k in detail
+            }
         if not await uow.pending_changes.resolve(p):
             raise ToolError("conflict", "This change was already resolved.")
         await uow.commit()
@@ -2426,25 +2325,36 @@ async def dismiss_pending(ctx: ToolContext, pending_id: UUID) -> PendingChange:
 
 
 async def undo_applied(ctx: ToolContext, pending_id: UUID) -> PendingChange:
-    """Take an applied change back, once, by running its undo steps in order."""
+    """Take an applied change back, once: reverse the audit log entries it made, or,
+    for a calendar event or an entry from before the log, run its undo steps."""
     async with ctx.uow_factory(ctx.user.workspace_id) as uow:
         p = await uow.pending_changes.get(pending_id)
         if p is None:
             raise NotFoundError("pending change")
-        steps = _undo_recipe(p.detail)
-        if p.status != PendingStatus.APPLIED or not steps:
+        if not undoable(p):
             return p
-        svc = _service(uow, ctx, p.origin)
+        ids = (p.detail or {}).get("audit_ids")
         try:
-            for step in steps:
-                tool = TOOLS[step["tool"]]
-                await tool.run(svc, tool.input.model_validate(step["input"]))
+            if ids:
+                await audit_log.undo(uow, [UUID(i) for i in ids])
+            else:
+                svc = _service(uow, ctx, p.origin)
+                for step in _undo_recipe(p.detail):
+                    tool = TOOLS[step["tool"]]
+                    await tool.run(svc, tool.input.model_validate(step["input"]))
+        except audit_log.UndoError as e:
+            raise ToolError(
+                "conflict" if e.code != "irreversible" else "invalid", e.full()
+            ) from None
         except Exception as e:
             raise _reject(e) from None
         p.status = PendingStatus.UNDONE
         if not await uow.pending_changes.resolve(p, expect=PendingStatus.APPLIED):
             raise ToolError("conflict", "This change was already undone.")
-        await uow.commit()
+        try:
+            await uow.commit()
+        except AlreadyReversedError:
+            raise ToolError("conflict", "This change was already undone.") from None
         return await uow.pending_changes.get(pending_id) or p
 
 
@@ -2479,7 +2389,8 @@ def pending_json(p: PendingChange) -> dict[str, Any]:
         "duplicate_id": d.get("duplicate_id"),
         "changes": d.get("changes", []),
         "plan": d.get("plan"),
-        "undoable": p.status == PendingStatus.APPLIED and bool(_undo_recipe(d)),
+        "undoable": undoable(p),
+        "no_undo": d.get("no_undo"),
         "auto_applied": "undo" in d,
         "input": p.input,
         "result": p.result,

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from itsdangerous import BadSignature
 
+from slate import audit
 from slate.auth import (
     OAUTH_COOKIE,
     OAUTH_MAX_AGE,
@@ -110,9 +111,10 @@ async def callback(
         return _try_again("Sign-in didn't go through", "The sign-in provider refused the request.")
     if not is_admitted(identity, container.allowed_user_ids, container.allowed_emails):
         return await _refused(request, container, identity)
-    async with container.uow_factory() as uow:
-        signed = await sign_in(uow, identity)
-        await uow.commit()
+    with audit.acting_as(audit.AuditContext(audit.OWNER, identity.name, "ui")):
+        async with container.uow_factory() as uow:
+            signed = await sign_in(uow, identity)
+            await uow.commit()
     user = User(
         id=signed.account.id,
         workspace_id=signed.workspace.id,

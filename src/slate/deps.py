@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from slate import audit
 from slate.auth import User, bearer
 from slate.container import Container
 from slate.domain import ApiKeyKind
@@ -44,6 +45,15 @@ async def get_user(
             raise HTTPException(401, "Invalid or revoked API key")
         if holder.key.kind != ApiKeyKind.REST:
             raise HTTPException(403, f"A {holder.key.kind} key cannot use the REST API")
+        audit.set_context(
+            audit.AuditContext(
+                audit.OWNER,
+                holder.account.name,
+                "rest",
+                actor_id=str(holder.account.id),
+                via=f"API key {holder.key.name}",
+            )
+        )
         return User(
             id=holder.account.id,
             workspace_id=holder.key.workspace_id,
@@ -55,6 +65,8 @@ async def get_user(
     user = await container.authenticator.authenticate(request)
     if user is None:
         raise HTTPException(401, "Not signed in")
+    # Every write this request makes is logged as the owner's, in one group.
+    audit.set_context(audit.AuditContext(audit.OWNER, user.name, "ui", actor_id=str(user.id)))
     return user
 
 

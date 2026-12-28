@@ -22,6 +22,13 @@ SAFE = {
     ("RecurrenceRow", "rrule"),  # written by Slate's parser, never typed in
     ("TaskDetail", "timezone"),
     ("PendingRow", "created_at"),
+    # Slate's own codes and a timestamp; names, labels, and values are Untrusted.
+    ("AuditRow", "occurred_at"),
+    ("AuditRow", "action"),
+    ("AuditRow", "actor_type"),
+    ("AuditRow", "source"),
+    ("AuditRow", "target_type"),
+    ("AuditRow", "item_id"),
     # Slate's own constants (services/background.AGENTS) and a timestamp.
     ("BackgroundAgentRow", "key"),
     ("BackgroundAgentRow", "name"),

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from slate import audit
 from slate.domain import (
     CLOSED_STATUSES,
     Activity,
@@ -94,8 +95,10 @@ async def lapse_missed(uow: UnitOfWork, today: date) -> None:
     stale = await uow.tasks.list(
         TaskFilter(habit=True, recurring=True, due_before=today - timedelta(days=1))
     )
-    for task in stale:
-        await _lapse(uow, task, today)
+    # Slate does this on its own, whoever's read set it off: the log says so.
+    with audit.acting_as(audit.AuditContext(audit.SYSTEM, "Slate", "system")):
+        for task in stale:
+            await _lapse(uow, task, today)
 
 
 async def _lapse(uow: UnitOfWork, task: Task, today: date) -> Task:

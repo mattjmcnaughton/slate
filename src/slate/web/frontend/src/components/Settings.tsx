@@ -35,6 +35,7 @@ import {
 import { useDesk } from "../stores/desk";
 import { useTheme } from "../stores/theme";
 import { useUI } from "../stores/ui";
+import { ActivityTab } from "./Activity";
 import { useAskAgent } from "./Composer";
 import { Markdown } from "./Markdown";
 import { ModelKeySection } from "./ModelKey";
@@ -51,6 +52,7 @@ const TABS = [
   { to: "/settings/agents", label: "Agents" },
   { to: "/settings/calendars", label: "Calendars" },
   { to: "/settings/general", label: "General" },
+  { to: "/settings/activity", label: "Activity" },
   { to: "/settings/data", label: "Data" },
 ];
 
@@ -1290,10 +1292,11 @@ function DataTab() {
   );
 }
 
-/** Settings takes the whole workspace: How I work, Agents, Calendars, General, and Data. */
+/** Settings takes the whole workspace: How I work, Agents, Calendars, General, Activity,
+ * and Data. */
 export default function SettingsScreen({ path }: { path: string }) {
   const go = useGo();
-  const [, , tab = "rules"] = path.split("/");
+  const [, , tab = "rules", itemId] = path.split("/");
   const current = `/settings/${tab}`;
   return (
     <div className="flex min-w-0 flex-1 flex-col">
@@ -1332,6 +1335,8 @@ export default function SettingsScreen({ path }: { path: string }) {
         <CalendarsTab />
       ) : tab === "data" ? (
         <DataTab />
+      ) : tab === "activity" ? (
+        <ActivityTab itemId={itemId} />
       ) : (
         <GeneralTab />
       )}

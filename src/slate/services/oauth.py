@@ -38,12 +38,13 @@ import secrets
 import socket
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlencode, urlsplit
 
 import httpx
 
+from slate import audit
 from slate.domain import ApiKey, ApiKeyKind, OAuthCode
 from slate.services import agents
 from slate.services.accounts import KEY_PREFIX, digest
@@ -400,6 +401,16 @@ async def exchange_code(
     ):
         raise _invalid_grant()
     access, refresh = _new_tokens()
+    connecting = audit.AuditContext(
+        audit.MCP, grant.agent_name or grant.client_name, "mcp", actor_id=grant.client_id
+    )
+    with audit.acting_as(connecting):
+        return await _connect(uow_factory, grant, now, access, refresh)
+
+
+async def _connect(
+    uow_factory: UnitOfWorkFactory, grant: OAuthCode, now: datetime, access: str, refresh: str
+) -> TokenSet:
     async with uow_factory(grant.workspace_id) as uow:
         agent = await agents.join(
             uow,

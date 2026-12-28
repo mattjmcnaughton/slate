@@ -8,10 +8,11 @@ filters on the unit of work's ``workspace_id``.
 from __future__ import annotations
 
 import builtins
+import hashlib
 from dataclasses import fields as dataclass_fields
 from typing import TYPE_CHECKING, Any, Self
 
-from sqlalchemy import and_, case, delete, func, or_, select, update
+from sqlalchemy import and_, case, delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from slate.domain import (
@@ -25,6 +26,7 @@ from slate.domain import (
     ApiKey,
     ApiKeyKind,
     Area,
+    AuditEvent,
     CalendarAccount,
     Comment,
     Label,
@@ -48,6 +50,7 @@ from slate.models import (
     AgentRow,
     ApiKeyRow,
     AreaRow,
+    AuditEventRow,
     CalendarAccountRow,
     CommentRow,
     LabelRow,
@@ -63,6 +66,7 @@ from slate.models import (
     WorkspaceRow,
 )
 from slate.rank import key_between
+from slate.repositories.audited import AuditedUnitOfWork
 from slate.repositories.base import NotFoundError
 from slate.scheduling import Recurrence, RecurrenceMode
 
@@ -73,7 +77,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from slate.clock import Clock
-    from slate.domain import TaskFilter
+    from slate.domain import AuditFilter, TaskFilter
 
 
 # --- row <-> entity mapping -------------------------------------------------
@@ -1282,6 +1286,104 @@ class SqlOAuthCodeRepository:
         )
 
 
+_AUDIT_FIELDS = tuple(
+    f.name for f in dataclass_fields(AuditEvent) if f.name not in ("workspace_id",)
+)
+
+
+def _audit_lock_key(workspace_id: UUID) -> int:
+    """A signed 64-bit advisory-lock key for one workspace's chain."""
+    digest = hashlib.sha256(b"slate-audit:" + workspace_id.bytes).digest()
+    return int.from_bytes(digest[:8], "big", signed=True)
+
+
+class SqlAuditRepository(_Owned):
+    @staticmethod
+    def _entity(r: AuditEventRow) -> AuditEvent:
+        return AuditEvent(workspace_id=r.workspace_id, **{f: getattr(r, f) for f in _AUDIT_FIELDS})
+
+    async def lock(self, workspace_id: UUID) -> None:
+        # Held until this transaction ends: appends to one workspace's chain take turns,
+        # so each reads the tail the one before it wrote. SQLite needs nothing: a
+        # transaction that has written holds the only write lock, and its reads see
+        # the newest commit (WAL refuses a write from an older snapshot).
+        if self.s.get_bind().dialect.name == "postgresql":
+            await self.s.execute(
+                text("SELECT pg_advisory_xact_lock(:k)"), {"k": _audit_lock_key(workspace_id)}
+            )
+
+    async def tail(self, workspace_id: UUID) -> tuple[int, str] | None:
+        q = (
+            select(AuditEventRow.seq, AuditEventRow.hash)
+            .where(AuditEventRow.workspace_id == workspace_id)
+            .order_by(AuditEventRow.seq.desc())
+            .limit(1)
+        )
+        row = (await self.s.execute(q)).first()
+        return (row[0], row[1]) if row else None
+
+    async def add(self, event: AuditEvent) -> None:
+        self.s.add(
+            AuditEventRow(
+                workspace_id=event.workspace_id, **{f: getattr(event, f) for f in _AUDIT_FIELDS}
+            )
+        )
+        await self.s.flush()
+
+    async def get(self, id: UUID) -> AuditEvent | None:
+        q = select(AuditEventRow).where(
+            AuditEventRow.id == id, AuditEventRow.workspace_id == self.ws
+        )
+        row = (await self.s.execute(q)).scalar_one_or_none()
+        return self._entity(row) if row is not None else None
+
+    async def list(self, f: AuditFilter) -> builtins.list[AuditEvent]:
+        r = AuditEventRow
+        q = select(r).where(r.workspace_id == self.ws)
+        if f.action:
+            q = q.where(
+                r.action.startswith(f.action, autoescape=True)
+                if f.action.endswith(".")
+                else r.action == f.action
+            )
+        for col, value in (
+            (r.actor_type, f.actor_type),
+            (r.actor_id, f.actor_id),
+            (r.target_type, f.target_type),
+            (r.item_id, f.item_id),
+            (r.group_id, f.group_id),
+        ):
+            if value is not None:
+                q = q.where(col == value)
+        if f.since is not None:
+            q = q.where(r.occurred_at >= f.since)
+        if f.until is not None:
+            q = q.where(r.occurred_at < f.until)
+        if f.before_seq is not None:
+            q = q.where(r.seq < f.before_seq)
+        q = q.order_by(r.seq.desc()).limit(f.limit)
+        return [self._entity(x) for x in (await self.s.execute(q)).scalars()]
+
+    async def chain(self, after_seq: int, limit: int) -> builtins.list[AuditEvent]:
+        q = (
+            select(AuditEventRow)
+            .where(AuditEventRow.workspace_id == self.ws, AuditEventRow.seq > after_seq)
+            .order_by(AuditEventRow.seq)
+            .limit(limit)
+        )
+        return [self._entity(x) for x in (await self.s.execute(q)).scalars()]
+
+    async def reversals(self, ids: builtins.list[UUID]) -> builtins.list[AuditEvent]:
+        if not ids:
+            return []
+        q = (
+            select(AuditEventRow)
+            .where(AuditEventRow.workspace_id == self.ws, AuditEventRow.reverses_id.in_(ids))
+            .order_by(AuditEventRow.seq)
+        )
+        return [self._entity(x) for x in (await self.s.execute(q)).scalars()]
+
+
 class SqlUnitOfWork:
     def __init__(
         self,
@@ -1315,6 +1417,7 @@ class SqlUnitOfWork:
         self.pending_changes = SqlPendingChangeRepository(s, c, ws)
         self.agent_conversations = SqlAgentConversationRepository(s, c, ws)
         self.agent_messages = SqlAgentMessageRepository(s, c, ws)
+        self.audit = SqlAuditRepository(s, c, ws)
         return self
 
     async def __aexit__(self, *exc: object) -> None:
@@ -1334,5 +1437,7 @@ class SqlUnitOfWorkFactory:
         self.sessionmaker = sessionmaker
         self.clock = clock
 
-    def __call__(self, workspace_id: UUID | None = None) -> SqlUnitOfWork:
-        return SqlUnitOfWork(self.sessionmaker, self.clock, workspace_id)
+    def __call__(self, workspace_id: UUID | None = None) -> AuditedUnitOfWork:
+        return AuditedUnitOfWork(
+            SqlUnitOfWork(self.sessionmaker, self.clock, workspace_id), self.clock
+        )

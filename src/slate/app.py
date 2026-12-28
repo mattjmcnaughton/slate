@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from slate.config import Settings
 from slate.container import Container, build_container
 from slate.logging import configure_logging
-from slate.routers import agent, api, auth, calendars, health, oauth, push
+from slate.routers import agent, api, audit, auth, calendars, health, oauth, push
 from slate.services import agent as agent_service
 from slate.web.serve import mount_frontend
 
@@ -231,6 +231,7 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
     app.include_router(oauth.router)
     app.include_router(api.router)
     app.include_router(agent.router)
+    app.include_router(audit.router)
     app.include_router(push.router)
     app.include_router(calendars.router)
     app.add_middleware(MountMCP, mcp=mcp)

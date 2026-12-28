@@ -2,6 +2,7 @@ import {
   type QueryClient,
   type QueryKey,
   keepPreviousData,
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
@@ -16,6 +17,7 @@ import {
   ApiError,
   type Area,
   type AreaIn,
+  type AuditQuery,
   type BackgroundAgent,
   type BackgroundAgentPatch,
   type Label,
@@ -56,6 +58,7 @@ export const qk = {
   agentSettings: ["agent-settings"] as const,
   pending: ["pending-changes"] as const,
   trash: ["trash"] as const,
+  audit: (q: AuditQuery) => ["audit", q] as const,
   conversations: ["conversations"] as const,
   conversation: (id: string) => ["conversation", id] as const,
   calendarAccounts: ["calendar-accounts"] as const,
@@ -759,6 +762,30 @@ export function useTrashMutations() {
       onSettled: () => qc.invalidateQueries({ queryKey: qk.trash }),
     }),
   };
+}
+
+/** The audit log, newest first, a page at a time; read fresh, since every write adds to it. */
+export const useAudit = (q: AuditQuery) =>
+  useInfiniteQuery({
+    queryKey: qk.audit(q),
+    queryFn: ({ pageParam }) => api.audit({ ...q, before_seq: pageParam ?? undefined }),
+    initialPageParam: null as number | null,
+    getNextPageParam: (last) => last.next_before_seq,
+    staleTime: 0,
+  });
+
+/** Undo audit log entries. A refusal (changed since, already undone) comes back as a toast
+ * with the server's reason; on success everything is read again, since anything can move. */
+export function useUndoAudit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.undoAudit,
+    onSuccess: () => {
+      qc.invalidateQueries();
+      useUI.getState().toast({ message: "Undone" });
+    },
+    onError: errorToast,
+  });
 }
 
 export const useApiKeys = () => useQuery({ queryKey: qk.apiKeys, queryFn: api.apiKeys });

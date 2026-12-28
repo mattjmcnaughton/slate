@@ -14,7 +14,9 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    DDL,
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -28,6 +30,7 @@ from sqlalchemy import (
     Time,
     UniqueConstraint,
     Uuid,
+    event,
     false,
     text,
     true,
@@ -436,3 +439,63 @@ class AgentMessageRow(Base):
     image_count: Mapped[int] = mapped_column(Integer, default=0)
     pending_change_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(TS)
+
+
+class AuditEventRow(Base):
+    """The audit log (``slate/audit.py``). Append-only: triggers refuse UPDATE and DELETE.
+
+    ``seq`` counts from 1 per workspace and is unique with it, so two writers can
+    never both append entry n: the chain stays one line on every backend.
+    """
+
+    __tablename__ = "audit_events"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "seq", name="uq_audit_events_seq"),
+        Index("ix_audit_events_item", "workspace_id", "item_id", "seq"),
+        Index("ix_audit_events_group", "workspace_id", "group_id"),
+        Index("ix_audit_events_reverses", "workspace_id", "reverses_id"),
+        Index("ix_audit_events_occurred", "workspace_id", "occurred_at"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    # No cascade: the log outlives anything it describes.
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id"))
+    seq: Mapped[int] = mapped_column(BigInteger)
+    occurred_at: Mapped[datetime] = mapped_column(TS)
+    action: Mapped[str] = mapped_column(String(64))
+    actor_type: Mapped[str] = mapped_column(String(16))
+    actor_id: Mapped[str | None] = mapped_column(String(64))
+    actor_name: Mapped[str] = mapped_column(String(200))
+    source: Mapped[str] = mapped_column(String(16))
+    group_id: Mapped[UUID] = mapped_column(Uuid)
+    target_type: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[str | None] = mapped_column(String(64))
+    target_label: Mapped[str] = mapped_column(String(300))
+    item_id: Mapped[str | None] = mapped_column(String(64))
+    changes: Mapped[dict[str, Any]] = mapped_column(JSON)
+    meta: Mapped[dict[str, Any]] = mapped_column(JSON)
+    reverses_id: Mapped[UUID | None] = mapped_column(Uuid)
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    hash: Mapped[str] = mapped_column(String(64))
+
+
+# The same statements run in migration 0030, and here for schemas built by create_all.
+AUDIT_APPEND_ONLY = {
+    "sqlite": [
+        "CREATE TRIGGER IF NOT EXISTS audit_events_no_update BEFORE UPDATE ON audit_events "
+        "BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END",
+        "CREATE TRIGGER IF NOT EXISTS audit_events_no_delete BEFORE DELETE ON audit_events "
+        "BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END",
+    ],
+    "postgresql": [
+        "CREATE OR REPLACE FUNCTION audit_events_append_only() RETURNS trigger AS $$ "
+        "BEGIN RAISE EXCEPTION 'audit_events is append-only'; END; $$ LANGUAGE plpgsql",
+        "CREATE TRIGGER audit_events_append_only BEFORE UPDATE OR DELETE ON audit_events "
+        "FOR EACH ROW EXECUTE FUNCTION audit_events_append_only()",
+    ],
+}
+
+for _dialect, _statements in AUDIT_APPEND_ONLY.items():
+    for _sql in _statements:
+        event.listen(
+            AuditEventRow.__table__, "after_create", DDL(_sql).execute_if(dialect=_dialect)
+        )

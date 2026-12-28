@@ -13,7 +13,10 @@ const PRIORITY = ["no priority", "Urgent", "High", "Medium", "Low"];
 
 const str = (v: unknown) => (v === null || v === undefined || v === "" ? null : String(v));
 
-function value(field: string, v: unknown, lookups: Lookups): string | null {
+export function describeValue(field: string, v: unknown, lookups: Lookups): string | null {
+  if (field === "recurrence" && v && typeof v === "object" && "text" in v) {
+    return str((v as { text: unknown }).text) ?? "repeats";
+  }
   const s = str(v);
   if (s === null) return null;
   switch (field) {
@@ -44,7 +47,7 @@ function value(field: string, v: unknown, lookups: Lookups): string | null {
   }
 }
 
-const FIELD: Record<string, string> = {
+export const FIELD: Record<string, string> = {
   title: "the title",
   description: "the description",
   status: "status",
@@ -114,8 +117,8 @@ export function describeActivity(
       if (field === "habit") return d.to ? "Made this a habit" : "Stopped tracking as a habit";
       if (field === "appointment")
         return d.to ? "Made this an appointment" : "No longer an appointment";
-      const from = value(field, d.from, lookups);
-      const to = value(field, d.to, lookups);
+      const from = describeValue(field, d.from, lookups);
+      const to = describeValue(field, d.to, lookups);
       const name = FIELD[field] ?? field;
       if (field === "status" && from && to) return `Moved from ${from} to ${to}`;
       if (to === null) return `Cleared ${name}${from ? ` (was ${from})` : ""}`;

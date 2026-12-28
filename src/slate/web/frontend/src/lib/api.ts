@@ -670,6 +670,51 @@ export interface Conversation {
   messages: AgentMessage[];
 }
 
+/** One audit log entry (`/api/audit`): who changed what, with each field's before and after. */
+export type AuditEntry = {
+  id: string;
+  seq: number;
+  occurred_at: string;
+  action: string;
+  actor: {
+    type: "owner" | "assistant" | "background" | "mcp" | "system";
+    id: string | null;
+    name: string;
+  };
+  source: "ui" | "rest" | "mcp" | "agent" | "system";
+  group_id: string;
+  target: { type: string; id: string | null; label: string };
+  item_id: string | null;
+  /** `{before, after}`, or `{changed: true}` for a secret. */
+  changes: Record<string, { before?: unknown; after?: unknown; changed?: boolean }>;
+  meta: Record<string, unknown>;
+  reverses_id: string | null;
+  reversed_by: string | null;
+  undoable: boolean;
+  why_not: string | null;
+  hash: string;
+  prev_hash: string;
+};
+export type AuditQuery = {
+  actor_type?: string;
+  actor_id?: string;
+  action?: string;
+  item_id?: string;
+  since?: string;
+  until?: string;
+  before_seq?: number;
+  limit?: number;
+};
+export type AuditPage = { entries: AuditEntry[]; next_before_seq: number | null };
+export type AuditVerification = {
+  ok: boolean;
+  entries: number;
+  head_seq: number;
+  head_hash: string;
+  broken_at: number | null;
+  problem: string | null;
+};
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -803,6 +848,10 @@ export const api = {
   patchTask: (r: string, body: TaskPatch) => patch<Task>(`/api/tasks/${ref(r)}`, body),
   rankTask: (r: string, body: TaskRankIn) => post<Task>(`/api/tasks/${ref(r)}/rank`, body),
   deleteTask: (r: string) => del(`/api/tasks/${ref(r)}`),
+  audit: (query: AuditQuery) =>
+    get<AuditPage>(`/api/audit${queryString(query as Record<string, QueryValue>)}`),
+  verifyAudit: () => get<AuditVerification>("/api/audit/verify"),
+  undoAudit: (ids: string[]) => post<{ entries: AuditEntry[] }>("/api/audit/undo", { ids }),
   trash: () => get<Task[]>("/api/trash"),
   restoreTask: (r: string) => post<Task>(`/api/trash/${ref(r)}/restore`),
   deleteForever: (r: string) => del(`/api/trash/${ref(r)}`),

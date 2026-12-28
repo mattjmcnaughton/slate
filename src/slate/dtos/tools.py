@@ -189,6 +189,31 @@ class AgentRow(Out):
     name: Untrusted
 
 
+class AuditRow(Out):
+    """One audit log entry: who changed what. Field values come from data."""
+
+    id: UUID
+    seq: int
+    occurred_at: str
+    action: str = Field(description="Verb style, such as task.updated or task.deleted.")
+    actor_type: str = Field(description="owner, assistant, background, mcp, or system.")
+    actor_name: Untrusted
+    source: str = Field(description="ui, rest, mcp, agent, or system.")
+    group_id: UUID = Field(description="Shared by everything one request or agent run did.")
+    target_type: str
+    target_label: Untrusted
+    item_id: str | None = None
+    changes: Untrusted = Field(
+        description='What changed, as JSON: {field: {"before", "after"}}; never secrets.'
+    )
+    reverses_id: UUID | None = Field(default=None, description="Set on an undo's entries.")
+    undone: bool = False
+
+
+class AuditList(Out):
+    entries: list[AuditRow]
+
+
 class BackgroundAgentRow(Out):
     key: str
     name: str
@@ -614,6 +639,18 @@ class ListPendingChanges(In):
         description="pending: what waits in Review. applied includes what agents applied "
         "without asking, which can be undone.",
     )
+    limit: int = Field(default=50, ge=1, le=200)
+
+
+class ListActivity(In):
+    item: str | None = Field(
+        default=None, description="One item's history: its key (SLT-12) or any record's id."
+    )
+    action: str | None = Field(
+        default=None, description='An action such as task.updated, or a family such as "task.".'
+    )
+    actor_type: Literal["owner", "assistant", "background", "mcp", "system"] | None = None
+    since: dt.datetime | None = None
     limit: int = Field(default=50, ge=1, le=200)
 
 

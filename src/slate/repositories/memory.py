@@ -23,6 +23,7 @@ from slate.domain import (
     AgentMode,
     ApiKey,
     Area,
+    AuditEvent,
     CalendarAccount,
     Comment,
     Label,
@@ -37,6 +38,7 @@ from slate.domain import (
     Workspace,
 )
 from slate.rank import key_between
+from slate.repositories.audited import AuditedUnitOfWork
 from slate.repositories.base import NotFoundError
 from slate.repositories.filtering import matches, sort_tasks
 
@@ -45,7 +47,7 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from slate.clock import Clock
-    from slate.domain import TaskFilter
+    from slate.domain import AuditFilter, TaskFilter
 
 
 @dataclass
@@ -468,6 +470,59 @@ class MemoryAgentMessageRepository(_Owned):
         return [copy.deepcopy(r) for r in sorted(rows, key=lambda r: (r.created_at, r.id))]
 
 
+class MemoryAuditRepository(_Owned):
+    name = "audit_events"
+
+    def _rows(self, workspace_id: UUID) -> builtins.list[AuditEvent]:
+        rows = [e for e in self.db.table(self.name).values() if e.workspace_id == workspace_id]
+        return sorted(rows, key=lambda e: e.seq)
+
+    async def lock(self, workspace_id: UUID) -> None:
+        return None
+
+    async def tail(self, workspace_id: UUID) -> tuple[int, str] | None:
+        rows = self._rows(workspace_id)
+        return (rows[-1].seq, rows[-1].hash) if rows else None
+
+    async def add(self, event: AuditEvent) -> None:
+        table = self.db.table(self.name)
+        if any(e.workspace_id == event.workspace_id and e.seq == event.seq for e in table.values()):
+            raise ValueError("audit seq taken")
+        table[event.id] = copy.deepcopy(event)
+
+    async def get(self, id: UUID) -> AuditEvent | None:
+        e = self.db.table(self.name).get(id)
+        return copy.deepcopy(e) if e is not None and e.workspace_id == self.ws else None
+
+    async def list(self, f: AuditFilter) -> builtins.list[AuditEvent]:
+        def keep(e: AuditEvent) -> bool:
+            if f.action and not (
+                e.action.startswith(f.action) if f.action.endswith(".") else e.action == f.action
+            ):
+                return False
+            return (
+                (f.actor_type is None or e.actor_type == f.actor_type)
+                and (f.actor_id is None or e.actor_id == f.actor_id)
+                and (f.target_type is None or e.target_type == f.target_type)
+                and (f.item_id is None or e.item_id == f.item_id)
+                and (f.group_id is None or e.group_id == f.group_id)
+                and (f.since is None or (e.occurred_at is not None and e.occurred_at >= f.since))
+                and (f.until is None or (e.occurred_at is not None and e.occurred_at < f.until))
+                and (f.before_seq is None or e.seq < f.before_seq)
+            )
+
+        found = [e for e in reversed(self._rows(self.ws)) if keep(e)]
+        return [copy.deepcopy(e) for e in found[: f.limit]]
+
+    async def chain(self, after_seq: int, limit: int) -> builtins.list[AuditEvent]:
+        rows = [e for e in self._rows(self.ws) if e.seq > after_seq]
+        return [copy.deepcopy(e) for e in rows[:limit]]
+
+    async def reversals(self, ids: builtins.list[UUID]) -> builtins.list[AuditEvent]:
+        wanted = set(ids)
+        return [copy.deepcopy(e) for e in self._rows(self.ws) if e.reverses_id in wanted]
+
+
 class MemoryUserRepository:
     def __init__(self, db: MemoryDatabase, clock: Clock) -> None:
         self.rows: dict[UUID, Account] = db.table("users")
@@ -697,6 +752,7 @@ class MemoryUnitOfWork:
         self.pending_changes = MemoryPendingChangeRepository(db, clock, workspace_id)
         self.agent_conversations = MemoryAgentConversationRepository(db, clock, workspace_id)
         self.agent_messages = MemoryAgentMessageRepository(db, clock, workspace_id)
+        self.audit = MemoryAuditRepository(db, clock, workspace_id)
 
     async def __aenter__(self) -> Self:
         return self
@@ -713,5 +769,5 @@ class MemoryUnitOfWorkFactory:
         self.clock = clock
         self.db = db or MemoryDatabase()
 
-    def __call__(self, workspace_id: UUID | None = None) -> MemoryUnitOfWork:
-        return MemoryUnitOfWork(self.db, self.clock, workspace_id)
+    def __call__(self, workspace_id: UUID | None = None) -> AuditedUnitOfWork:
+        return AuditedUnitOfWork(MemoryUnitOfWork(self.db, self.clock, workspace_id), self.clock)

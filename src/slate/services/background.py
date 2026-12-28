@@ -55,6 +55,7 @@ from zoneinfo import ZoneInfo
 import structlog
 from pydantic import BaseModel, Field
 
+from slate import audit
 from slate.agents.model import ModelConfig, resolve_model
 from slate.domain import Area, PendingChange, PendingStatus, Project, Task, TaskFilter, task_key
 from slate.dtos import tools as t
@@ -62,7 +63,14 @@ from slate.services.model_keys import decrypt
 from slate.services.push import PushMessage
 from slate.services.reminders import send_to_owner
 from slate.services.tasks import TaskService
-from slate.services.tools import KEEP_DAYS, TOOLS, ToolService, get_free_busy, merge_undo
+from slate.services.tools import (
+    KEEP_DAYS,
+    TOOLS,
+    ToolService,
+    get_free_busy,
+    logged,
+    merge_undo,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -940,8 +948,15 @@ async def run_agent(container: Container, workspace_id: UUID, key: str) -> dict[
 
     Returns how many changes it proposed or applied, and ``skipped`` with the reason
     when it did not look at all: ``off``, ``no_key``, ``failed`` (the provider did not
-    answer), or ``bulk``.
+    answer), or ``bulk``. Everything the run writes is one group in the audit log.
     """
+    info = AGENTS.get(key)
+    actor = audit.AuditContext(audit.BACKGROUND, info.name if info else key, "agent", key)
+    with audit.acting_as(actor):
+        return await _run_agent(container, workspace_id, key)
+
+
+async def _run_agent(container: Container, workspace_id: UUID, key: str) -> dict[str, Any]:
     counts: dict[str, Any] = {"proposed": 0, "applied": 0}
     planned: date | None = None
     async with container.uow_factory(workspace_id) as uow:
@@ -1107,9 +1122,12 @@ async def _record(
     status, result = PendingStatus.PENDING, None
     if applies:
         try:
+            mark = svc.uow.trail.mark()
             result = (await TOOLS[c.tool].run(svc, c.input)).model_dump(mode="json")
             status = PendingStatus.APPLIED
             detail["undo"] = c.undo
+            # Undo reverses these audit log entries; the recipe is for older entries.
+            detail |= logged(svc.uow, mark)
         except Exception as e:  # a stale or invalid change waits for the owner instead
             log.info("background_apply_skipped", agent=key, error=type(e).__name__)
     await uow.pending_changes.add(

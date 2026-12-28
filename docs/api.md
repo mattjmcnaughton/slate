@@ -72,6 +72,14 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | POST | `/api/agent/messages` | Send a message to the assistant: Multipart form: ``content`` (text), optional ``screen`` (what the owner is looking at), optional ``conversation_id``, and up to 4 ``images`` (JPEG, PNG, or WebP, 5 MB each). Images are re-encoded in memory for this turn and never stored. |
 | POST | `/api/agent/transcribe` | Turn a voice memo into text: Multipart field ``audio`` (webm, ogg, mp4, or wav). The audio is sent to the speech-to-text model on your own AI key and never stored. |
 
+## Audit log
+
+| Method | Path | Summary |
+| --- | --- | --- |
+| GET | `/api/audit` | List Entries: Who changed what, newest first. Every write is here, with sign-ins and key creation; reads are not. Nothing in it is ever edited or deleted. |
+| GET | `/api/audit/verify` | Verify: Recompute every hash from the first entry. An edited, deleted, inserted, or reordered entry breaks the chain at that entry. |
+| POST | `/api/audit/undo` | Undo: Undo entries from their before values, newest first, all or nothing. Each undo is a new entry pointing at the one it reverses. A field changed since is never overwritten: the undo is refused with what it holds now. |
+
 ## Auth
 
 | Method | Path | Summary |

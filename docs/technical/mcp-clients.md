@@ -101,6 +101,7 @@ settings (`amp.mcpServers`):
 | `get_free_busy` | read: busy and free spans per day, between `day_start` and `day_end` (9 to 6 unless sent); all-day events are listed and do not count as busy |
 | `find_finished` | read: what got done from `start` to `end`, including each run of a repeating item or habit |
 | `list_pending_changes` | read: the Review queue by status, newest first |
+| `list_activity` | read: the audit log, or one item's history, with before and after; keys and sign-ins left out |
 | `save_tasks` | write: create or update many tasks; dates in words via `due_string`; `repeat_string`/`clear_repeat`; `assignee`; items that cannot be saved come back in `failed` and the rest are saved |
 | `claim` | write: assign an item to your agent and move it to In progress |
 | `complete_task`, `reopen_task`, `merge_tasks`, `restore_task` | write |

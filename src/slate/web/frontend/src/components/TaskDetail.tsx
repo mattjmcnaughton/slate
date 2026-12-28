@@ -4,6 +4,7 @@ import { describeActivity } from "../lib/activity";
 import type { Activity, Comment, Task } from "../lib/api";
 import { addMinutes, formatDue, formatDuration, formatRelative, formatTime } from "../lib/dates";
 import { keyLabels } from "../lib/keys";
+import { useGo } from "../lib/nav";
 import {
   useActivity,
   useCommentMutations,
@@ -739,6 +740,7 @@ function Timeline({ task }: { task: Task }) {
   const assigneeName = useAssigneeName();
   const comments = useComments(task.id).data ?? [];
   const activity = useActivity(task.id).data ?? [];
+  const go = useGo();
   const { add } = useCommentMutations(task.id);
   const [draft, setDraft] = useState("");
 
@@ -765,7 +767,17 @@ function Timeline({ task }: { task: Task }) {
 
   return (
     <section className="mt-7">
-      <h3 className="mb-2 text-ui font-semibold">Activity</h3>
+      <div className="mb-2 flex items-baseline gap-3">
+        <h3 className="flex-1 text-ui font-semibold">Activity</h3>
+        <button
+          type="button"
+          className="text-meta text-ink3 underline decoration-ink3/40 hover:text-ink"
+          title="Every change to this item from the audit log, with before and after and an Undo"
+          onClick={() => go(`/settings/activity/${task.id}`)}
+        >
+          Full history
+        </button>
+      </div>
       <ol className="relative ml-[7px] border-l border-line pl-5">
         {entries.map((e) =>
           e.comment ? (
