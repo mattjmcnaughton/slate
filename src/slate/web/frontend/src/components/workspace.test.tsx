@@ -69,6 +69,33 @@ describe("optimistic writes", () => {
     await waitFor(() => expect(qc.getQueryData<Task[]>(list)?.[0].title).toBe("Before"));
   });
 
+  it("a late reply to an earlier edit does not undo a later edit on screen", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const list = qk.tasks({ inbox: true });
+    qc.setQueryData(list, [task("a", "Haircut")]);
+    const replies: ((r: Response) => void)[] = [];
+    vi.spyOn(window, "fetch").mockImplementation(
+      () => new Promise<Response>((r) => replies.push(r)),
+    );
+    const reply = (fields: Partial<Task>) =>
+      new Response(JSON.stringify({ ...task("a", "Haircut"), ...fields }), { status: 200 });
+    const { result } = renderHook(() => usePatchTask(), { wrapper: withClient(qc) });
+    const shown = () => qc.getQueryData<Task[]>(list)?.[0];
+
+    act(() => result.current.mutate({ id: "a", patch: { location: "Supercuts" } }));
+    await waitFor(() => expect(replies).toHaveLength(1));
+    act(() => result.current.mutate({ id: "a", patch: { people: ["Sam"] } }));
+    await waitFor(() => expect(replies).toHaveLength(2));
+    expect(shown()?.people).toEqual(["Sam"]);
+
+    // The server saved both; the later reply arrives first, the earlier one after it.
+    replies[1](reply({ location: "Supercuts", people: ["Sam"] }));
+    await waitFor(() => expect(shown()?.location).toBe("Supercuts"));
+    replies[0](reply({ location: "Supercuts", people: [] }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(shown()?.people).toEqual(["Sam"]);
+  });
+
   it("a delete leaves at once, and Undo in time sends nothing", async () => {
     vi.useFakeTimers();
     const qc = new QueryClient();

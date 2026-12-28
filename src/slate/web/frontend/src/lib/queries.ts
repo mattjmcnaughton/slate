@@ -372,11 +372,21 @@ const OPTIMISTIC_FIELDS = [
 
 // --- writes -----------------------------------------------------------------------------
 
+/**
+ * Edits to an item still waiting for the server: the latest one's number and every
+ * field they change. Only the latest edit's reply is written to the cache, since an
+ * earlier reply can arrive after a later edit and lacks it.
+ */
+const editing = new Map<string, { seq: number; patch: TaskPatch }>();
+let editSeq = 0;
+
 export function usePatchTask() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: TaskPatch }) => api.patchTask(id, patch),
     onMutate: async ({ id, patch }) => {
+      const seq = ++editSeq;
+      editing.set(id, { seq, patch: { ...editing.get(id)?.patch, ...patch } });
       const snap = await snapshot(qc);
       updateTaskInCache(qc, id, (t) => {
         const next: Task = { ...t };
@@ -387,15 +397,24 @@ export function usePatchTask() {
         if (patch.clear_recurrence) next.recurrence = null;
         return next;
       });
-      return { snap };
+      return { snap, seq };
     },
-    onError: (err, _v, ctx) => {
+    onError: (err, { id }, ctx) => {
       restore(qc, ctx?.snap);
       errorToast(err);
+      const pending = editing.get(id);
+      if (pending && pending.seq === ctx?.seq) {
+        editing.delete(id);
+        invalidateAfterPatch(qc, id, pending.patch);
+      }
     },
-    onSuccess: (task, { patch }) => {
+    onSuccess: (task, { id }, ctx) => {
+      const pending = editing.get(id);
+      // A later edit is on its way, and its reply wins.
+      if (!pending || pending.seq !== ctx.seq) return;
+      editing.delete(id);
       updateTaskInCache(qc, task.id, () => task);
-      invalidateAfterPatch(qc, task.id, patch);
+      invalidateAfterPatch(qc, task.id, pending.patch);
     },
   });
 }
