@@ -148,6 +148,9 @@ describe("the agent beside the lists", () => {
       plan().getByRole("button", { name: "Leave Return library books out of the plan" }),
     );
     await waitFor(() => expect(plan().queryByText("Return library books")).toBeNull());
+    // Leaving an item out waits out its Undo toast before it is sent. Send it now, as
+    // leaving the page does, so it cannot land in a later test's data.
+    window.dispatchEvent(new Event("pagehide"));
     fireEvent.click(plan().getByRole("button", { name: "Accept plan" }));
     await waitFor(() => expect(plan().getByText("On your calendar")).toBeTruthy());
     expect(plan().queryByRole("button", { name: "Accept plan" })).toBeNull();
