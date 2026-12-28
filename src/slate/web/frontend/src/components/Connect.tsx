@@ -304,7 +304,10 @@ function Request({
               Add and change items. Your Agent mode decides whether changes apply at once or wait
               for you as Pending changes.
             </Can>
-            <Can>Ask to delete items. Deletes always wait for you.</Can>
+            <Can>
+              Move items to the Trash, also by your Agent mode. Deleting projects, areas, labels,
+              comments, or events always waits for you.
+            </Can>
             <Can no>Change settings, manage keys, or apply Pending changes.</Can>
           </ul>
         </div>

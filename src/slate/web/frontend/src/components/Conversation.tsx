@@ -34,7 +34,7 @@ const TOOL_LABELS: Record<string, string> = {
   save_tasks: "Saved items",
   complete_task: "Completed an item",
   reopen_task: "Reopened an item",
-  delete_task: "Drafted a delete",
+  delete_task: "Deleted an item",
   add_comment: "Commented",
   save_project: "Saved a project",
   save_area: "Saved an area",

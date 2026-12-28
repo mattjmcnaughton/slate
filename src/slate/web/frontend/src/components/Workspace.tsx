@@ -426,7 +426,7 @@ function ModeLink() {
       : settings.mode === "apply"
         ? [
             "Applies changes",
-            "Slate applies changes at once, each with an Undo. Deletes still wait for you.",
+            "Slate applies changes at once, each with an Undo, and deleted items go to the Trash.",
           ]
         : ["Proposes changes", "Slate proposes changes and waits for you."];
   return (
