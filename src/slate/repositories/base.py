@@ -8,9 +8,9 @@ A unit of work is opened for one workspace (``uow_factory(workspace_id)``).
 Every owned repository (areas, projects, labels, tasks, comments, activity,
 settings, agents) reads and writes only that workspace: an id from another workspace
 behaves exactly like an id that does not exist. ``users``, ``workspaces``,
-``api_keys``, ``oauth_codes``, ``push_devices``, and ``reminder_sends`` are not
-workspace-scoped; sign-in and key checks use them from a unit of work opened
-without a workspace.
+``api_keys``, ``oauth_codes``, ``registered_clients``, ``push_devices``, and
+``reminder_sends`` are not workspace-scoped; sign-in and key checks use them from
+a unit of work opened without a workspace.
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ if TYPE_CHECKING:
         PendingStatus,
         Project,
         PushDevice,
+        RegisteredClient,
         Settings,
         Task,
         TaskFilter,
@@ -254,6 +255,31 @@ class OAuthCodeRepository(Protocol):
         ...
 
 
+class RegisteredClientRepository(Protocol):
+    """MCP clients that registered themselves (RFC 7591); not workspace-scoped."""
+
+    async def add(self, client: RegisteredClient) -> RegisteredClient: ...
+    async def get(self, client_id: str) -> RegisteredClient | None: ...
+    async def count_from(self, registered_from: str, since: datetime) -> int:
+        """Registrations from this address digest created after ``since``."""
+        ...
+
+    async def claim(self, client_id: str, user_id: UUID, now: datetime) -> bool:
+        """Make an unclaimed client this person's, in one conditional write. True when
+        it is now theirs (or already was); False when it is gone or someone else's."""
+        ...
+
+    async def list_for_owner(self, user_id: UUID) -> builtins.list[RegisteredClient]:
+        """Newest first."""
+        ...
+
+    async def delete(self, client_id: str) -> None: ...
+    async def prune(self, unclaimed_before: datetime, keep_unclaimed: int) -> None:
+        """Delete unclaimed clients created before ``unclaimed_before``, then the
+        oldest unclaimed ones beyond ``keep_unclaimed``. Claimed ones stay."""
+        ...
+
+
 class ModelKeyRepository(Protocol):
     """Users' own AI keys; not workspace-scoped (a key belongs to a person)."""
 
@@ -305,6 +331,8 @@ class UnitOfWork(Protocol):
     def reminder_sends(self) -> ReminderSendRepository: ...
     @property
     def oauth_codes(self) -> OAuthCodeRepository: ...
+    @property
+    def registered_clients(self) -> RegisteredClientRepository: ...
     @property
     def areas(self) -> AreaRepository: ...
     @property

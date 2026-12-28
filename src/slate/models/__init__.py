@@ -189,6 +189,24 @@ class OAuthCodeRow(Base):
     created_at: Mapped[datetime] = mapped_column(TS)
 
 
+class RegisteredClientRow(Base):
+    """An MCP client that registered itself (``domain.RegisteredClient``)."""
+
+    __tablename__ = "oauth_clients"
+    __table_args__ = (
+        Index("ix_oauth_clients_from_created", "registered_from", "created_at"),
+        Index("ix_oauth_clients_owner", "owner_user_id"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    client_id: Mapped[str] = mapped_column(String(64), unique=True)
+    client_name: Mapped[str] = mapped_column(String(120))
+    redirect_uris: Mapped[list[str]] = mapped_column(JSON)
+    registered_from: Mapped[str] = mapped_column(String(64))
+    owner_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    claimed_at: Mapped[datetime | None] = mapped_column(TS)
+    created_at: Mapped[datetime] = mapped_column(TS)
+
+
 class OwnedMixin:
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     workspace_id: Mapped[UUID] = mapped_column(

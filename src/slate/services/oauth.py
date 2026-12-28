@@ -6,7 +6,15 @@ ADR 0011), so Matt's apps connect the same way:
 - **Clients** (claude.ai, the Claude apps, Claude Code, Amp) identify themselves
   with a Client ID Metadata Document: the ``client_id`` is an HTTPS URL serving
   the client's name and redirect URIs, fetched on each authorize request, so
-  nothing is registered ahead of time. There is no dynamic registration.
+  nothing is registered ahead of time.
+- **Clients without a document** (Hermes, many SDK-based clients) register
+  themselves (RFC 7591, ``register_client``), public clients only. Anyone can
+  register, so the consent page marks the name unverified, each address may
+  register ``REGISTRATIONS_PER_HOUR`` an hour, at most ``MAX_UNCLAIMED_CLIENTS``
+  wait unapproved (the oldest makes room), and they expire after
+  ``UNCLAIMED_CLIENT_TTL``. The first person to approve a connection claims the
+  client: it is theirs from then on, listed in Settings → API keys until they
+  remove it, which also ends its connections.
 - **Flow:** Authorization Code with PKCE (S256 only), public clients only, one
   scope ``mcp``. The person approves in a signed-in browser on ``/connect``;
   approving stores a one-time code's digest, good for 60 seconds, at most
@@ -36,6 +44,7 @@ import hmac
 import ipaddress
 import secrets
 import socket
+import unicodedata
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
@@ -44,7 +53,7 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
-from slate.domain import ApiKey, ApiKeyKind, OAuthCode
+from slate.domain import ApiKey, ApiKeyKind, OAuthCode, RegisteredClient
 from slate.services import agents
 from slate.services.accounts import KEY_PREFIX, digest
 
@@ -66,16 +75,24 @@ MAX_METADATA_BYTES = 5 * 1024  # the CIMD draft's suggested cap
 METADATA_TIMEOUT_SECONDS = 5.0
 NAME_LENGTH = 60
 REFRESH_PREFIX = "slate_rt_"
+REGISTERED_PREFIX = "slate_client_"
+REGISTRATIONS_PER_HOUR = 20  # per address
+MAX_UNCLAIMED_CLIENTS = 100
+UNCLAIMED_CLIENT_TTL = timedelta(hours=24)
+MAX_REGISTRATION_BYTES = 16 * 1024
+MAX_REDIRECT_URIS = 10
+MAX_URI_LENGTH = 2000
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 class OAuthError(Exception):
     """An RFC 6749 error: ``error`` is the code; the description is fixed text."""
 
-    def __init__(self, error: str, description: str) -> None:
+    def __init__(self, error: str, description: str, status: int = 400) -> None:
         super().__init__(description)
         self.error = error
         self.description = description
+        self.status = status
 
 
 # --- Metadata ------------------------------------------------------------------
@@ -98,6 +115,7 @@ def authorization_server_metadata(base: str) -> dict[str, Any]:
         "issuer": base,
         "authorization_endpoint": f"{base}/oauth/authorize",
         "token_endpoint": f"{base}/oauth/token",
+        "registration_endpoint": f"{base}/oauth/register",
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
@@ -116,6 +134,8 @@ class ClientMetadata:
     client_id: str
     client_name: str
     redirect_uris: tuple[str, ...]
+    registered: bool = False  # registered itself: its name is unverified
+    owner_user_id: UUID | None = None  # a registered client someone has claimed
 
     @property
     def loopback_only(self) -> bool:
@@ -146,8 +166,46 @@ def is_client_id_url(client_id: str) -> bool:
     )
 
 
-async def resolve_client(fetcher: MetadataFetcher, client_id: str) -> ClientMetadata:
-    """The client a ``client_id`` URL names, checked per the CIMD draft."""
+def is_registered_client_id(client_id: str) -> bool:
+    return (
+        client_id.startswith(REGISTERED_PREFIX)
+        and len(client_id) <= 64
+        and client_id[len(REGISTERED_PREFIX) :].replace("-", "").replace("_", "").isalnum()
+        and client_id.isascii()
+    )
+
+
+def is_client_id(client_id: str) -> bool:
+    """A metadata document URL or an id Slate gave a registered client."""
+    return is_client_id_url(client_id) or is_registered_client_id(client_id)
+
+
+def _clean_name(value: object) -> str:
+    """One line of at most ``NAME_LENGTH`` characters, without control or format
+    characters such as a right-to-left override that could disguise a name."""
+    if not isinstance(value, str):
+        return ""
+    shown = "".join(ch for ch in value if unicodedata.category(ch) not in ("Cc", "Cf"))
+    return " ".join(shown.split())[:NAME_LENGTH]
+
+
+async def resolve_client(
+    fetcher: MetadataFetcher, uow_factory: UnitOfWorkFactory, client_id: str
+) -> ClientMetadata:
+    """The client a ``client_id`` names: a registered one, or a metadata URL
+    checked per the CIMD draft."""
+    if is_registered_client_id(client_id):
+        async with uow_factory() as uow:
+            registered = await uow.registered_clients.get(client_id)
+        if registered is None:
+            raise OAuthError("invalid_client", "unknown client")
+        return ClientMetadata(
+            client_id=client_id,
+            client_name=registered.client_name,
+            redirect_uris=tuple(registered.redirect_uris),
+            registered=True,
+            owner_user_id=registered.owner_user_id,
+        )
     if not is_client_id_url(client_id):
         raise OAuthError("invalid_client", "client_id must be an HTTPS metadata URL")
     doc = await fetcher.fetch(client_id)
@@ -168,8 +226,7 @@ async def resolve_client(fetcher: MetadataFetcher, client_id: str) -> ClientMeta
     safe = tuple(uri for uri in uris if _is_safe_redirect(uri))
     if not safe:
         raise OAuthError("invalid_client", "redirect_uris must be https or loopback http")
-    name = doc.get("client_name")
-    name = " ".join(name.split())[:NAME_LENGTH] if isinstance(name, str) else ""
+    name = _clean_name(doc.get("client_name"))
     return ClientMetadata(
         client_id=client_id,
         client_name=name or str(urlsplit(client_id).hostname),
@@ -187,6 +244,7 @@ def _is_safe_redirect(uri: str) -> bool:
     credentials, which would let ``claude.ai@evil.example`` read as claude.ai."""
     try:
         parts = urlsplit(uri)
+        _ = parts.port  # raises on a port that is not a number
         web = parts.scheme == "https" and bool(parts.hostname)
         return (web or _is_loopback(uri)) and not ("#" in uri or "@" in parts.netloc)
     except ValueError:
@@ -224,6 +282,109 @@ def pkce_matches(verifier: str, challenge: str) -> bool:
     hashed = hashlib.sha256(verifier.encode("ascii", "replace")).digest()
     expected = base64.urlsafe_b64encode(hashed).rstrip(b"=").decode()
     return hmac.compare_digest(expected, challenge)
+
+
+# --- Dynamic registration (RFC 7591) --------------------------------------------
+
+
+def _invalid_metadata(description: str) -> OAuthError:
+    return OAuthError("invalid_client_metadata", description)
+
+
+def _registration(body: object) -> tuple[str, list[str]]:
+    """The name and redirect URIs of a valid registration request. Metadata Slate
+    does not use (logo, URIs, contacts, software ids) is ignored, not echoed."""
+    if not isinstance(body, dict):
+        raise _invalid_metadata("Send the client metadata as a JSON object.")
+    uris = body.get("redirect_uris")
+    if (
+        not isinstance(uris, list)
+        or not 0 < len(uris) <= MAX_REDIRECT_URIS
+        or not all(isinstance(u, str) and len(u) <= MAX_URI_LENGTH for u in uris)
+        or not all(_is_safe_redirect(u) for u in uris)
+    ):
+        raise OAuthError(
+            "invalid_redirect_uri",
+            f"Give 1 to {MAX_REDIRECT_URIS} redirect_uris, each https or http to a loopback "
+            "address (127.0.0.1, ::1, or localhost), without a fragment or credentials.",
+        )
+    # RFC 7591 defaults an omitted method to client_secret_basic, but MCP clients
+    # that omit it (the Python SDK) are public; Slate issues no secrets.
+    if body.get("token_endpoint_auth_method", "none") != "none":
+        raise _invalid_metadata("Only public clients register: token_endpoint_auth_method none.")
+    grants = body.get("grant_types", ["authorization_code"])
+    responses = body.get("response_types", ["code"])
+    if (
+        not isinstance(grants, list)
+        or "authorization_code" not in grants
+        or not set(grants) <= {"authorization_code", "refresh_token"}
+        or not isinstance(responses, list)
+        or set(responses) != {"code"}
+    ):
+        raise _invalid_metadata(
+            "Only the authorization code flow (grant_types authorization_code and "
+            "refresh_token, response_types code) is offered."
+        )
+    scope = body.get("scope")
+    if scope is not None and (not isinstance(scope, str) or set(scope.split()) - ACCEPTED_SCOPES):
+        raise _invalid_metadata(f"Only the {SCOPE} scope is offered.")
+    if "client_name" in body and not isinstance(body["client_name"], str):
+        raise _invalid_metadata("client_name must be a string.")
+    hostname = urlsplit(uris[0]).hostname or "MCP client"
+    return _clean_name(body.get("client_name")) or hostname, list(dict.fromkeys(uris))
+
+
+async def register_client(
+    uow: UnitOfWork, clock: Clock, body: object, *, address: str
+) -> dict[str, Any]:
+    """Register a public client and answer with its registration (RFC 7591 §3.2.1).
+    No secret and no registration access token: there is nothing to manage later."""
+    name, uris = _registration(body)
+    now = clock.now()
+    source = digest(address)
+    if await uow.registered_clients.count_from(source, now - timedelta(hours=1)) >= (
+        REGISTRATIONS_PER_HOUR
+    ):
+        raise OAuthError(
+            "temporarily_unavailable", "Too many registrations. Try again in an hour.", 429
+        )
+    # Room for this one: expired and the oldest unapproved registrations go first.
+    await uow.registered_clients.prune(now - UNCLAIMED_CLIENT_TTL, MAX_UNCLAIMED_CLIENTS - 1)
+    client = await uow.registered_clients.add(
+        RegisteredClient(
+            client_id=REGISTERED_PREFIX + secrets.token_urlsafe(24),
+            client_name=name,
+            redirect_uris=uris,
+            registered_from=source,
+        )
+    )
+    return {
+        "client_id": client.client_id,
+        "client_id_issued_at": int(now.timestamp()),
+        "client_name": client.client_name,
+        "redirect_uris": client.redirect_uris,
+        "token_endpoint_auth_method": "none",
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "scope": SCOPE,
+    }
+
+
+async def remove_registered_client(
+    uow: UnitOfWork, clock: Clock, *, user_id: UUID, client_id: str
+) -> bool:
+    """Delete a person's registered client and end its connections. False when it
+    is not theirs."""
+    client = await uow.registered_clients.get(client_id)
+    if client is None or client.owner_user_id != user_id:
+        return False
+    now = clock.now()
+    for key in await uow.api_keys.list_for_user(user_id):
+        if key.client_id == client_id and key.revoked_at is None:
+            key.revoked_at = now
+            await uow.api_keys.update(key)
+    await uow.registered_clients.delete(client_id)
+    return True
 
 
 # --- Fetching client metadata (an SSRF boundary) -------------------------------
@@ -345,7 +506,11 @@ async def approve(
     ``agent_name`` is their "Act as" choice; neither means the default agent."""
     now = clock.now()
     if await uow.oauth_codes.count_since(user_id, now - timedelta(hours=1)) >= APPROVALS_PER_HOUR:
-        raise OAuthError("rate_limited", "Too many apps connected in the last hour.")
+        raise OAuthError("rate_limited", "Too many apps connected in the last hour.", 429)
+    if is_registered_client_id(client_id) and not await uow.registered_clients.claim(
+        client_id, user_id, now
+    ):
+        raise OAuthError("invalid_client", "The app's registration is gone.", 410)
     code = secrets.token_urlsafe(32)
     await uow.oauth_codes.add(
         OAuthCode(

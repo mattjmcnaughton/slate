@@ -35,6 +35,7 @@ from slate.domain import (
     Project,
     ProjectStatus,
     PushDevice,
+    RegisteredClient,
     Settings,
     Task,
     TaskStatus,
@@ -57,6 +58,7 @@ from slate.models import (
     PendingChangeRow,
     ProjectRow,
     PushDeviceRow,
+    RegisteredClientRow,
     ReminderSendRow,
     TaskLabelRow,
     TaskRow,
@@ -1115,6 +1117,96 @@ class SqlOAuthCodeRepository:
         )
 
 
+_REGISTERED_CLIENT_FIELDS = tuple(f.name for f in dataclass_fields(RegisteredClient))
+
+
+class SqlRegisteredClientRepository:
+    def __init__(self, session: AsyncSession, clock: Clock) -> None:
+        self.s = session
+        self.clock = clock
+
+    @staticmethod
+    def _entity(r: RegisteredClientRow) -> RegisteredClient:
+        c = RegisteredClient(**{f: getattr(r, f) for f in _REGISTERED_CLIENT_FIELDS})
+        c.redirect_uris = list(c.redirect_uris)
+        return c
+
+    async def add(self, client: RegisteredClient) -> RegisteredClient:
+        row = RegisteredClientRow(**{f: getattr(client, f) for f in _REGISTERED_CLIENT_FIELDS})
+        row.created_at = client.created_at or self.clock.now()
+        self.s.add(row)
+        await self.s.flush()
+        return self._entity(row)
+
+    async def get(self, client_id: str) -> RegisteredClient | None:
+        q = select(RegisteredClientRow).where(RegisteredClientRow.client_id == client_id)
+        row = (await self.s.execute(q)).scalar_one_or_none()
+        return self._entity(row) if row else None
+
+    async def count_from(self, registered_from: str, since: datetime) -> int:
+        q = (
+            select(func.count())
+            .select_from(RegisteredClientRow)
+            .where(
+                RegisteredClientRow.registered_from == registered_from,
+                RegisteredClientRow.created_at > since,
+            )
+        )
+        return int(await self.s.scalar(q) or 0)
+
+    async def claim(self, client_id: str, user_id: UUID, now: datetime) -> bool:
+        await self.s.execute(
+            update(RegisteredClientRow)
+            .where(
+                RegisteredClientRow.client_id == client_id,
+                RegisteredClientRow.owner_user_id.is_(None),
+            )
+            .values(owner_user_id=user_id, claimed_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        owner = await self.s.scalar(
+            select(RegisteredClientRow.owner_user_id).where(
+                RegisteredClientRow.client_id == client_id
+            )
+        )
+        return owner == user_id
+
+    async def list_for_owner(self, user_id: UUID) -> builtins.list[RegisteredClient]:
+        q = (
+            select(RegisteredClientRow)
+            .where(RegisteredClientRow.owner_user_id == user_id)
+            .order_by(RegisteredClientRow.created_at.desc(), RegisteredClientRow.id.desc())
+        )
+        return [self._entity(r) for r in (await self.s.execute(q)).scalars()]
+
+    async def delete(self, client_id: str) -> None:
+        await self.s.execute(
+            delete(RegisteredClientRow)
+            .where(RegisteredClientRow.client_id == client_id)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def prune(self, unclaimed_before: datetime, keep_unclaimed: int) -> None:
+        unclaimed = RegisteredClientRow.owner_user_id.is_(None)
+        newest = (
+            select(RegisteredClientRow.id)
+            .where(unclaimed)
+            .order_by(RegisteredClientRow.created_at.desc(), RegisteredClientRow.id.desc())
+            .limit(keep_unclaimed)
+        )
+        await self.s.execute(
+            delete(RegisteredClientRow)
+            .where(
+                unclaimed,
+                or_(
+                    RegisteredClientRow.created_at < unclaimed_before,
+                    RegisteredClientRow.id.not_in(newest.scalar_subquery()),
+                ),
+            )
+            .execution_options(synchronize_session=False)
+        )
+
+
 class SqlUnitOfWork:
     def __init__(
         self,
@@ -1136,6 +1228,7 @@ class SqlUnitOfWork:
         self.push_devices = SqlPushDeviceRepository(s, c)
         self.reminder_sends = SqlReminderSendRepository(s, c)
         self.oauth_codes = SqlOAuthCodeRepository(s, c)
+        self.registered_clients = SqlRegisteredClientRepository(s, c)
         self.areas = SqlAreaRepository(s, c, ws)
         self.projects = SqlProjectRepository(s, c, ws)
         self.labels = SqlLabelRepository(s, c, ws)

@@ -32,6 +32,7 @@ from slate.domain import (
     PendingStatus,
     Project,
     PushDevice,
+    RegisteredClient,
     Settings,
     Task,
     Workspace,
@@ -514,6 +515,59 @@ class MemoryOAuthCodeRepository:
         self.rows[code_id].api_key_id = api_key_id
 
 
+class MemoryRegisteredClientRepository:
+    def __init__(self, db: MemoryDatabase, clock: Clock) -> None:
+        self.rows: dict[UUID, RegisteredClient] = db.table("oauth_clients")
+        self.clock = clock
+
+    def _find(self, client_id: str) -> RegisteredClient | None:
+        return next((c for c in self.rows.values() if c.client_id == client_id), None)
+
+    async def add(self, client: RegisteredClient) -> RegisteredClient:
+        c = copy.deepcopy(client)
+        c.created_at = c.created_at or self.clock.now()
+        self.rows[c.id] = c
+        return copy.deepcopy(c)
+
+    async def get(self, client_id: str) -> RegisteredClient | None:
+        return copy.deepcopy(self._find(client_id))
+
+    async def count_from(self, registered_from: str, since: datetime) -> int:
+        return sum(
+            1
+            for c in self.rows.values()
+            if c.registered_from == registered_from
+            and c.created_at is not None
+            and c.created_at > since
+        )
+
+    async def claim(self, client_id: str, user_id: UUID, now: datetime) -> bool:
+        c = self._find(client_id)
+        if c is None or c.owner_user_id not in (None, user_id):
+            return False
+        if c.owner_user_id is None:
+            c.owner_user_id, c.claimed_at = user_id, now
+        return True
+
+    async def list_for_owner(self, user_id: UUID) -> builtins.list[RegisteredClient]:
+        rows = [copy.deepcopy(c) for c in self.rows.values() if c.owner_user_id == user_id]
+        return sorted(rows, key=lambda c: (c.created_at, c.id), reverse=True)
+
+    async def delete(self, client_id: str) -> None:
+        if (c := self._find(client_id)) is not None:
+            del self.rows[c.id]
+
+    async def prune(self, unclaimed_before: datetime, keep_unclaimed: int) -> None:
+        unclaimed = sorted(
+            (c for c in self.rows.values() if c.owner_user_id is None),
+            key=lambda c: (c.created_at, c.id),
+            reverse=True,
+        )
+        for i, c in enumerate(unclaimed):
+            if i >= keep_unclaimed or (c.created_at and c.created_at < unclaimed_before):
+                del self.rows[c.id]
+
+
 class MemoryModelKeyRepository:
     def __init__(self, db: MemoryDatabase, clock: Clock) -> None:
         self.rows: dict[UUID, ModelKey] = db.table("model_keys")  # by user id
@@ -587,6 +641,7 @@ class MemoryUnitOfWork:
         self.push_devices = MemoryPushDeviceRepository(db, clock)
         self.reminder_sends = MemoryReminderSendRepository(db)
         self.oauth_codes = MemoryOAuthCodeRepository(db, clock)
+        self.registered_clients = MemoryRegisteredClientRepository(db, clock)
         self.areas = MemoryAreaRepository(db, clock, workspace_id)
         self.projects = MemoryProjectRepository(db, clock, workspace_id)
         self.labels = MemoryLabelRepository(db, clock, workspace_id)

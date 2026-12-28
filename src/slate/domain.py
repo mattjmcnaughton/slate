@@ -476,6 +476,22 @@ class OAuthCode:
     created_at: datetime | None = None
 
 
+@dataclass
+class RegisteredClient:
+    """An MCP client that registered itself (RFC 7591), unlike one identified by a
+    metadata document. Anyone can register one, so its name is unverified. It is
+    unclaimed until a person approves a connection for it; then it is theirs."""
+
+    client_id: str
+    client_name: str
+    redirect_uris: list[str]
+    registered_from: str  # SHA-256 of the registering address, for its rate limit
+    owner_user_id: UUID | None = None
+    claimed_at: datetime | None = None
+    id: UUID = field(default_factory=new_id)
+    created_at: datetime | None = None
+
+
 @dataclass(frozen=True)
 class TaskFilter:
     """Criteria for listing tasks. Unset fields do not filter.

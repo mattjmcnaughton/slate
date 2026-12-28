@@ -9,7 +9,9 @@ checks the request, and parks it in a signed cookie bound to the signed-in
 person for 10 minutes; then the browser goes to the web app's ``/connect`` page,
 which reads and answers it through ``/api/oauth/consent`` (browser session only,
 same origin). Nothing the browser sends can widen the parked request.
-``POST /oauth/token`` exchanges a code or a refresh token.
+``POST /oauth/token`` exchanges a code or a refresh token. ``POST /oauth/register``
+registers a client without a metadata document (RFC 7591); its owner lists and
+removes it through ``/api/oauth/clients``.
 
 Errors before the client and its redirect URI are trusted never redirect to the
 client (OAuth 2.1 §4.1.2.1): the browser lands on ``/connect?error=…``. Later
@@ -19,6 +21,7 @@ errors go back to the client.
 from __future__ import annotations
 
 import contextlib
+import json
 import secrets
 from datetime import UTC, datetime
 from typing import Any
@@ -31,7 +34,13 @@ from itsdangerous import BadSignature
 from slate.auth import User
 from slate.container import Container
 from slate.deps import BrowserUserDep, ContainerDep, public_base
-from slate.dtos import ConsentAgentOut, ConsentIn, ConsentOut, ConsentResult
+from slate.dtos import (
+    ConsentAgentOut,
+    ConsentIn,
+    ConsentOut,
+    ConsentResult,
+    RegisteredClientOut,
+)
 from slate.services import oauth as service
 
 router = APIRouter(tags=["mcp oauth"])
@@ -57,6 +66,43 @@ async def authorization_server(request: Request, container: ContainerDep) -> JSO
     return _json(service.authorization_server_metadata(public_base(request, container)))
 
 
+def _error(e: service.OAuthError) -> JSONResponse:
+    headers = {"Retry-After": "3600"} if e.status == 429 else {}
+    body = {"error": e.error, "error_description": e.description}
+    return JSONResponse(body, status_code=e.status, headers=_NO_STORE | headers)
+
+
+@router.post("/oauth/register", include_in_schema=False)
+async def register(request: Request, container: ContainerDep) -> JSONResponse:
+    """RFC 7591 dynamic client registration, for public clients."""
+    too_big = service.OAuthError("invalid_client_metadata", "The request is too large.")
+    if int(request.headers.get("content-length") or 0) > service.MAX_REGISTRATION_BYTES:
+        return _error(too_big)
+    if not request.headers.get("content-type", "").startswith("application/json"):
+        return _error(service.OAuthError("invalid_client_metadata", "Send JSON."))
+    raw = b""
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > service.MAX_REGISTRATION_BYTES:
+            return _error(too_big)
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        body = None
+    # The address as the server sees it. Behind Amp's edge every request comes from
+    # 127.0.0.1, so there the limit is per site, not per person.
+    address = request.client.host if request.client else ""
+    try:
+        async with container.uow_factory() as uow:
+            registration = await service.register_client(
+                uow, container.clock, body, address=address
+            )
+            await uow.commit()
+    except service.OAuthError as e:
+        return _error(e)
+    return _json(registration, 201)
+
+
 def _to_consent_page(error: str) -> RedirectResponse:
     return RedirectResponse(f"{CONSENT_PAGE}?error={error}", status_code=303, headers=_NO_STORE)
 
@@ -69,7 +115,7 @@ def _is_our_resource(resource: str | None, base: str) -> bool:
 async def authorize(request: Request, container: ContainerDep) -> RedirectResponse:
     query = request.query_params
     client_id, redirect_uri = query.get("client_id", ""), query.get("redirect_uri", "")
-    if not service.is_client_id_url(client_id) or not redirect_uri:
+    if not service.is_client_id(client_id) or not redirect_uri:
         return _to_consent_page("invalid_client")
     if container.signer is None:
         return _to_consent_page("unavailable")
@@ -80,8 +126,12 @@ async def authorize(request: Request, container: ContainerDep) -> RedirectRespon
         here = quote(f"{request.url.path}?{request.url.query}", safe="")
         return RedirectResponse(f"/auth/signin?return_to={here}", status_code=303)
     try:
-        client = await service.resolve_client(container.oauth_clients, client_id)
+        client = await service.resolve_client(
+            container.oauth_clients, container.uow_factory, client_id
+        )
     except service.OAuthError:
+        return _to_consent_page("invalid_client")
+    if client.owner_user_id not in (None, user.id):  # another person's registered client
         return _to_consent_page("invalid_client")
     if not service.redirect_allowed(client, redirect_uri):
         return _to_consent_page("invalid_redirect")
@@ -113,6 +163,7 @@ async def authorize(request: Request, container: ContainerDep) -> RedirectRespon
         "client_id": client.client_id,
         "client_name": client.client_name,
         "loopback_only": client.loopback_only,
+        "registered": client.registered,
         "redirect_uri": redirect_uri,
         "code_challenge": challenge,
         "state": state or "",
@@ -165,6 +216,7 @@ async def get_consent(
         client_name=p["client_name"],
         client_id=p["client_id"],
         client_host=urlsplit(p["client_id"]).netloc,
+        registered=bool(p.get("registered")),
         redirect_host=urlsplit(p["redirect_uri"]).netloc,
         loopback_only=bool(p["loopback_only"]),
         account_name=user.name,
@@ -206,7 +258,7 @@ async def answer_consent(
                     agent_name=None if body.agent_id else body.agent_name,
                 )
             except service.OAuthError as e:
-                raise HTTPException(429, "rate_limited") from e
+                raise HTTPException(e.status, e.error) from e
             await uow.commit()
         params = {"code": code} | params
     else:
@@ -216,6 +268,46 @@ async def answer_consent(
     response.delete_cookie(CONSENT_COOKIE, path="/")
     response.headers.update(_NO_STORE)
     return ConsentResult(redirect_to=service.client_redirect(p["redirect_uri"], params))
+
+
+@router.get("/api/oauth/clients", response_model=list[RegisteredClientOut], tags=["mcp oauth"])
+async def list_registered_clients(
+    response: Response, container: ContainerDep, user: BrowserUserDep
+) -> list[RegisteredClientOut]:
+    """Apps that registered themselves and that you approved, newest first."""
+    response.headers.update(_NO_STORE)
+    async with container.uow_factory() as uow:
+        clients = await uow.registered_clients.list_for_owner(user.id)
+    return [
+        RegisteredClientOut(
+            client_id=c.client_id,
+            client_name=c.client_name,
+            redirect_hosts=list(dict.fromkeys(urlsplit(u).hostname or "" for u in c.redirect_uris)),
+            created_at=c.created_at,
+            claimed_at=c.claimed_at,
+        )
+        for c in clients
+    ]
+
+
+@router.delete(
+    "/api/oauth/clients/{client_id}",
+    status_code=204,
+    tags=["mcp oauth"],
+    responses={404: {"description": "Not one of your registered apps"}},
+)
+async def remove_registered_client(
+    client_id: str, container: ContainerDep, user: BrowserUserDep
+) -> Response:
+    """Remove a registered app and disconnect it. To connect again it registers anew."""
+    async with container.uow_factory() as uow:
+        removed = await service.remove_registered_client(
+            uow, container.clock, user_id=user.id, client_id=client_id
+        )
+        await uow.commit()
+    if not removed:
+        raise HTTPException(404, "Registered app not found")
+    return Response(status_code=204)
 
 
 # --- Token endpoint ------------------------------------------------------------
@@ -231,8 +323,8 @@ async def token(request: Request, container: ContainerDep) -> JSONResponse:
         return _token_error("invalid_request", "Send a form-encoded body.")
     form = dict(parse_qsl((await request.body()).decode("utf-8", "replace")))
     client_id = form.get("client_id", "")
-    if not service.is_client_id_url(client_id):
-        return _token_error("invalid_client", "client_id must be its metadata URL.", 401)
+    if not service.is_client_id(client_id):
+        return _token_error("invalid_client", "Unknown client_id.", 401)
     if not _is_our_resource(form.get("resource"), public_base(request, container)):
         return _token_error("invalid_target", "Unknown resource.")
     grant_type = form.get("grant_type")

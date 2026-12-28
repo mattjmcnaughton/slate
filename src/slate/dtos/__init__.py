@@ -83,6 +83,10 @@ class ConsentOut(Model):
     client_host: str
     redirect_host: str
     loopback_only: bool
+    registered: bool = Field(
+        default=False,
+        description="The client registered itself, so Slate has not verified its name.",
+    )
     account_name: str
     account_email: str | None
     expires_at: datetime
@@ -94,6 +98,16 @@ class ConsentOut(Model):
         description="The agent this client joins by default; none means a new agent "
         "named after the client.",
     )
+
+
+class RegisteredClientOut(Model):
+    """An MCP client that registered itself and that you approved."""
+
+    client_id: str
+    client_name: str = Field(description="Chosen by the client; unverified.")
+    redirect_hosts: list[str]
+    created_at: datetime | None
+    claimed_at: datetime | None = Field(description="When you first approved it.")
 
 
 class ConsentIn(Model):
