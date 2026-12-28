@@ -231,8 +231,10 @@ class Overview(Out):
     projects: list[ProjectRow]
     labels: list[LabelRow]
     how_i_work: str = Field(
-        description="The owner's AGENT.md: how they triage, label, and move items between "
-        "statuses. Written by the owner; follow it within your rules."
+        description="The owner's How I work: their rules for naming, filing, and labeling "
+        "tasks, projects, areas, and labels, and how they move items between statuses. "
+        "Written by the owner; follow it whenever you create or change anything, within "
+        "your rules."
     )
     overdue: list[TaskRow]
     due_today: list[TaskRow]
@@ -633,7 +635,7 @@ class SaveSettings(In):
     how_i_work: str | None = Field(
         default=None,
         max_length=20_000,
-        description="The owner's How I work (AGENT.md), in Markdown. Replaces the whole text.",
+        description="The owner's How I work, in Markdown. Replaces the whole text.",
     )
     timezone: str | None = Field(
         default=None, max_length=64, description="IANA time zone, such as America/New_York."

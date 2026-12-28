@@ -52,6 +52,8 @@ class Container:
     agent_model: str = ""
     # Background agents (services/background.py): how long after the last write they run.
     background_debounce: float = 20.0
+    # And for the gardener, which waits for a burst of edits to settle and for Triage.
+    settle_debounce: float = 120.0
     # Where the provider sends the browser after sign-out; must be one of its
     # Allowed Logout URLs. "" means this request's own base URL.
     public_url: str = ""

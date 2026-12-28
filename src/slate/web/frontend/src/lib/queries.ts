@@ -958,6 +958,8 @@ function ranMessage(r: AgentRun): string {
       return "Your AI provider did not answer. Check the key and the model name.";
     case "bulk":
       return "Left a large batch of new items alone, as it does after a bulk add.";
+    case "review_full":
+      return "Waiting until you answer what it already proposed in Review.";
   }
   if (r.proposed + r.applied === 0) return "Looked, and found nothing to change";
   return `${r.proposed} proposed, ${r.applied} applied`;

@@ -99,8 +99,9 @@ function RulesTab() {
             </button>
           </div>
           <p className="mt-2 max-w-[58ch] text-ui text-ink3">
-            Your triage rules, in your own words. Slate and every background agent read this before
-            they change anything.
+            Your rules for naming, filing, and labeling, in your own words. Slate, every background
+            agent, and connected AI clients read this before they change anything. Keep rules here;
+            area and project descriptions say what belongs in each.
           </p>
           {!s ? (
             <div className="mt-6 space-y-3">
@@ -132,7 +133,8 @@ function RulesTab() {
               onClick={() => setEditing(true)}
               className="mt-6 block w-full rounded-lg border border-dashed border-line px-4 py-6 text-left font-serif text-prose text-ink3"
             >
-              Write where things go, what your labels mean, and what counts as urgent.
+              Write how you name things, where they go, what your labels mean, and what counts as
+              urgent.
             </button>
           )}
         </article>

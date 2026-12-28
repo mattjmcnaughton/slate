@@ -1760,7 +1760,8 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "get_overview",
         "read",
-        "Start here. Today's date and time zone, the Agent mode, How I work, every area and open "
+        "Start here. Today's date and time zone, the Agent mode, How I work (the owner's rules "
+        "for naming, filing, and labeling: follow them in every write), every area and open "
         "project with ids and the owner's descriptions, every label, overdue "
         "tasks, tasks due today, the Triage queue, counts, named agents, and the background agents "
         "with their settings.",
@@ -1830,7 +1831,8 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "save_tasks",
         "write",
-        "Create or update one or many tasks in one call (omit ref to create). Use due_string "
+        "Create or update one or many tasks in one call (omit ref to create). Follow "
+        "get_overview's how_i_work for titles, homes, and labels. Use due_string "
         "and repeat_string for dates in words; never compute dates yourself. A missing date "
         "stays empty: never default it to today. duration_minutes is how long it takes; with "
         "a due time the item is a block on the calendar. assignee gives the item to 'me' (you), "
@@ -1946,8 +1948,8 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "save_project",
         "write",
-        "Create a project (omit id) or update one. The description is the owner's; change it "
-        "only when asked.",
+        "Create a project (omit id) or update one. Follow get_overview's how_i_work for its "
+        "name and area. The description is the owner's; change it only when asked.",
         t.SaveProject,
         save_project,
         _prepare_project,
@@ -1957,8 +1959,8 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "save_area",
         "write",
-        "Create an area (omit id) or update one. The description is the owner's; change it only "
-        "when asked.",
+        "Create an area (omit id) or update one. Follow get_overview's how_i_work for its name. "
+        "The description is the owner's; change it only when asked.",
         t.SaveArea,
         _save_named("areas", Area, "area"),
         lambda svc, a: _prepare_named("areas", svc, a),
@@ -1968,7 +1970,7 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "save_label",
         "write",
-        "Create a label (omit id) or update one.",
+        "Create a label (omit id) or update one. Follow get_overview's how_i_work for its name.",
         t.SaveLabel,
         _save_named("labels", Label, "label"),
         lambda svc, a: _prepare_named("labels", svc, a),

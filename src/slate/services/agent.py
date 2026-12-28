@@ -199,7 +199,7 @@ class AgentTurns:
                 "timezone": settings.timezone,
                 "today": today,
                 "mode": str(settings.agent_mode),
-                "agent_md": settings.agent_instructions,
+                "how_i_work": settings.agent_instructions,
             },
             history=_history(messages),
         )

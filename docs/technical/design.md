@@ -247,7 +247,10 @@ back.
 picks for it in Settings → Agents:
 
 - `save` (the default): shortly after the owner's writes stop (debounced,
-  `background_debounce`).
+  `background_debounce`, 20 seconds). The gardener waits `settle_debounce` (2
+  minutes) instead, in a loop of its own, so a burst of edits settles and Triage
+  goes first. Both are under Neon's 5 idle minutes, so the database is still awake
+  from the write: neither adds a wake-up.
 - `schedule`: once a day at an hour in the workspace time zone. The runner keeps
   the schedule in memory (loaded once at startup, refreshed when the owner changes
   an agent) and sleeps until the next due run, so nothing reads the database
@@ -262,11 +265,25 @@ The agents:
   and filler words ignored) become a `merge_tasks` change: the newer item is
   canceled, its labels move to the older one, and both get a linking comment.
 - `triage`: one model call per run for every new item in Triage (a run never sees
-  more than a bulk add's 25), given the owner's AGENT.md ("How I work") and the area
+  more than a bulk add's 25), given the owner's How I work and the area
   and project descriptions. Suggests a clearer title, a project or area, labels,
   priority, and a date; each suggestion also marks the item triaged, so it waits in
   Review in auto mode too (only autonomous applies it). It never touches items that
   are not in Triage. A call that fails leaves the items for the next run.
+- `gardener`: checks items against How I work and the area and project descriptions,
+  and fixes titles, homes (project or area), and labels, with one model call per run
+  of at most 30 items. It runs after every write burst and decides for itself,
+  without the model, whether to look: it reads items added or changed since its last
+  run, and after a change to the rules (How I work, its own instructions, an area,
+  project, or label, kept as a fingerprint) it also checks every item once, by
+  number, a batch per run. It leaves alone items in Triage, items any agent's
+  proposal waits on, items an agent changed last (so it never second-guesses an
+  accepted Triage shape), and items it already asked about until they change. Moves
+  and labels apply in auto mode; a rename waits. While 10 of its proposals wait in
+  Review it skips its run with no model call (`skipped: "review_full"`), and what
+  changed stays marked. It replaced `categorize`: migration
+  `0027_gardener_takes_over_categorize` turns it on wherever categorize was on, in
+  `auto` where categorize was `auto` or `autonomous`.
 - `cleanup`: one model call per run for items whose title and description run to
   at least 15 words, worked through in the order they were last saved. Rewrites
   unstructured free text as a clear task (a title that says what to do and a
@@ -296,8 +313,14 @@ turn these off; with a saved key, the ones that are on still send saved items to
 the provider.
 
 Modes per agent (the same JSON, with `trigger` and `hour`):
-`propose` (Pending changes, the default), `auto` (applies everything except merges
-and cleanup rewrites), `autonomous` (applies everything).
+`propose` (Pending changes, the default), `auto` (applies everything except merges,
+cleanup rewrites, triage shapes, and gardener renames), `autonomous` (applies
+everything).
+
+Every agent that asks the model takes instructions of its own (`instructions`, in
+the same JSON), read with How I work on each run. Rules belong in How I work; area
+and project descriptions say what belongs in each, since agents and imports can write
+descriptions and the sidebar and MCP clients treat them as data.
 A change an agent applies itself is stored as an applied Pending change with its
 reason, before/after `changes`, and an `undo` recipe; `POST
 /api/pending-changes/{id}/undo` runs it once (status `undone`). A proposal keeps the

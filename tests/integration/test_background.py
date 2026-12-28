@@ -426,6 +426,7 @@ def test_a_run_keeps_a_mode_the_owner_changed_while_the_model_was_thinking(monke
     # Settings tells the owner which agents send what they read to the AI provider.
     assert {k for k, a in agents.items() if a["uses_model"]} == {
         "triage",
+        "gardener",
         "cleanup",
         "plan",
     }
@@ -572,9 +573,10 @@ def test_the_morning_plan_runs_once_a_day_and_takes_the_owners_instructions(fake
     assert on.json()["instructions"] == "Errands first."
     [(due, _, _)] = runner.due.values()
     assert due == datetime(2026, 11, 22, 12, 0, tzinfo=UTC)  # 7 AM tomorrow in New York
-    # It never runs after a save, and only it takes instructions of its own.
+    # It never runs after a save; every agent that asks the model takes instructions,
+    # the duplicate check (no model) does not.
     assert c.patch("/api/agents/plan", json={"trigger": "save"}).status_code == 404
-    assert c.patch("/api/agents/triage", json={"instructions": "x"}).status_code == 404
+    assert c.patch("/api/agents/duplicates", json={"instructions": "x"}).status_code == 404
     assert c.patch("/api/agents/plan", json={"hour": 6}).json()["instructions"] == "Errands first."
 
     # Nothing due: the model is not asked.
@@ -696,3 +698,154 @@ def test_the_morning_plan_uses_an_unavailable_time_on_a_day_it_is_skipped(fake_s
     )
     [p] = [p for p in _changes(c, "pending") if p["origin"] == "plan"]
     assert p["plan"] == {"date": today, "start": "10:30", "minutes": 30}
+
+
+@pytest.fixture
+def fake_gardener(monkeypatch):
+    calls: list[str] = []
+
+    def install(make):
+        async def tend(config, context):
+            calls.append(context)
+            return make(context)
+
+        monkeypatch.setattr(background, "tend", tend)
+        return calls
+
+    return install
+
+
+def _keys_sent(context: str) -> set[str]:
+    return {line.split()[1] for line in context.splitlines() if line.startswith("- SLT-")}
+
+
+def test_the_gardener_checks_what_changed_by_the_rules_and_leaves_triage_to_triage(
+    fake_model, fake_gardener
+):
+    c, clock = _app_with_clock()
+    c.patch("/api/agent/settings", json={"instructions": "Kitchen tasks start with Kitchen:."})
+    c.patch("/api/agents/gardener", json={"instructions": "Never touch errands."})
+    kitchen = c.post("/api/projects", json={"name": "Kitchen", "description": "The remodel"}).json()
+    errand = c.post("/api/labels", json={"name": "errand"}).json()
+    clock.advance(seconds=1)
+    c.post("/api/agents/gardener/run")  # the first pass over what exists: nothing yet
+    clock.advance(seconds=1)
+    handles = _add(c, "cabinet handles", project_id=kitchen["id"])
+    faucet = _add(c, "Kitchen: swap the faucet", project_id=kitchen["id"])
+    capture = _add(c, "tiles??")  # in Triage: Triage's, not the gardener's
+    shaped = _add(c, "grout")
+    # Triage shapes one item on its own; the gardener must not second-guess it.
+    fake_model(
+        lambda: [
+            Suggestion(ref=shaped["key"], title="grout it", project_id=kitchen["id"], reason="r")
+        ]
+    )
+    c.patch("/api/agents/triage", json={"mode": "autonomous"})
+    clock.advance(seconds=1)
+    assert c.post("/api/agents/triage/run").json()["applied"] == 1
+
+    calls = fake_gardener(
+        lambda _: [
+            background.Fix(
+                ref=handles["key"], title="Kitchen: cabinet handles", reason="Kitchen: rule."
+            ),
+            background.Fix(ref=faucet["key"], label_ids=[errand["id"]], reason="An errand."),
+            background.Fix(ref=capture["key"], title="Not sent", reason="Not sent."),
+        ]
+    )
+    c.patch("/api/agents/gardener", json={"mode": "auto"})
+    clock.advance(seconds=1)
+    # In auto, a label applies at once; a rename waits in Review.
+    assert c.post("/api/agents/gardener/run").json() == {"proposed": 1, "applied": 1}
+    [sent] = calls
+    assert "Kitchen tasks start with Kitchen:." in sent and "Never touch errands." in sent
+    assert f"- {kitchen['id']} — Kitchen: The remodel" in sent
+    assert _keys_sent(sent) == {handles["key"], faucet["key"]}
+    [rename] = _changes(c, "pending")
+    assert (rename["origin"], rename["task_id"]) == ("gardener", handles["id"])
+    assert rename["changes"] == [
+        {"field": "title", "from": "cabinet handles", "to": "Kitchen: cabinet handles"}
+    ]
+    assert c.get(f"/api/tasks/{faucet['id']}").json()["label_ids"] == [errand["id"]]
+
+    # Nothing changed since: no model call.
+    clock.advance(seconds=1)
+    assert c.post("/api/agents/gardener/run").json() == {"proposed": 0, "applied": 0}
+    assert len(calls) == 1
+    # The owner edits the item it changed: that one is checked again.
+    clock.advance(seconds=1)
+    c.patch(f"/api/tasks/{faucet['id']}", json={"title": "swap faucet"})
+    clock.advance(seconds=1)
+    c.post("/api/agents/gardener/run")
+    assert _keys_sent(calls[1]) == {faucet["key"]}
+
+
+def test_the_gardener_waits_while_its_proposals_fill_review_and_forgets_nothing(
+    fake_gardener, monkeypatch
+):
+    monkeypatch.setattr(background, "GARDEN_OPEN", 1)
+    c, clock = _app_with_clock()
+    clock.advance(seconds=1)
+    c.post("/api/agents/gardener/run")
+    clock.advance(seconds=1)
+    first = _add(c, "first thing", area_id=c.post("/api/areas", json={"name": "Home"}).json()["id"])
+    calls = fake_gardener(
+        lambda ctx: [
+            background.Fix(ref=k, title=f"Home: {k}", reason="Home rule.") for k in _keys_sent(ctx)
+        ]
+    )
+    clock.advance(seconds=1)
+    assert c.post("/api/agents/gardener/run").json() == {"proposed": 1, "applied": 0}
+    home = c.get(f"/api/tasks/{first['id']}").json()["area_id"]
+    clock.advance(seconds=1)
+    second = _add(c, "second thing", area_id=home)
+    clock.advance(seconds=1)
+    full = c.post("/api/agents/gardener/run").json()
+    assert full == {"proposed": 0, "applied": 0, "skipped": "review_full"}
+    assert len(calls) == 1
+    [waiting] = _changes(c, "pending")
+    c.post(f"/api/pending-changes/{waiting['id']}/dismiss")
+    clock.advance(seconds=1)
+    assert c.post("/api/agents/gardener/run").json() == {"proposed": 1, "applied": 0}
+    assert _keys_sent(calls[1]) == {second["key"]}
+
+
+def test_a_rule_change_checks_every_item_once_a_batch_per_run(fake_gardener, monkeypatch):
+    monkeypatch.setattr(background, "GARDEN_BATCH", 2)
+    c, clock = _app_with_clock()
+    home = c.post("/api/areas", json={"name": "Home"}).json()
+    items = [_add(c, f"chore {n}", area_id=home["id"]) for n in range(3)]
+    keys = [x["key"] for x in items]
+    calls = fake_gardener(lambda _: [])
+    clock.advance(seconds=1)
+    for _ in range(3):
+        c.post("/api/agents/gardener/run")
+        clock.advance(seconds=1)
+    # Oldest first, two a run, then nothing left to ask about.
+    assert [_keys_sent(x) for x in calls] == [set(keys[:2]), {keys[2]}]
+
+    c.patch("/api/agent/settings", json={"instructions": "Chores get a verb."})
+    clock.advance(seconds=1)
+    c.post("/api/agents/gardener/run")
+    assert _keys_sent(calls[2]) == set(keys[:2])
+
+
+def test_the_gardener_runs_minutes_after_writes_settle_not_with_the_other_agents(
+    fake_gardener,
+):
+    c, clock = _app_with_clock()
+    runner = c.app.state.background
+    calls = fake_gardener(lambda _: [])
+    home = c.post("/api/areas", json={"name": "Home"}).json()
+    clock.advance(seconds=1)
+    _add(c, "chore", area_id=home["id"])
+    c.portal.call(runner.run_changed)
+    assert calls == []
+    c.portal.call(lambda: runner.run_changed(settles=True))
+    assert len(calls) == 1
+    # It decides itself whether to look, so an edit to How I work alone starts a pass.
+    c.patch("/api/agent/settings", json={"instructions": "Chores get a verb."})
+    clock.advance(seconds=1)
+    c.portal.call(lambda: runner.run_changed(settles=True))
+    assert len(calls) == 2
+    assert c.app.state.container.settle_debounce < 5 * 60  # inside Neon's idle window

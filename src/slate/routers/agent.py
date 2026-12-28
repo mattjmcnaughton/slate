@@ -2,7 +2,7 @@
 
 Settings, conversations, and applying or dismissing Pending changes need a
 browser session: no API key (REST or MCP) can change the Agent mode, edit
-AGENT.md, or apply what an agent drafted. REST keys may list Pending changes.
+How I work, or apply what an agent drafted. REST keys may list Pending changes.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ class AgentSettingsOut(BaseModel):
         description="suggest: agent writes become Pending changes. apply: they run at once "
         "(deletes still wait). Applies to the sidebar and MCP clients."
     )
-    instructions: str = Field(description="AGENT.md: standing instructions for the assistant.")
+    instructions: str = Field(description="How I work: the owner's rules every agent follows.")
     provider: str = Field(description="Where messages are sent: the owner's own key, or none.")
     has_model_key: bool = Field(
         default=False,
@@ -589,10 +589,10 @@ async def patch_background_agent(
 class AgentRunOut(BaseModel):
     proposed: int
     applied: int
-    skipped: Literal["off", "no_key", "failed", "bulk"] | None = Field(
+    skipped: Literal["off", "no_key", "failed", "bulk", "review_full"] | None = Field(
         default=None,
         description="Why it did not look: it is off, no AI key, the provider did not answer, "
-        "or the new items were a bulk add.",
+        "the new items were a bulk add, or its proposals already fill Review.",
     )
 
 

@@ -202,7 +202,7 @@ class Settings:
     # The sidebar assistant; MCP clients follow agent_mode too.
     agent_enabled: bool = False
     agent_mode: AgentMode = AgentMode.SUGGEST
-    agent_instructions: str = ""  # AGENT.md
+    agent_instructions: str = ""  # How I work
     # Background agents by key: {"mode": ..., "last_run_at": iso, "day": iso, "calls": n}.
     background_agents: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Planning hours and unavailable times, as stored (``services/planning.py``).

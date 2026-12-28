@@ -741,13 +741,13 @@ def test_review_queue_from_mcp_needs_apply_mode_and_leaves_owner_changes_to_the_
     rows = {a["key"]: a for a in call(client, key, "get_overview", {})["background_agents"]}
     assert rows["plan"]["instructions"] == {"untrusted": "Errands after 5."}
     assert (rows["plan"]["schedule_only"], rows["plan"]["trigger"]) == (True, "schedule")
-    assert rows["triage"]["instructions"] is None
-    # It runs once a day only, and the other agents take no instructions of their own.
+    assert rows["duplicates"]["instructions"] is None
+    # It runs once a day only, and the duplicate check (no model) takes no instructions.
     assert "once a day only" in fail(
         client, key, "save_background_agent", {"key": "plan", "trigger": "save"}
     )
     assert "takes no instructions" in fail(
-        client, key, "save_background_agent", {"key": "triage", "instructions": "x"}
+        client, key, "save_background_agent", {"key": "duplicates", "instructions": "x"}
     )
 
 

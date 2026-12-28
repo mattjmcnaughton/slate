@@ -22,7 +22,7 @@ Linear/Todoist API sync was set aside: imports go through agents (`import_tasks`
 | --- | --- |
 | Agent mode | Per workspace: `suggest` or `apply`. Applies to the sidebar and MCP. |
 | Pending change | A validated write (`tool` + `input`) waiting for the owner. |
-| AGENT.md | The owner's standing instructions for the sidebar; trusted, below enforced rules. |
+| How I work | The owner's rules (formerly AGENT.md) for the sidebar, MCP clients, and background agents; trusted, below enforced rules. |
 | Untrusted | Free text from data (titles, names, comments, imports, images). Serialized `{"untrusted": "..."}`. |
 
 ## Design as built
@@ -40,7 +40,7 @@ Linear/Todoist API sync was set aside: imports go through agents (`import_tasks`
 Tools: `get_overview` (the combined read), `find_tasks`, `get_task`,
 `list_pending_changes`, `save_tasks` (batched; `due_string` resolved when drafted),
 `complete_task`, `reopen_task`, `delete_task`, `add_comment`, `save_project`,
-`save_area`, `save_label`, `import_tasks`. Excluded: keys, settings, AGENT.md, applying
+`save_area`, `save_label`, `import_tasks`. Excluded: keys, settings, How I work, applying
 Pending changes, deleting projects/areas/labels.
 
 Data (migration `0005_agent_access`, additive): `workspaces.agent_enabled`,

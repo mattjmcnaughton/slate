@@ -1336,7 +1336,11 @@ async def test_agents_start_off_migration_keeps_what_existing_workspaces_run(bac
         command.upgrade(cfg, target)
 
     untouched, tuned = new_id(), new_id()
-    stored = {"triage": {"enabled": False, "mode": "auto"}, "cleanup": {"mode": "autonomous"}}
+    stored = {
+        "triage": {"enabled": False, "mode": "auto"},
+        "cleanup": {"mode": "autonomous"},
+        "categorize": {"mode": "autonomous"},
+    }
     insert_user = sa.text(
         "INSERT INTO users (id, issuer, subject, name, created_at, last_login_at) "
         "VALUES (:id, 'i', :subject, 'U', :now, :now)"
@@ -1375,13 +1379,16 @@ async def test_agents_start_off_migration_keeps_what_existing_workspaces_run(bac
                 rows = background.rows(await uow.settings.get())
             return {r["key"]: (r["enabled"], r["mode"]) for r in rows}
 
-        # The morning plan came after that migration, so it starts off for everyone.
+        # The morning plan came after that migration, so it starts off for everyone. The
+        # gardener takes over from categorize, which both ran: its renames wait in Review
+        # even where categorize ran autonomous, since categorize never renamed anything.
         assert await running(untouched) == dict.fromkeys(
-            ("duplicates", "triage", "cleanup"), (True, "propose")
+            ("duplicates", "triage", "gardener", "cleanup"), (True, "propose")
         ) | {"plan": (False, "propose")}
         assert await running(tuned) == {
             "duplicates": (True, "propose"),
             "triage": (False, "auto"),
+            "gardener": (True, "auto"),
             "cleanup": (True, "autonomous"),
             "plan": (False, "propose"),
         }
