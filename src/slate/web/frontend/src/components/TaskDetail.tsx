@@ -19,6 +19,7 @@ import {
 import type { MenuKind } from "../stores/ui";
 import { useUI } from "../stores/ui";
 import { AssigneeAvatar, Avatar, WhoName, useActor, useAssigneeName } from "./People";
+import { areaOf } from "./Menus";
 import { QuickAdd } from "./QuickAdd";
 import { TaskRow } from "./TaskRow";
 import { Waiting } from "./Waiting";
@@ -256,22 +257,26 @@ function PropRow({ label, children }: { label: string; children: React.ReactNode
 function PropButton({
   kind,
   task,
+  label,
   children,
 }: {
   kind: MenuKind;
   task: Task;
+  /** Names a button that can be blank, and keeps it wide enough to click. */
+  label?: string;
   children: React.ReactNode;
 }) {
   return (
     <button
       type="button"
+      aria-label={label}
       onClick={(e) => {
         const r = e.currentTarget.getBoundingClientRect();
         useUI
           .getState()
           .openMenu({ kind, taskIds: [task.id], anchor: { x: r.left, y: r.bottom + 4 } });
       }}
-      className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-ui text-ink hover:bg-hover"
+      className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-ui text-ink hover:bg-hover ${label ? "min-w-24" : ""}`}
     >
       {children}
     </button>
@@ -283,11 +288,8 @@ function Properties({ task }: { task: Task }) {
   const today = useToday();
   const patch = usePatchTask();
   const project = task.project_id ? lookups.projects.get(task.project_id) : undefined;
-  const area = project?.area_id
-    ? lookups.areas.get(project.area_id)
-    : task.area_id
-      ? lookups.areas.get(task.area_id)
-      : undefined;
+  const areaId = areaOf(task, lookups);
+  const area = areaId ? lookups.areas.get(areaId) : undefined;
   const labels = task.label_ids.map((l) => lookups.labels.get(l)).filter((l) => l !== undefined);
 
   return (
@@ -321,18 +323,28 @@ function Properties({ task }: { task: Task }) {
           )}
         </PropButton>
       </PropRow>
-      {/* An item filed straight to an area has no project, so say which it is. */}
-      <PropRow label={area && !project ? "Area" : "Project"}>
-        <PropButton kind="project" task={task}>
-          {project || area ? (
+      {/* Area is where the item lives: its project's area, else the one it sits in. A
+          blank row means none; the item waits in Triage. */}
+      <PropRow label="Area">
+        <PropButton kind="area" task={task} label={area ? `Area: ${area.name}` : "Area"}>
+          {area && (
             <>
-              <Dot color={project?.color ?? area?.color ?? "rgb(var(--ink3))"} size={7} />
-              {area && project && <span className="text-ink3">{area.name} /</span>}
-              {project?.name ?? area?.name}
+              <Dot color={area.color} size={7} />
+              {area.name}
             </>
-          ) : (
+          )}
+        </PropButton>
+      </PropRow>
+      <PropRow label="Project">
+        <PropButton
+          kind="areaProject"
+          task={task}
+          label={project ? `Project: ${project.name}` : "Project"}
+        >
+          {project && (
             <>
-              <span className="text-ink3">No project</span>
+              <Dot color={project.color ?? area?.color ?? "rgb(var(--ink3))"} size={7} />
+              {project.name}
             </>
           )}
         </PropButton>

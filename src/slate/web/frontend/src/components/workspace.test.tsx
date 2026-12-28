@@ -185,7 +185,7 @@ describe("the agent beside the lists", () => {
     expect(within(today).getByTitle("Appointment at Main St library")).toBeTruthy();
   });
 
-  it("an item filed straight to an area shows it as its Area, not its Project", async () => {
+  it("the detail shows Area and Project apart; a project brings its area, another area drops it", async () => {
     const { unmount } = render(
       <StoryApp
         params={{ route: "/today", ui: { detailId: tid(41) }, desk: { conversation: "none" } }}
@@ -194,12 +194,29 @@ describe("the agent beside the lists", () => {
       </StoryApp>,
     );
     await screen.findByDisplayValue("Pick up dry cleaning");
-    expect(screen.getByText("Area")).toBeTruthy();
-    expect(screen.queryByText("Project")).toBeNull();
-    act(() => useUI.getState().openDetail(tid(44)));
-    await screen.findByDisplayValue("Call the plumber about the faucet");
-    expect(screen.getByText("Project")).toBeTruthy();
-    expect(screen.queryByText("Area")).toBeNull();
+    // The menu's options, without their number keys.
+    const options = () =>
+      within(screen.getByRole("listbox"))
+        .getAllByRole("option")
+        .map((o) => o.textContent?.replace(/\d+$/, ""));
+    // Filed straight to Home: Area says so and Project is blank.
+    expect(screen.getByRole("button", { name: "Area: Home" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Project" }));
+    // Only Home's projects, not Health's or Work's.
+    expect(options()).toEqual(["No project", "Kitchen refresh", "Garden beds"]);
+    fireEvent.click(screen.getByRole("option", { name: /^Garden beds/ }));
+    await screen.findByRole("button", { name: "Project: Garden beds" });
+    expect(screen.getByRole("button", { name: "Area: Home" })).toBeTruthy();
+    // Another area drops a project that is not in it.
+    fireEvent.click(screen.getByRole("button", { name: "Area: Home" }));
+    fireEvent.click(screen.getByRole("option", { name: /^Health/ }));
+    await screen.findByRole("button", { name: "Area: Health" });
+    expect(screen.getByRole("button", { name: "Project" }).textContent).toBe("");
+    // An item with neither leaves both blank.
+    act(() => useUI.getState().openDetail(tid(3)));
+    await screen.findByDisplayValue("Look into a standing desk");
+    expect(screen.getByRole("button", { name: "Area" }).textContent).toBe("");
+    expect(screen.getByRole("button", { name: "Project" }).textContent).toBe("");
     unmount();
   });
 

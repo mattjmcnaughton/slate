@@ -1,7 +1,15 @@
 import { create } from "zustand";
 import type { RankOrder, TaskStatus } from "../lib/api";
 
-export type MenuKind = "status" | "priority" | "labels" | "due" | "project" | "assignee";
+export type MenuKind =
+  | "status"
+  | "priority"
+  | "labels"
+  | "due"
+  | "project"
+  | "area"
+  | "areaProject"
+  | "assignee";
 
 export interface MenuState {
   kind: MenuKind;

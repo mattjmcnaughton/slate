@@ -47,6 +47,8 @@ const TITLES: Record<MenuState["kind"], string> = {
   labels: "Labels",
   due: "Due date",
   project: "Move to",
+  area: "Area",
+  areaProject: "Project",
   assignee: "Assignee",
 };
 
@@ -93,6 +95,10 @@ function Menu({ menu }: { menu: MenuState }) {
         return <DueMenu ids={menu.taskIds} />;
       case "project":
         return <ProjectMenu ids={menu.taskIds} />;
+      case "area":
+        return <AreaMenu id={menu.taskIds[0]} />;
+      case "areaProject":
+        return <AreaProjectMenu id={menu.taskIds[0]} />;
       case "assignee":
         return <AssigneeMenu ids={menu.taskIds} />;
     }
@@ -503,6 +509,111 @@ function ProjectMenu({ ids }: { ids: string[] }) {
   return (
     <>
       <FilterInput value={filter} onChange={setFilter} placeholder="Move to project or area" />
+      <ItemList items={items} filter={filter} />
+    </>
+  );
+}
+
+/** The area an item is in: its project's area, else the area it sits in directly. */
+export function areaOf(
+  task: { project_id: string | null; area_id: string | null },
+  lookups: ReturnType<typeof useLookups>,
+): string | null {
+  const project = task.project_id ? lookups.projects.get(task.project_id) : undefined;
+  return project ? project.area_id : task.area_id;
+}
+
+/** The detail panel's Area: a different area takes the item out of a project elsewhere. */
+function AreaMenu({ id }: { id: string }) {
+  const lookups = useLookups();
+  const actions = useTaskActions();
+  const task = useFirst([id]);
+  const [filter, setFilter] = useState("");
+  const q = filter.trim().toLowerCase();
+  const current = task ? areaOf(task, lookups) : null;
+  const project = task?.project_id ? lookups.projects.get(task.project_id) : undefined;
+  const choose = (areaId: string | null) => {
+    if (areaId === current) return;
+    // The project stays only if it belongs to the new area.
+    if (project && project.area_id === areaId) return;
+    actions.patch([id], { project_id: null, area_id: areaId });
+  };
+  const items: Item[] = [];
+  if ("no area".includes(q)) {
+    items.push({
+      key: "none",
+      label: "No area",
+      icon: <IconInbox size={14} />,
+      active: current === null,
+      onSelect: () => choose(null),
+    });
+  }
+  for (const area of [...lookups.areas.values()].sort((a, b) => a.position - b.position)) {
+    if (!area.name.toLowerCase().includes(q)) continue;
+    items.push({
+      key: area.id,
+      label: area.name,
+      icon: <Dot color={area.color} />,
+      active: current === area.id,
+      onSelect: () => choose(area.id),
+    });
+  }
+  return (
+    <>
+      <FilterInput value={filter} onChange={setFilter} placeholder="Choose an area" />
+      <ItemList items={items} filter={filter} />
+    </>
+  );
+}
+
+/** The detail panel's Project: only projects in the item's area (every open one when it
+ * has none). Picking one brings its area; No project keeps the area. */
+function AreaProjectMenu({ id }: { id: string }) {
+  const lookups = useLookups();
+  const actions = useTaskActions();
+  const task = useFirst([id]);
+  const [filter, setFilter] = useState("");
+  const q = filter.trim().toLowerCase();
+  const area = task ? areaOf(task, lookups) : null;
+  const items: Item[] = [];
+  if ("no project".includes(q)) {
+    items.push({
+      key: "none",
+      label: "No project",
+      icon: <IconInbox size={14} />,
+      active: !task?.project_id,
+      onSelect: () => {
+        if (task?.project_id) actions.patch([id], { project_id: null, area_id: area });
+      },
+    });
+  }
+  const projects = [...lookups.projects.values()].filter(
+    (p) =>
+      p.status !== "done" &&
+      p.status !== "canceled" &&
+      (area === null || p.area_id === area) &&
+      p.name.toLowerCase().includes(q),
+  );
+  for (const p of projects) {
+    const home = area === null && p.area_id ? lookups.areas.get(p.area_id) : undefined;
+    items.push({
+      key: p.id,
+      label: (
+        <>
+          {home && <span className="text-ink3">{home.name} / </span>}
+          {p.name}
+        </>
+      ),
+      icon: <Dot color={p.color ?? home?.color ?? "rgb(var(--ink3))"} size={7} />,
+      active: task?.project_id === p.id,
+      onSelect: () => {
+        if (task?.project_id !== p.id) actions.patch([id], { project_id: p.id });
+      },
+    });
+  }
+  return (
+    <>
+      <FilterInput value={filter} onChange={setFilter} placeholder="Choose a project" />
       <ItemList items={items} filter={filter} />
     </>
   );
