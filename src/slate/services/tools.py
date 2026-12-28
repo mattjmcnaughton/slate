@@ -7,27 +7,32 @@ enforced (not in any prompt):
 - reads run;
 - writes run now in ``apply`` mode and become Pending changes in ``suggest`` mode,
   except an MCP agent's work on its own queue (``runs_without_review``);
-- deletes always become Pending changes.
+- deletes, and settings that change how every agent behaves (``always_review``:
+  How I work, the time zone, the assistant switch, background agents), always
+  become Pending changes;
+- ``review_pending_change`` applies, dismisses, or undoes Review items, by the
+  rules in its docstring.
 
 MCP calls carry the connection's named agent (``ToolContext.agent_id``), which is
 recorded on activity, comments, and Pending changes.
 
 A write is checked (``prepare``) before it is stored as a Pending change, so the
 caller hears about an unknown task or project at once. Applying re-validates,
-because the owner may have edited the input. Applying and dismissing are not
-tools: only a browser session can do them (``routers/agent.py``).
+because the owner may have edited the input.
 
-Excluded on purpose, so no agent can reach them: API keys, agent and workspace
-settings, AGENT.md, applying Pending changes, and deleting projects, areas, or
-labels.
+Excluded on purpose, so no agent can reach them: secrets (API keys, the AI key, the
+Fastmail app password), signing in and out, OAuth consent, naming MCP agents, and
+the Agent mode itself: each would let an agent widen its own access.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
@@ -36,6 +41,7 @@ from slate.domain import (
     DEFAULT_KIND,
     AgentMode,
     Area,
+    Comment,
     Label,
     PendingChange,
     PendingStatus,
@@ -47,7 +53,9 @@ from slate.domain import (
 )
 from slate.dtos import tools as t
 from slate.repositories.base import NotFoundError
-from slate.services.tasks import TaskService, ValidationError, assignee_ref
+from slate.scheduling import next_due
+from slate.scheduling.types import RecurrenceMode
+from slate.services.tasks import TaskService, ValidationError, assignee_ref, parse_task_ref
 
 if TYPE_CHECKING:
     from slate.auth import User
@@ -72,6 +80,9 @@ class ToolContext:
     user: User
     origin: str  # agent (the sidebar) | mcp
     agent_id: UUID | None = None  # the MCP connection's named agent
+    # The app's Container, for tools that reach background agents. Optional so tests
+    # and callers without one still run every other tool.
+    container: Any = None
 
 
 Draft = tuple[str, BaseModel]  # (summary, input for one Pending change)
@@ -90,6 +101,23 @@ class CatalogTool:
     # A list field whose items are checked and saved one by one: a bad item is
     # reported in ``WriteResult.failed`` and the others are saved.
     items: str | None = None
+    # A write that waits for the owner in every Agent mode, as deletes do.
+    always_review: bool = False
+    # Runs instead of the Agent-mode dispatch, with its own rules and transactions.
+    direct: Callable[[ToolContext, Any], Awaitable[BaseModel]] | None = None
+
+
+class ToolService(TaskService):
+    """The service tools run on: a TaskService that can also reach the Container."""
+
+    container: Any = None
+
+
+def _container(svc: TaskService) -> Any:
+    container = getattr(svc, "container", None)
+    if container is None:
+        raise ToolError("unavailable", "Background agents are not reachable from here.")
+    return container
 
 
 # --- projections -------------------------------------------------------------------
@@ -125,6 +153,10 @@ def _pending_row(p: PendingChange) -> t.PendingRow:
         status=str(p.status),
         summary=p.summary,
         agent_id=p.agent_id,
+        reason=(p.detail or {}).get("reason"),
+        input=json.dumps(p.input),
+        undoable=p.status == PendingStatus.APPLIED and bool(_undo_recipe(p.detail)),
+        created_at=p.created_at.isoformat() if p.created_at else None,
     )
 
 
@@ -224,7 +256,16 @@ async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
         my_agent=next(
             (t.AgentRow(id=a.id, name=a.name) for a in agents if a.id == svc.agent_id), None
         ),
+        assistant_enabled=settings.agent_enabled,
+        background_agents=[t.BackgroundAgentRow(**row) for row in _background().rows(settings)],
     )
+
+
+def _background() -> Any:
+    # Imported late: services.background imports this catalog.
+    from slate.services import background
+
+    return background
 
 
 async def find_tasks(svc: TaskService, a: t.FindTasks) -> t.TaskList:
@@ -244,6 +285,10 @@ async def find_tasks(svc: TaskService, a: t.FindTasks) -> t.TaskList:
             statuses=tuple(a.status),
             due_before=a.due_before,
             due_after=a.due_after,
+            has_due=a.has_due,
+            recurring=a.recurring,
+            parent_id=(await svc.get(a.parent)).id if a.parent else None,
+            trashed=a.trashed,
             include_closed=a.include_closed,
             limit=a.limit + 1,
         )
@@ -251,19 +296,69 @@ async def find_tasks(svc: TaskService, a: t.FindTasks) -> t.TaskList:
     return t.TaskList(tasks=[task_row(x) for x in found[: a.limit]], truncated=len(found) > a.limit)
 
 
+def _iso(at: Any) -> str:
+    return at.isoformat() if at else ""
+
+
+def _recurrence_row(task: Task) -> t.RecurrenceRow | None:
+    rec = task.recurrence
+    if rec is None:
+        return None
+    dates = [task.due_date] if task.due_date else []
+    if rec.mode == RecurrenceMode.FIXED and dates:
+        # The dates completing each run on its day would move to, by the same rule
+        # complete() uses, so COUNT and UNTIL end the list where the series ends.
+        runs = task.completed_runs
+        while len(dates) < NEXT_DATES:
+            runs += 1
+            nxt = next_due(
+                rec,
+                current_due=dates[-1],
+                completed_on=dates[-1],
+                today=dates[-1],
+                completed_runs=runs,
+            )
+            if nxt is None:
+                break
+            dates.append(nxt)
+    return t.RecurrenceRow(
+        rrule=rec.rrule,
+        mode=rec.mode.value,
+        dtstart=rec.dtstart,
+        time=rec.time,
+        text=rec.text,
+        next_dates=dates,
+    )
+
+
+NEXT_DATES = 3
+
+
 async def get_task(svc: TaskService, a: t.TaskRef) -> t.TaskDetail:
     task = await svc.get(a.ref)
     subs = await svc.list(TaskFilter(parent_id=task.id, include_closed=True))
     comments = await svc.uow.comments.list_for_task(task.id)
+    activity = await svc.uow.activity.list_for_task(task.id)
+    streak = await svc.streak(task)
     return t.TaskDetail(
         **task_row(task).__dict__,
         description=task.description,
         subtasks=[task_row(s) for s in subs],
         comments=[
             t.CommentRow(
-                id=c.id, body=c.body, created_at=c.created_at.isoformat() if c.created_at else ""
+                id=c.id,
+                body=c.body,
+                created_at=_iso(c.created_at),
+                by=f"agent:{c.agent_id}" if c.agent_id else c.via,
             )
             for c in comments[-20:]
+        ],
+        timezone=(await svc.uow.settings.get()).timezone,
+        recurrence=_recurrence_row(task),
+        streak=t.StreakRow(current=streak[0], best=streak[1]) if streak else None,
+        activity=[
+            t.ActivityRow(kind=x.kind, data=json.dumps(x.data), created_at=_iso(x.created_at))
+            for x in activity[-20:]
         ],
     )
 
@@ -276,9 +371,11 @@ async def my_queue(svc: TaskService, _: t.Empty) -> t.TaskList:
     return t.TaskList(tasks=[task_row(x) for x in found[:limit]], truncated=len(found) > limit)
 
 
-async def list_pending_changes(svc: TaskService, _: t.Empty) -> t.PendingList:
-    rows = await svc.uow.pending_changes.list(PendingStatus.PENDING)
-    return t.PendingList(pending_changes=[_pending_row(p) for p in rows])
+async def list_pending_changes(svc: TaskService, a: t.ListPendingChanges) -> t.PendingList:
+    status = None if a.status == "all" else PendingStatus(a.status)
+    rows = await svc.uow.pending_changes.list(status)
+    # Newest first, so the limit keeps what is most likely still relevant.
+    return t.PendingList(pending_changes=[_pending_row(p) for p in reversed(rows)][: a.limit])
 
 
 # --- writes: tasks -------------------------------------------------------------------
@@ -327,6 +424,8 @@ async def _prepare_task(svc: TaskService, f: t.TaskFields) -> t.TaskFields:
     if f.assignee is not None:
         update["assignee"] = await _resolve_assignee(svc, f.assignee)
     repeat = update.get("repeat_string") or f.repeat_string
+    if repeat and f.clear_repeat:
+        raise ValidationError("Send repeat_string or clear_repeat, not both")
     if repeat:
         parsed = await svc.parse_schedule(repeat)
         if parsed.recurrence is None:
@@ -388,6 +487,8 @@ async def _save_one(svc: TaskService, f: t.TaskFields) -> Task:
         changes["duration_minutes"] = f.duration_minutes or None
     if recurrence is not None:
         changes["recurrence"] = recurrence
+    if f.clear_repeat:
+        changes["recurrence"] = None
     if "assignee" in sent:
         changes.update(_assignee_fields(f.assignee or "none"))
     return await svc.update(f.ref, changes)
@@ -472,6 +573,30 @@ async def delete_task(svc: TaskService, a: t.TaskRef) -> t.WriteResult:
     return t.WriteResult(
         outcome="applied", summary=f"Moved {task_key(task.number or 0)} to the Trash"
     )
+
+
+async def _in_trash(svc: TaskService, ref: str) -> Task:
+    key = parse_task_ref(ref)
+    for x in await svc.uow.tasks.list(TaskFilter(trashed=True)):
+        if key in (x.id, x.number):
+            return x
+    raise NotFoundError("task in the Trash")
+
+
+async def _prepare_restore(svc: TaskService, a: t.TaskRef) -> t.TaskRef:
+    return t.TaskRef(ref=task_key((await _in_trash(svc, a.ref)).number or 0))
+
+
+async def restore_task(svc: TaskService, a: t.TaskRef) -> t.WriteResult:
+    task = await svc.restore(a.ref)
+    return t.WriteResult(
+        outcome="applied", summary=f"Restored {task_key(task.number or 0)}", tasks=[task_row(task)]
+    )
+
+
+async def _drafts_restore(svc: TaskService, a: t.TaskRef) -> list[Draft]:
+    task = await _in_trash(svc, a.ref)
+    return [(f"Restore {task_key(task.number or 0)} from the Trash: {task.title}", a)]
 
 
 async def _drafts_delete(svc: TaskService, a: t.TaskRef) -> list[Draft]:
@@ -563,7 +688,7 @@ async def _prepare_project(svc: TaskService, a: t.SaveProject) -> t.SaveProject:
 
 async def save_project(svc: TaskService, a: t.SaveProject) -> t.WriteResult:
     await _prepare_project(svc, a)
-    fields = _fields(a, "name", "area_id", "status", "description", "target_date")
+    fields = _fields(a, "name", "area_id", "status", "description", "target_date", "color")
     if a.id is None:
         p = await svc.uow.projects.add(Project(**fields))
     else:
@@ -613,6 +738,234 @@ async def _same(svc: TaskService, a: Any) -> Any:
     return a
 
 
+# --- writes: comments and deletes -------------------------------------------------
+
+
+async def _comment(svc: TaskService, comment_id: UUID) -> Any:
+    c = await svc.uow.comments.get(comment_id)
+    if c is None:
+        raise NotFoundError("comment")
+    return c
+
+
+async def _prepare_edit_comment(svc: TaskService, a: t.EditComment) -> t.EditComment:
+    await _comment(svc, a.id)
+    return a
+
+
+async def edit_comment(svc: TaskService, a: t.EditComment) -> t.WriteResult:
+    c = await _comment(svc, a.id)
+    c.body = a.body
+    await svc.uow.comments.update(c)
+    return t.WriteResult(outcome="applied", summary="Edited the comment")
+
+
+async def _drafts_edit_comment(svc: TaskService, a: t.EditComment) -> list[Draft]:
+    c = await _comment(svc, a.id)
+    task = await svc.uow.tasks.get(c.task_id)
+    key = task_key(task.number or 0) if task else "an item"
+    return [(f"Edit comment on {key}: {a.body[:200]}", a)]
+
+
+async def _record(svc: TaskService, a: t.DeleteRecord) -> tuple[str, Any]:
+    """The record to delete and its name."""
+    uow = svc.uow
+    repo = {"project": uow.projects, "area": uow.areas, "label": uow.labels}.get(a.type)
+    found = await (repo.get(a.id) if repo else uow.comments.get(a.id))
+    if found is None:
+        raise NotFoundError(a.type)
+    return (found.body[:200] if isinstance(found, Comment) else found.name), found
+
+
+async def _prepare_delete_record(svc: TaskService, a: t.DeleteRecord) -> t.DeleteRecord:
+    await _record(svc, a)
+    return a
+
+
+async def delete_record(svc: TaskService, a: t.DeleteRecord) -> t.WriteResult:
+    name, found = await _record(svc, a)
+    uow = svc.uow
+    repo = {
+        "project": uow.projects,
+        "area": uow.areas,
+        "label": uow.labels,
+        "comment": uow.comments,
+    }[a.type]
+    await repo.delete(found.id)
+    return t.WriteResult(outcome="applied", summary=f"Deleted {a.type} {name}")
+
+
+_DELETE_NOTES = {
+    "project": " (its items stay, without a project)",
+    "area": " (its projects and items stay, without an area)",
+    "label": " (it comes off every item)",
+    "comment": "",
+}
+
+
+async def _drafts_delete_record(svc: TaskService, a: t.DeleteRecord) -> list[Draft]:
+    name, _ = await _record(svc, a)
+    return [(f"Delete {a.type} {name}{_DELETE_NOTES[a.type]}", a)]
+
+
+# --- writes: settings and background agents (always reviewed) ------------------------------
+
+
+async def _prepare_settings(svc: TaskService, a: t.SaveSettings) -> t.SaveSettings:
+    if a.how_i_work is None and a.timezone is None and a.assistant_enabled is None:
+        raise ValidationError("Send at least one setting")
+    if a.timezone is not None:
+        try:
+            ZoneInfo(a.timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValidationError("Unknown time zone; send an IANA name") from None
+    return a
+
+
+async def save_settings(svc: TaskService, a: t.SaveSettings) -> t.WriteResult:
+    await _prepare_settings(svc, a)
+    s = await svc.uow.settings.get()
+    if a.how_i_work is not None:
+        s.agent_instructions = a.how_i_work
+    if a.timezone is not None:
+        s.timezone = a.timezone
+    if a.assistant_enabled is not None:
+        s.agent_enabled = a.assistant_enabled
+    await svc.uow.settings.save(s)
+    if a.timezone is not None:
+        # Daily agents run at an hour in this zone; their schedule is held in memory.
+        container = getattr(svc, "container", None)
+        if container is not None:
+            await container.refresh_background(svc.uow.workspace_id)
+    return t.WriteResult(outcome="applied", summary="Saved settings")
+
+
+async def _drafts_settings(svc: TaskService, a: t.SaveSettings) -> list[Draft]:
+    parts = []
+    if a.how_i_work is not None:
+        parts.append("rewrite How I work")
+    if a.timezone is not None:
+        parts.append(f"set the time zone to {a.timezone}")
+    if a.assistant_enabled is not None:
+        parts.append(f"turn the assistant {'on' if a.assistant_enabled else 'off'}")
+    return [("Settings: " + ", ".join(parts), a)]
+
+
+def _agent_info(key: str) -> Any:
+    info = _background().AGENTS.get(key)
+    if info is None:
+        raise ValidationError("Unknown background agent; read get_overview's background_agents")
+    return info
+
+
+async def _prepare_background(svc: TaskService, a: t.SaveBackgroundAgent) -> t.SaveBackgroundAgent:
+    _agent_info(a.key)
+    if not a.model_fields_set - {"key"}:
+        raise ValidationError("Send enabled, mode, trigger, or hour")
+    return a
+
+
+async def save_background_agent(svc: TaskService, a: t.SaveBackgroundAgent) -> t.WriteResult:
+    await _prepare_background(svc, a)
+    container = _container(svc)
+    ws = svc.uow.workspace_id
+    # configure() saves in its own transaction, as the Settings page does.
+    await _background().configure(
+        container, ws, a.key, enabled=a.enabled, mode=a.mode, trigger=a.trigger, hour=a.hour
+    )
+    await container.refresh_background(ws)
+    return t.WriteResult(outcome="applied", summary=f"Saved {_agent_info(a.key).name}")
+
+
+async def _drafts_background(svc: TaskService, a: t.SaveBackgroundAgent) -> list[Draft]:
+    parts = []
+    if a.enabled is not None:
+        parts.append("on" if a.enabled else "off")
+    if a.mode is not None:
+        parts.append(f"mode {a.mode}")
+    if a.trigger == "save":
+        parts.append("runs after changes")
+    elif a.trigger == "schedule" or a.hour is not None:
+        parts.append("runs daily" + (f" at {a.hour}:00" if a.hour is not None else ""))
+    return [(f"{_agent_info(a.key).name}: {', '.join(parts)}", a)]
+
+
+async def _prepare_agent_ref(svc: TaskService, a: t.BackgroundAgentRef) -> t.BackgroundAgentRef:
+    _agent_info(a.key)
+    return a
+
+
+async def run_background_agent(svc: TaskService, a: t.BackgroundAgentRef) -> t.WriteResult:
+    name = _agent_info(a.key).name
+    out = await _background().run_agent(_container(svc), svc.uow.workspace_id, a.key)
+    skipped = out.get("skipped")
+    why = {
+        "off": "it is off",
+        "no_key": "there is no AI key",
+        "failed": "the AI provider did not answer",
+        "bulk": "the new items were a bulk add",
+    }
+    summary = (
+        f"{name} did not run: {why.get(skipped, skipped)}"
+        if skipped
+        else f"{name} proposed {out['proposed']} and applied {out['applied']} change(s)"
+    )
+    return t.WriteResult(
+        outcome="applied",
+        summary=summary,
+        detail={"proposed": out["proposed"], "applied": out["applied"]},
+    )
+
+
+async def _drafts_run(svc: TaskService, a: t.BackgroundAgentRef) -> list[Draft]:
+    return [(f"Run {_agent_info(a.key).name} now", a)]
+
+
+# --- the Review queue ----------------------------------------------------------------------
+
+
+async def review_pending_change(ctx: ToolContext, a: t.ReviewPendingChange) -> t.WriteResult:
+    """Apply, dismiss, or undo a Review item for an agent.
+
+    An agent can always dismiss its own drafts. Everything else needs Agent mode
+    ``apply``: in ``suggest`` mode the owner decides, and an agent that could apply
+    would approve its own suggestions. Deletes and ``always_review`` changes are
+    the owner's in every mode.
+    """
+    async with ctx.uow_factory(ctx.user.workspace_id) as uow:
+        p = await uow.pending_changes.get(a.id)
+        if p is None:
+            raise NotFoundError("pending change")
+        mode = (await uow.settings.get()).agent_mode
+    own = ctx.agent_id is not None and p.agent_id == ctx.agent_id
+    if not (a.action == "dismiss" and own) and mode != AgentMode.APPLY:
+        raise ToolError(
+            "needs_apply_mode",
+            "In suggest mode the owner reviews changes in Slate; you can only dismiss your own.",
+        )
+    tool = TOOLS.get(p.tool)
+    if a.action == "apply" and (tool is None or tool.kind == "delete" or tool.always_review):
+        raise ToolError("owner_only", "Deletes and settings changes are applied by the owner.")
+    if a.action != "apply" and a.input is not None:
+        raise ValidationError("input is only for apply")
+    before = p.status
+    if a.action == "apply":
+        p = await apply_pending(ctx, a.id, dict(a.input) if a.input is not None else None)
+    elif a.action == "dismiss":
+        p = await dismiss_pending(ctx, a.id)
+    else:
+        p = await undo_applied(ctx, a.id)
+    done = {"apply": "Applied", "dismiss": "Dismissed", "undo": "Undid"}[a.action]
+    summary = f"{done}: {p.summary}" if p.status != before else f"Already {p.status}: {p.summary}"
+    if a.action == "undo" and p.status == before:
+        summary = f"Cannot undo ({p.status}): {p.summary}"
+    return t.WriteResult(outcome="applied", summary=summary, pending_change_ids=[p.id])
+
+
+async def _not_queued(svc: TaskService, a: Any) -> t.WriteResult:
+    raise ToolError("failed", "This tool runs directly.")
+
+
 # --- the catalog ---------------------------------------------------------------------
 
 
@@ -627,9 +980,10 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "get_overview",
         "read",
-        "Start here. Today's date and time zone, the Agent mode, every area and open project with "
-        "ids and the owner's descriptions, every label, overdue tasks, tasks due today, Inbox "
-        "tasks, and counts.",
+        "Start here. Today's date and time zone, the Agent mode, How I work, every area and open "
+        "project with ids and the owner's descriptions, every label and item type, overdue "
+        "tasks, tasks due today, Inbox tasks, counts, named agents, and the background agents "
+        "with their settings.",
         t.Empty,
         get_overview,
     ),
@@ -637,14 +991,16 @@ CATALOG: tuple[CatalogTool, ...] = (
         "find_tasks",
         "read",
         "Search and filter tasks. Open tasks only unless include_closed or status says otherwise. "
-        "assignee filters by who works on it.",
+        "assignee filters by who works on it; kinds by item type key, such as ['habit']; "
+        "parent lists one item's subtasks.",
         t.FindTasks,
         find_tasks,
     ),
     CatalogTool(
         "get_task",
         "read",
-        "One task with its description, subtasks, and latest comments.",
+        "One task with its description, subtasks, latest comments and history, the stored repeat "
+        "rule with its next dates (recurrence), and a habit's streak.",
         t.TaskRef,
         get_task,
     ),
@@ -659,8 +1015,10 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "list_pending_changes",
         "read",
-        "Changes drafted by agents that wait for the owner to apply them in Slate.",
-        t.Empty,
+        "The Review queue, newest first: changes agents drafted that wait for the owner "
+        "(status pending), or past ones by status. undoable marks applied changes "
+        "review_pending_change can undo.",
+        t.ListPendingChanges,
         list_pending_changes,
     ),
     CatalogTool(
@@ -672,7 +1030,8 @@ CATALOG: tuple[CatalogTool, ...] = (
         "a due time the item is a block on the calendar. assignee gives the item to 'me' (you), "
         "'owner' (the person), or an agent by id or name; 'none' unassigns. Each task is "
         "saved on its own: one that cannot be saved is listed in failed with its position "
-        "and the reason, and the rest are saved.",
+        "and the reason, and the rest are saved. clear_repeat stops a repeat; leave "
+        "repeat_string out to keep one.",
         t.SaveTasks,
         save_tasks,
         _prepare_save_tasks,
@@ -728,6 +1087,16 @@ CATALOG: tuple[CatalogTool, ...] = (
         _drafts_delete,
     ),
     CatalogTool(
+        "restore_task",
+        "write",
+        "Bring a task back from the Trash, with the subtasks that went with it. "
+        "find_tasks with trashed lists the Trash.",
+        t.TaskRef,
+        restore_task,
+        _prepare_restore,
+        _drafts_restore,
+    ),
+    CatalogTool(
         "add_comment",
         "write",
         "Add a comment to a task.",
@@ -765,6 +1134,67 @@ CATALOG: tuple[CatalogTool, ...] = (
         lambda svc, a: _prepare_named("labels", svc, a),
         _drafts_named("label"),
     ),
+    CatalogTool(
+        "edit_comment",
+        "write",
+        "Replace a comment's text.",
+        t.EditComment,
+        edit_comment,
+        _prepare_edit_comment,
+        _drafts_edit_comment,
+    ),
+    CatalogTool(
+        "delete_record",
+        "delete",
+        "Delete a project, area, label, or comment. A project's or area's items stay, "
+        "without it. Always waits for the owner's approval.",
+        t.DeleteRecord,
+        delete_record,
+        _prepare_delete_record,
+        _drafts_delete_record,
+    ),
+    CatalogTool(
+        "save_settings",
+        "write",
+        "Change How I work (the whole text), the time zone, or the sidebar assistant's switch. "
+        "Always waits for the owner's approval, since it changes how every agent works.",
+        t.SaveSettings,
+        save_settings,
+        _prepare_settings,
+        _drafts_settings,
+        always_review=True,
+    ),
+    CatalogTool(
+        "save_background_agent",
+        "write",
+        "Turn a background agent on or off, or change its mode or when it runs. Always waits "
+        "for the owner's approval.",
+        t.SaveBackgroundAgent,
+        save_background_agent,
+        _prepare_background,
+        _drafts_background,
+        always_review=True,
+    ),
+    CatalogTool(
+        "run_background_agent",
+        "write",
+        "Run a background agent now, as Run now in Settings does. It uses the owner's AI key, "
+        "and its changes land in Review by its mode. An agent that is off does not run.",
+        t.BackgroundAgentRef,
+        run_background_agent,
+        _prepare_agent_ref,
+        _drafts_run,
+    ),
+    CatalogTool(
+        "review_pending_change",
+        "write",
+        "Act on a Review item from list_pending_changes: apply it (optionally with edited "
+        "input), dismiss it, or undo an applied one. Needs Agent mode apply, except "
+        "dismissing your own drafts. Deletes and settings changes are the owner's to apply.",
+        t.ReviewPendingChange,
+        _not_queued,
+        direct=review_pending_change,
+    ),
 )
 
 TOOLS = {tool.name: tool for tool in CATALOG}
@@ -787,9 +1217,10 @@ def _reject(e: Exception) -> ToolError:
 
 
 def _service(uow: Any, ctx: ToolContext, via: str, agent_id: UUID | None = None) -> TaskService:
-    svc = TaskService(uow, ctx.clock)
+    svc = ToolService(uow, ctx.clock)
     svc.via = via
     svc.agent_id = agent_id
+    svc.container = ctx.container
     return svc
 
 
@@ -843,6 +1274,8 @@ async def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any]) -> B
         if tool.items and isinstance(arguments.get(tool.items), list):
             return await _call_each(ctx, tool, arguments[tool.items])
         args = tool.input.model_validate(arguments)
+        if tool.direct is not None:
+            return await tool.direct(ctx, args)
         async with ctx.uow_factory(ctx.user.workspace_id) as uow:
             svc = _service(uow, ctx, ctx.origin, ctx.agent_id)
             if tool.kind == "read":
@@ -850,8 +1283,10 @@ async def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any]) -> B
             assert tool.prepare and tool.drafts
             mode = (await uow.settings.get()).agent_mode
             args = await tool.prepare(svc, args)
-            if tool.kind == "delete" or (
-                mode != AgentMode.APPLY and not await runs_without_review(svc, name, args)
+            if (
+                tool.kind == "delete"
+                or tool.always_review
+                or (mode != AgentMode.APPLY and not await runs_without_review(svc, name, args))
             ):
                 ids = []
                 drafts = await tool.drafts(svc, args)

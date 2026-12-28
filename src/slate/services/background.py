@@ -157,7 +157,11 @@ def next_run(after: datetime, hour: int, tz: str) -> datetime:
 
 async def list_agents(container: Container, workspace_id: UUID) -> list[dict[str, Any]]:
     async with container.uow_factory(workspace_id) as uow:
-        settings = await uow.settings.get()
+        return rows(await uow.settings.get())
+
+
+def rows(settings: Any) -> list[dict[str, Any]]:
+    """Every background agent with its settings, as the Settings page shows them."""
     out = []
     for info in AGENTS.values():
         s = _state(settings, info.key)

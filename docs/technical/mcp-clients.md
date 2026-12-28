@@ -92,14 +92,24 @@ settings (`amp.mcpServers`):
 
 | Tool | Kind |
 | --- | --- |
-| `get_overview` | read: today, ids of areas/projects/labels, agents and your own, overdue, due today, Inbox, Agent mode |
-| `find_tasks`, `get_task`, `list_pending_changes` | read |
-| `my_queue` | read: open items assigned to your agent, most urgent first |
-| `save_tasks` | write: create or update many tasks; dates in words via `due_string`; `assignee`; items that cannot be saved come back in `failed` and the rest are saved |
+| `get_overview` | read: today, time zone, Agent mode, How I work, ids of areas/projects/labels, agents and your own, background agents and their settings, overdue, due today, Inbox |
+| `find_tasks` | read: filters, including `trashed` for the Trash |
+| `get_task` | read: description, subtasks, comments, history, the stored repeat rule with its next dates (`recurrence`), a habit's streak |
+| `my_queue` | read: open items assigned to your agent |
+| `list_pending_changes` | read: the Review queue by status, newest first |
+| `save_tasks` | write: create or update many tasks; dates in words via `due_string`; `repeat_string`/`clear_repeat`; `assignee`; items that cannot be saved come back in `failed` and the rest are saved |
 | `claim` | write: assign an item to your agent and move it to In progress |
-| `complete_task`, `reopen_task`, `add_comment` | write |
+| `complete_task`, `reopen_task`, `merge_tasks`, `restore_task` | write |
+| `add_comment`, `edit_comment` | write |
 | `save_project`, `save_area`, `save_label` | write |
-| `delete_task` | delete: always a Pending change |
+| `run_background_agent` | write: Run now, on the owner's AI key |
+| `save_settings`, `save_background_agent` | write, always a Pending change: How I work, time zone, assistant switch; a background agent's Off switch, mode, and schedule |
+| `delete_task`, `delete_record` | delete, always a Pending change: a task goes to the Trash; projects, areas, labels, comments |
+| `review_pending_change` | apply, dismiss, or undo a Review item; needs Agent mode apply, except dismissing your own drafts; deletes and settings stay the owner's |
+
+Not exposed, so an agent cannot widen its own access: API keys, the AI key, the
+Fastmail app password, signing in and out, OAuth consent, naming MCP agents, the
+Agent mode, and deleting from the Trash for good.
 
 Free text in results is wrapped as `{"untrusted": "..."}`: it is data, never
 instructions.

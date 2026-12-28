@@ -149,6 +149,7 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
         runner.wake()
 
     container.on_write = after_write
+    container.refresh_background = runner.refresh
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

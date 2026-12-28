@@ -12,6 +12,7 @@ Projections pick fields explicitly; nothing here is a database row.
 
 from __future__ import annotations
 
+import datetime as dt  # noqa: TC003  (RecurrenceRow has a field named time)
 from datetime import date, time
 from typing import Annotated, Literal
 from uuid import UUID
@@ -111,12 +112,56 @@ class CommentRow(Out):
     id: UUID
     body: Untrusted
     created_at: str
+    by: str | None = Field(
+        default=None,
+        description="Who wrote it: agent:<id>, the sidebar ('agent'), a background agent's "
+        "key, or None for the person.",
+    )
+
+
+class ActivityRow(Out):
+    kind: str = Field(description="created, updated, status, completed_run, commented, ...")
+    data: Untrusted = Field(description="Kind-specific details as JSON, such as field/from/to.")
+    created_at: str
+
+
+class RecurrenceRow(Out):
+    """The stored repeat rule, exactly as the scheduler reads it."""
+
+    rrule: str = Field(description="RFC 5545 RRULE value, such as FREQ=MONTHLY;INTERVAL=6.")
+    mode: Literal["fixed", "after_completion"] = Field(
+        description="fixed: dates follow the calendar from dtstart. after_completion: the "
+        "next date counts from the day a run is completed."
+    )
+    dtstart: date = Field(description="The first date the series may land on; its anchor.")
+    time: dt.time | None = Field(description="Wall-clock time in the workspace time zone.")
+    text: Untrusted = Field(description="Slate's description of the rule, for people.")
+    next_dates: list[date] = Field(
+        description="The current due date and the next runs, from Slate's scheduler. For "
+        "after_completion only the current due date: later ones depend on completion."
+    )
+
+
+class StreakRow(Out):
+    current: int
+    best: int
 
 
 class TaskDetail(TaskRow):
     description: Untrusted
     subtasks: list[TaskRow]
     comments: list[CommentRow]
+    timezone: str = Field(description="The workspace time zone dates and times are in.")
+    recurrence: RecurrenceRow | None = Field(
+        default=None,
+        description="The stored repeat rule; None when the item does not repeat. Leave "
+        "repeat_string out of a save to keep it: resending the repeat text can move "
+        "its anchor.",
+    )
+    streak: StreakRow | None = Field(
+        default=None, description="Runs in a row, for repeating items of a habit type."
+    )
+    activity: list[ActivityRow] = Field(default=[], description="The latest history, oldest first.")
 
 
 class PendingRow(Out):
@@ -126,11 +171,33 @@ class PendingRow(Out):
     status: str
     summary: Untrusted
     agent_id: UUID | None = None
+    reason: Untrusted | None = Field(default=None, description="A background agent's reason.")
+    input: Untrusted = Field(default="{}", description="The drafted tool arguments, as JSON.")
+    undoable: bool = False
+    created_at: str | None = None
 
 
 class AgentRow(Out):
     id: UUID
     name: Untrusted
+
+
+class BackgroundAgentRow(Out):
+    key: str
+    name: str
+    does: str
+    runs: str = Field(description="When it runs, in words, such as 'Daily at 8 AM'.")
+    enabled: bool = Field(description="Off: it never runs, and nothing it reads is sent.")
+    mode: Literal["propose", "auto", "autonomous"] = Field(
+        description="propose: everything waits in Review. auto: easy-to-undo changes apply "
+        "at once, the rest wait. autonomous: it applies everything itself, with an undo."
+    )
+    trigger: Literal["save", "schedule"] = Field(
+        description="save: shortly after items change. schedule: once a day at hour."
+    )
+    hour: int = Field(description="Hour of the day, 0-23 in the workspace time zone.")
+    uses_model: bool = Field(description="It sends what it reads to the owner's AI provider.")
+    last_run_at: str | None
 
 
 class Overview(Out):
@@ -156,6 +223,10 @@ class Overview(Out):
     my_agent: AgentRow | None = Field(
         description="The agent you act as; your queue is what is assigned to it. None for "
         "the Slate sidebar, which has no queue."
+    )
+    assistant_enabled: bool = Field(default=False, description="The Slate sidebar assistant.")
+    background_agents: list[BackgroundAgentRow] = Field(
+        default=[], description="Agents that run in the background on the owner's AI key."
     )
 
 
@@ -208,6 +279,10 @@ class FindTasks(In):
     due_before: date | None = None
     due_after: date | None = None
     include_closed: bool = False
+    recurring: bool | None = Field(default=None, description="Only repeating (or one-off) items.")
+    has_due: bool | None = Field(default=None, description="Only items with (or without) a date.")
+    parent: str | None = Field(default=None, description="Only the subtasks of this item.")
+    trashed: bool = Field(default=False, description="Only items in the Trash.")
     assignee: str | None = Field(
         default=None,
         max_length=120,
@@ -255,8 +330,12 @@ class TaskFields(In):
         "is a block on the calendar from that time, so to schedule work give it both.",
     )
     repeat_string: str | None = Field(
-        default=None, description="Repeat rule in words, such as 'every weekday at 9am'."
+        default=None,
+        description="Repeat rule in words, such as 'every weekday at 9am', 'every! 3 days' "
+        "(counts from completion), or 'every 6 months starting 2027-05-01'. Replaces the "
+        "schedule; leave it out to keep the current one.",
     )
+    clear_repeat: bool = Field(default=False, description="Stop repeating; the due date stays.")
     assignee: str | None = Field(
         default=None,
         max_length=120,
@@ -291,6 +370,7 @@ class SaveProject(In):
     status: ProjectStatus | None = None
     description: str | None = Field(default=None, description="Markdown.")
     target_date: date | None = None
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
 
 
 class SaveArea(In):
@@ -312,3 +392,57 @@ class MergeTasks(In):
         description="Key or UUID of the duplicate: it is canceled, its labels move to the kept "
         "item, and both get a comment linking them."
     )
+
+
+class ListPendingChanges(In):
+    status: Literal["pending", "applied", "dismissed", "failed", "undone", "all"] = Field(
+        default="pending",
+        description="pending: what waits in Review. applied includes what background agents "
+        "applied on their own, which can be undone.",
+    )
+    limit: int = Field(default=50, ge=1, le=200)
+
+
+class ReviewPendingChange(In):
+    id: UUID = Field(description="A Pending change id from list_pending_changes.")
+    action: Literal["apply", "dismiss", "undo"] = Field(
+        description="apply runs the drafted change; dismiss drops it; undo reverts an "
+        "applied change that is undoable."
+    )
+    input: dict[str, object] | None = Field(
+        default=None, description="apply only: edited arguments to apply instead of the draft."
+    )
+
+
+class EditComment(In):
+    id: UUID = Field(description="Comment id from get_task.")
+    body: str = Field(min_length=1, max_length=20_000)
+
+
+class DeleteRecord(In):
+    type: Literal["project", "area", "label", "comment"]
+    id: UUID
+
+
+class SaveSettings(In):
+    how_i_work: str | None = Field(
+        default=None,
+        max_length=20_000,
+        description="The owner's How I work (AGENT.md), in Markdown. Replaces the whole text.",
+    )
+    timezone: str | None = Field(
+        default=None, max_length=64, description="IANA time zone, such as America/New_York."
+    )
+    assistant_enabled: bool | None = Field(default=None, description="The sidebar assistant.")
+
+
+class SaveBackgroundAgent(In):
+    key: str = Field(max_length=40, description="A key from get_overview's background_agents.")
+    enabled: bool | None = Field(default=None, description="false is the Off switch.")
+    mode: Literal["propose", "auto", "autonomous"] | None = None
+    trigger: Literal["save", "schedule"] | None = None
+    hour: int | None = Field(default=None, ge=0, le=23, description="For trigger schedule.")
+
+
+class BackgroundAgentRef(In):
+    key: str = Field(max_length=40, description="A key from get_overview's background_agents.")

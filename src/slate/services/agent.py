@@ -237,7 +237,7 @@ class AgentTurns:
 
     async def _run(self, turn: Turn, queue: asyncio.Queue) -> tuple[str, list[str], dict]:
         pending: list[str] = []
-        ctx = ToolContext(self.c.uow_factory, self.c.clock, turn.user, "agent")
+        ctx = ToolContext(self.c.uow_factory, self.c.clock, turn.user, "agent", container=self.c)
 
         async def call(name: str, arguments: dict) -> dict:
             await queue.put(sse("tool", {"name": name, "status": "started"}))

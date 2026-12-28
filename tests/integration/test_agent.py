@@ -29,6 +29,13 @@ CATALOG = {
     "save_label",
     "my_queue",
     "claim",
+    "edit_comment",
+    "delete_record",
+    "save_settings",
+    "save_background_agent",
+    "run_background_agent",
+    "review_pending_change",
+    "restore_task",
 }
 
 
@@ -415,3 +422,152 @@ def test_the_sidebar_can_assign_but_has_no_queue(client):
         return out.model_dump(mode="json")["tasks"][0]["assignee"]
 
     assert asyncio.run(run()).startswith("agent:")
+
+
+def fail(c: TestClient, key: dict, name: str, args: dict) -> str:
+    r = mcp(c, key, "tools/call", {"name": name, "arguments": args})
+    body = r.json()["result"]
+    assert body.get("isError"), body
+    return body["content"][0]["text"]
+
+
+def test_get_task_returns_the_stored_repeat_rule_and_its_next_dates(client):
+    key, _ = _mcp_key(client)
+    _set(client, mode="apply")
+    # The migration pilot's write: an explicit start that the rule's text leaves out.
+    gutters = {
+        "title": "Gutter cleaning",
+        "status": "backlog",
+        "due_date": "2027-05-01",
+        "repeat_string": "every 6 months starting 2027-05-01",
+    }
+    ref = call(client, key, "save_tasks", {"tasks": [gutters]})["tasks"][0]["key"]
+    task = call(client, key, "get_task", {"ref": ref})
+    assert task["recurrence"] == {
+        "rrule": "FREQ=MONTHLY;INTERVAL=6;BYMONTHDAY=1",
+        "mode": "fixed",
+        "dtstart": "2027-05-01",
+        "time": None,
+        "text": {"untrusted": "every 6 months on the 1st"},
+        "next_dates": ["2027-05-01", "2027-11-01", "2028-05-01"],
+    }
+    assert task["timezone"] == "America/New_York"
+    assert task["repeat"] == {"untrusted": "every 6 months on the 1st"}  # kept for old clients
+
+    # Saving other fields keeps the anchor; clear_repeat drops the rule, not the date.
+    call(client, key, "save_tasks", {"tasks": [{"ref": ref, "priority": 3}]})
+    assert call(client, key, "get_task", {"ref": ref})["recurrence"]["dtstart"] == "2027-05-01"
+    call(client, key, "save_tasks", {"tasks": [{"ref": ref, "clear_repeat": True}]})
+    cleared = call(client, key, "get_task", {"ref": ref})
+    assert (cleared["recurrence"], cleared["due_date"]) == (None, "2027-05-01")
+
+    # Counting from completion stays distinguishable, with no dates it cannot know.
+    water = call(
+        client, key, "save_tasks", {"tasks": [{"title": "Water", "repeat_string": "every! 3 days"}]}
+    )
+    plant = call(client, key, "get_task", {"ref": water["tasks"][0]["key"]})
+    assert plant["recurrence"]["mode"] == "after_completion"
+    assert plant["recurrence"]["next_dates"] == [plant["due_date"]]
+
+
+def test_review_queue_from_mcp_needs_apply_mode_and_leaves_owner_changes_to_the_owner(client):
+    key, agent_id = _mcp_key(client)
+    other, _ = _mcp_key(client, "Amp")
+    theirs = call(client, other, "save_tasks", {"tasks": [{"title": "Theirs"}]})
+    mine = call(client, key, "save_tasks", {"tasks": [{"title": "Mine"}]})
+    [theirs_id], [mine_id] = theirs["pending_change_ids"], mine["pending_change_ids"]
+    listed = call(client, key, "list_pending_changes", {})["pending_changes"]
+    assert [p["summary"]["untrusted"] for p in listed] == ["New task: Mine", "New task: Theirs"]
+
+    # Suggest mode: the owner decides; an agent can only take back its own draft.
+    for action in ("apply", "dismiss"):
+        args = {"id": theirs_id, "action": action}
+        assert fail(client, key, "review_pending_change", args).startswith("needs_apply_mode")
+    out = call(client, key, "review_pending_change", {"id": mine_id, "action": "dismiss"})
+    assert out["summary"]["untrusted"] == "Dismissed: New task: Mine"
+
+    _set(client, mode="apply")
+    out = call(client, key, "review_pending_change", {"id": theirs_id, "action": "apply"})
+    assert out["summary"]["untrusted"] == "Applied: New task: Theirs"
+    assert "Theirs" in _tasks(client) and "Mine" not in _tasks(client)
+
+    # Deletes and settings wait for the owner in every mode, and only the owner applies them.
+    ref = client.post("/api/tasks", json={"title": "Old"}).json()["key"]
+    owner_only = [
+        call(client, key, "delete_task", {"ref": ref}),
+        call(client, key, "save_settings", {"how_i_work": "File errands under Home."}),
+        call(client, key, "save_background_agent", {"key": "duplicates", "mode": "autonomous"}),
+    ]
+    for out in owner_only:
+        assert out["outcome"] == "pending"
+        args = {"id": out["pending_change_ids"][0], "action": "apply"}
+        assert fail(client, key, "review_pending_change", args).startswith("owner_only")
+    for out in owner_only[1:]:
+        pid = out["pending_change_ids"][0]
+        assert client.post(f"/api/pending-changes/{pid}/apply", json={}).status_code == 200
+    overview = call(client, key, "get_overview", {})
+    assert overview["how_i_work"] == "File errands under Home."
+    [dups] = [a for a in overview["background_agents"] if a["key"] == "duplicates"]
+    assert (dups["mode"], dups["enabled"]) == ("autonomous", True)
+
+    # Run now, then undo what the background agent applied on its own.
+    client.post("/api/tasks", json={"title": "Return library books"})
+    dup = client.post("/api/tasks", json={"title": "return the library books"}).json()
+    ran = call(client, key, "run_background_agent", {"key": "duplicates"})
+    assert ran["detail"] == {"proposed": 0, "applied": 1}
+    [merged] = [
+        p
+        for p in call(client, key, "list_pending_changes", {"status": "applied"})["pending_changes"]
+        if p["origin"] == "duplicates"
+    ]
+    assert merged["undoable"] is True
+    call(client, key, "review_pending_change", {"id": merged["id"], "action": "undo"})
+    assert client.get(f"/api/tasks/{dup['id']}").json()["status"] == "todo"
+
+    # The Off switch, once the owner applies it, stops Run now from reading anything.
+    off = call(client, key, "save_background_agent", {"key": "duplicates", "enabled": False})
+    client.post(f"/api/pending-changes/{off['pending_change_ids'][0]}/apply", json={})
+    ran = call(client, key, "run_background_agent", {"key": "duplicates"})
+    assert ran["summary"]["untrusted"] == "Duplicate detection did not run: it is off"
+
+
+def test_agents_edit_comments_delete_records_and_restore_from_the_trash(client):
+    key, agent_id = _mcp_key(client)
+    _set(client, mode="apply")
+    ref = client.post("/api/tasks", json={"title": "Sweep"}).json()["key"]
+    call(client, key, "add_comment", {"ref": ref, "body": "Frist pass"})
+    [comment] = call(client, key, "get_task", {"ref": ref})["comments"]
+    assert comment["by"] == f"agent:{agent_id}"
+    call(client, key, "edit_comment", {"id": comment["id"], "body": "First pass"})
+    [comment] = call(client, key, "get_task", {"ref": ref})["comments"]
+    assert comment["body"] == {"untrusted": "First pass"}
+
+    label = client.post("/api/labels", json={"name": "errand"}).json()
+    project = client.post("/api/projects", json={"name": "House"}).json()
+    client.patch(
+        f"/api/tasks/{ref}", json={"project_id": project["id"], "label_ids": [label["id"]]}
+    )
+    for type_, id_, summary in [
+        ("label", label["id"], "Delete label errand (it comes off every item)"),
+        ("project", project["id"], "Delete project House (its items stay, without a project)"),
+    ]:
+        out = call(client, key, "delete_record", {"type": type_, "id": id_})
+        assert out["outcome"] == "pending"
+        [p] = [
+            x
+            for x in client.get("/api/pending-changes").json()
+            if x["id"] == out["pending_change_ids"][0]
+        ]
+        assert p["summary"] == summary
+        assert client.post(f"/api/pending-changes/{p['id']}/apply", json={}).status_code == 200
+    task = client.get(f"/api/tasks/{ref}").json()
+    assert (task["project_id"], task["label_ids"]) == (None, [])
+
+    # The Trash: the owner applies the delete; the agent finds the item there and restores it.
+    gone = call(client, key, "delete_task", {"ref": ref})["pending_change_ids"][0]
+    client.post(f"/api/pending-changes/{gone}/apply", json={})
+    assert call(client, key, "find_tasks", {"q": "Sweep"})["tasks"] == []
+    [trashed] = call(client, key, "find_tasks", {"trashed": True})["tasks"]
+    assert trashed["key"] == ref
+    assert call(client, key, "restore_task", {"ref": ref})["outcome"] == "applied"
+    assert [x["key"] for x in call(client, key, "find_tasks", {"q": "Sweep"})["tasks"]] == [ref]

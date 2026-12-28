@@ -125,7 +125,7 @@ def _turns(request: Request) -> AgentTurns:
 
 
 def _ctx(container: Any, user: Any) -> ToolContext:
-    return ToolContext(container.uow_factory, container.clock, user, "agent")
+    return ToolContext(container.uow_factory, container.clock, user, "agent", container=container)
 
 
 @router.get(

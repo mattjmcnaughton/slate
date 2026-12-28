@@ -524,7 +524,11 @@ function RepeatField({ task, onClear }: { task: Task; onClear: () => void }) {
         onBlur={() => setEditing(false)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && value.trim()) {
-            patch.mutate({ id: task.id, patch: { due_string: value.trim() } });
+            // The rule's text leaves out its start date, so sending it back unchanged
+            // would re-anchor the series to today ("every 6 months" from May to Jan).
+            if (value.trim() !== task.recurrence?.text) {
+              patch.mutate({ id: task.id, patch: { due_string: value.trim() } });
+            }
             setEditing(false);
           } else if (e.key === "Escape") {
             e.stopPropagation();

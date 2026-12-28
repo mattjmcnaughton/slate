@@ -26,7 +26,7 @@ function useTaskLine(id: string | null | undefined): Task | undefined {
 }
 
 const isMerge = (p: PendingChange) => p.tool === "merge_tasks";
-const isDelete = (p: PendingChange) => p.tool === "delete_task";
+const isDelete = (p: PendingChange) => p.tool === "delete_task" || p.tool === "delete_record";
 
 /**
  * Apply, dismiss, and undo, each answered in the same frame with an Undo in the toast.
