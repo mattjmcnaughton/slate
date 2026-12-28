@@ -23,7 +23,27 @@ def _app_from(container):
     c.__enter__()
     c.app.state.model_key_transport = provider()  # ty: ignore[missing-attribute]
     _sign_in(c)
+    # Agents start off; these tests are about what they do once the owner turns them on.
+    for key in background.AGENTS:
+        assert c.patch(f"/api/agents/{key}", json={"enabled": True}).status_code == 200
     return c
+
+
+def test_a_new_workspaces_agents_start_off_and_none_runs_until_turned_on():
+    c = _client(_container(model_key_secret=SECRET))
+    c.__enter__()
+    _sign_in(c)
+    assert {a["key"]: a["enabled"] for a in c.get("/api/agents").json()} == dict.fromkeys(
+        background.AGENTS, False
+    )
+    _add(c, "Return library books")
+    _add(c, "return the library books")
+    assert c.post("/api/agents/duplicates/run").json()["skipped"] == "off"
+    assert _changes(c) == []
+
+    assert c.patch("/api/agents/duplicates", json={"enabled": True}).json()["enabled"] is True
+    assert c.post("/api/agents/duplicates/run").json() == {"proposed": 1, "applied": 0}
+    assert [a["key"] for a in c.get("/api/agents").json() if a["enabled"]] == ["duplicates"]
 
 
 def _add(c, title: str, **fields) -> dict:

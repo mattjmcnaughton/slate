@@ -648,7 +648,12 @@ def test_review_queue_from_mcp_needs_apply_mode_and_leaves_owner_changes_to_the_
     owner_only = [
         call(client, key, "delete_task", {"ref": ref}),
         call(client, key, "save_settings", {"how_i_work": "File errands under Home."}),
-        call(client, key, "save_background_agent", {"key": "duplicates", "mode": "autonomous"}),
+        call(
+            client,
+            key,
+            "save_background_agent",
+            {"key": "duplicates", "enabled": True, "mode": "autonomous"},
+        ),
     ]
     for out in owner_only:
         assert out["outcome"] == "pending"

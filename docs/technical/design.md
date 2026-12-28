@@ -266,8 +266,10 @@ so a copy is one run.
 Model agents run on the workspace owner's own AI key, and are off until they save
 one. Spend limits live on that key, so Slate does not count calls.
 
-Each agent has a switch (`enabled`, on by default, in the same workspace
-`background_agents` JSON). An agent that is off never runs: not after a save, not at
+Each agent has a switch (`enabled`, in the same workspace `background_agents` JSON).
+Agents start off: a new workspace runs none until its owner turns one on, in the
+setup steps or in Settings. Workspaces from before that rule keep the agents they had
+on (migration `0023_background_agents_start_off`). An agent that is off never runs: not after a save, not at
 its hour, not on Run now (`skipped: "off"`), and a run in flight when it is turned
 off drops what the model answered. Its mode and schedule are kept, and turning it
 back on does not make up missed scheduled runs. Turning the chat agent off does not

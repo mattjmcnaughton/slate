@@ -133,8 +133,9 @@ RUN_STATE = ("last_run_at", "cursor")
 
 
 def _state(settings: Any, key: str) -> dict[str, Any]:
+    # An agent runs only once its owner turns it on: a new workspace starts with all off.
     return {
-        "enabled": True,
+        "enabled": False,
         "mode": "propose",
         "trigger": "save",
         "hour": DEFAULT_HOUR,
