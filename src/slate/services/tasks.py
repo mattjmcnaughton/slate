@@ -5,7 +5,7 @@ from __future__ import annotations
 import builtins
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -13,11 +13,14 @@ from slate.domain import (
     CLOSED_STATUSES,
     Activity,
     Comment,
+    Project,
+    ProjectStatus,
     Task,
     TaskFilter,
     TaskStatus,
     task_key,
 )
+from slate.rank import key_between
 from slate.repositories.base import NotFoundError
 from slate.scheduling import (
     MAX_DURATION,
@@ -43,6 +46,9 @@ class ValidationError(ValueError):
 
 
 TaskRef = UUID | str
+# Which order a move changes: across every item, or within the item's project.
+RankOrder = Literal["overall", "project"]
+Place = Literal["top", "bottom"]
 
 # How long a deleted item stays in the Trash before it is deleted for good.
 TRASH_DAYS = 30
@@ -352,6 +358,8 @@ class TaskService:
         if unknown:
             raise ValidationError(f"Unknown fields: {', '.join(sorted(unknown))}")
         after = replace(before, **{"label_ids": list(before.label_ids), **changes})
+        if after.project_id != before.project_id:
+            after.project_rank = None  # the repository puts it last in the new project
         if "kind" in changes and after.kind != before.kind:
             new_type = await self.uow.item_types.get_by_key(after.kind)
             if new_type is not None and not new_type.actionable:
@@ -393,6 +401,98 @@ class TaskService:
                     {"field": field, "from": _jsonable(old), "to": _jsonable(new)},
                 )
         return saved
+
+    async def rank(
+        self,
+        ref: TaskRef,
+        *,
+        order: RankOrder = "overall",
+        before: TaskRef | None = None,
+        after: TaskRef | None = None,
+        place: Place | None = None,
+        status: TaskStatus | None = None,
+    ) -> Task:
+        """Move an item in the owner's order: just before or after another item, or to
+        the top or bottom. ``order`` picks the order across every item or the one within
+        the item's project. ``status`` also changes its status (a drop on a board column).
+        Only the moved item is written: its key goes between its new neighbours.
+        """
+        if sum(x is not None for x in (before, after, place)) > 1:
+            raise ValidationError("Give one of before, after, or place")
+        task = await self.get(ref)
+        anchor_ref = before or after
+        anchor = await self.get(anchor_ref) if anchor_ref else None
+        project_id = None
+        if order == "project":
+            if task.project_id is None:
+                raise ValidationError("This item is in no project; use the overall order")
+            project_id = task.project_id
+            if anchor is not None and anchor.project_id != project_id:
+                raise ValidationError("before and after name an item in the same project")
+        if anchor is not None and anchor.id == task.id:
+            raise ValidationError("An item cannot move next to itself")
+        if status is not None and status != task.status:
+            task = await self.update(task.id, {"status": status})
+        if anchor is None and place is None:
+            if status is None:
+                raise ValidationError("Give before, after, place, or status")
+            return task
+        field = "project_rank" if project_id else "rank"
+
+        async def near(key: str | None, up: bool) -> str | None:
+            return await self.uow.tasks.adjacent_rank(
+                key, after=up, project_id=project_id, exclude=task.id
+            )
+
+        if anchor is not None:
+            key = getattr(anchor, field)
+            lo, hi = (key, await near(key, True)) if after else (await near(key, False), key)
+        elif place == "top":
+            lo, hi = None, await near(None, True)
+        else:
+            lo, hi = await near(None, False), None
+        setattr(task, field, key_between(lo, hi))
+        return await self.uow.tasks.update(task)
+
+    async def rank_project(
+        self,
+        project_id: UUID,
+        *,
+        before: UUID | None = None,
+        after: UUID | None = None,
+        place: Place | None = None,
+        status: ProjectStatus | None = None,
+    ) -> Project:
+        """Move a project in the owner's order of projects, like ``rank`` for items."""
+        if sum(x is not None for x in (before, after, place)) > 1:
+            raise ValidationError("Give one of before, after, or place")
+        repo = self.uow.projects
+        project = await repo.get(project_id)
+        if project is None:
+            raise NotFoundError(f"project {project_id}")
+        anchor_id = before or after
+        anchor = await repo.get(anchor_id) if anchor_id else None
+        if anchor_id and anchor is None:
+            raise NotFoundError(f"project {anchor_id}")
+        if anchor is not None and anchor.id == project.id:
+            raise ValidationError("A project cannot move next to itself")
+        if status is not None:
+            project.status = status
+        if anchor is None and place is None and status is None:
+            raise ValidationError("Give before, after, place, or status")
+
+        async def near(key: str | None, up: bool) -> str | None:
+            return await repo.adjacent_rank(key, after=up, exclude=project.id)
+
+        if anchor is not None:
+            key = anchor.rank
+            lo, hi = (key, await near(key, True)) if after else (await near(key, False), key)
+            project.rank = key_between(lo, hi)
+        elif place == "top":
+            project.rank = key_between(None, await near(None, True))
+        elif place == "bottom":
+            project.rank = key_between(await near(None, False), None)
+        return await repo.update(project)
 
     async def complete(self, ref: TaskRef) -> Task:
         """Complete a task, or one run of a repeating task.

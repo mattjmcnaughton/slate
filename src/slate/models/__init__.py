@@ -59,6 +59,8 @@ class UTCDateTime(TypeDecorator):
 
 
 TS = UTCDateTime()
+# Order keys (``slate.rank``) compare byte by byte; Postgres needs the C collation for that.
+RANK = String(64).with_variant(String(64, collation="C"), "postgresql")
 
 
 def _owned(table: str, *extra: Any) -> tuple:
@@ -256,7 +258,7 @@ class ProjectRow(OwnedMixin, Base):
     description: Mapped[str] = mapped_column(Text, default="")
     target_date: Mapped[date | None] = mapped_column(Date)
     color: Mapped[str | None] = mapped_column(String(16))
-    position: Mapped[int] = mapped_column(Integer, default=0)
+    rank: Mapped[str] = mapped_column(RANK)
     created_at: Mapped[datetime] = mapped_column(TS)
     updated_at: Mapped[datetime] = mapped_column(TS)
 
@@ -310,6 +312,8 @@ class TaskRow(OwnedMixin, Base):
         Index("ix_tasks_assignee_agent", "workspace_id", "assignee_agent_id"),
         Index("ix_tasks_project_id", "project_id"),
         Index("ix_tasks_parent_id", "parent_id"),
+        Index("ix_tasks_rank", "workspace_id", "rank"),
+        Index("ix_tasks_project_rank", "project_id", "project_rank"),
     )
     number: Mapped[int] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(String(500))
@@ -335,7 +339,8 @@ class TaskRow(OwnedMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL", name="fk_tasks_assignee_user")
     )
     assignee_agent_id: Mapped[UUID | None] = mapped_column(Uuid)
-    position: Mapped[int] = mapped_column(Integer, default=0)
+    rank: Mapped[str] = mapped_column(RANK)
+    project_rank: Mapped[str | None] = mapped_column(RANK)
     source_note_id: Mapped[UUID | None] = mapped_column(Uuid)
     # In the Trash since then; every read leaves these rows out unless it asks for them.
     deleted_at: Mapped[datetime | None] = mapped_column(TS)

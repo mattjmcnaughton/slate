@@ -90,7 +90,8 @@ class Project:
     description: str = ""
     target_date: date | None = None
     color: str | None = None
-    position: int = 0
+    # The owner's order of projects (``slate.rank`` key); set by the repository on add.
+    rank: str = ""
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None
@@ -191,7 +192,11 @@ class Task:
     # Who works on it: the workspace's person or a named agent, never both.
     assignee_user_id: UUID | None = None
     assignee_agent_id: UUID | None = None
-    position: int = 0
+    # The owner's order (``slate.rank`` keys): ``rank`` across every item, and
+    # ``project_rank`` within its project (None outside a project). The repository
+    # appends new items to the end of both.
+    rank: str = ""
+    project_rank: str | None = None
     source_note_id: UUID | None = None  # the note this was made from
     # In the Trash since then. Only the repositories' trash and restore set it.
     deleted_at: datetime | None = None
@@ -530,6 +535,8 @@ class TaskFilter:
     q: str | None = None
     include_closed: bool = False
     trashed: bool = False
-    sort: str = "due"  # due | priority | created | updated | position
+    # Also closed tasks completed at or after this time (Done in the last week).
+    closed_after: datetime | None = None
+    sort: str = "due"  # due | priority | created | updated | rank | project_rank
     order: str = "asc"
     limit: int | None = None

@@ -154,6 +154,11 @@ class RecurrenceOut(Model):
 
 # --- areas, projects, labels -----------------------------------------------------
 
+RANK_HELP = (
+    "The owner's order: sort ascending as plain strings (byte order) to get it. "
+    "Move with the rank endpoint, not by writing keys."
+)
+
 
 class AreaIn(Model):
     name: str = Field(min_length=1, max_length=200)
@@ -184,7 +189,6 @@ class ProjectIn(Model):
     description: str = ""
     target_date: date | None = None
     color: str | None = None
-    position: int = 0
 
 
 class ProjectPatch(Model):
@@ -194,7 +198,16 @@ class ProjectPatch(Model):
     description: str | None = None
     target_date: date | None = None
     color: str | None = None
-    position: int | None = None
+
+
+class ProjectRankIn(Model):
+    """Where to move a project in the owner's order: one of ``before``, ``after``, or
+    ``place``. A drop on a board column also sends the column's ``status``."""
+
+    before: UUID | None = Field(default=None, description="Put it just before this project.")
+    after: UUID | None = Field(default=None, description="Put it just after this project.")
+    place: Literal["top", "bottom"] | None = None
+    status: ProjectStatus | None = Field(default=None, description="Also change the status.")
 
 
 class ProjectOut(Model):
@@ -205,7 +218,7 @@ class ProjectOut(Model):
     description: str
     target_date: date | None
     color: str | None
-    position: int
+    rank: str = Field(description=RANK_HELP)
     progress_done: int = 0
     progress_total: int = 0
     open_count: int = 0
@@ -341,6 +354,20 @@ class TaskPatch(Model):
     assignee: AssigneeIn | None = Field(default=None, description="Send null to unassign.")
 
 
+class TaskRankIn(Model):
+    """Where to move an item in the owner's order: give one of ``before``, ``after``,
+    or ``place``. A drop on a board column also sends the column's ``status``."""
+
+    order: Literal["overall", "project"] = Field(
+        default="overall",
+        description="The order across every item, or the one within the item's project.",
+    )
+    before: str | None = Field(default=None, description="Put it just before this id or key.")
+    after: str | None = Field(default=None, description="Put it just after this id or key.")
+    place: Literal["top", "bottom"] | None = None
+    status: TaskStatus | None = Field(default=None, description="Also change the status.")
+
+
 class TaskLinkOut(Model):
     id: UUID
     key: str
@@ -371,6 +398,10 @@ class TaskOut(Model):
     due_time: time | None
     duration_minutes: int | None = None
     recurrence: RecurrenceOut | None
+    rank: str = Field(description=RANK_HELP + " Across every item.")
+    project_rank: str | None = Field(
+        default=None, description=RANK_HELP + " Within its project; null outside one."
+    )
     completed_runs: int
     completed_at: datetime | None
     assignee: AssigneeOut | None = None

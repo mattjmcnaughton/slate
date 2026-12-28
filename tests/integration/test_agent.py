@@ -15,6 +15,8 @@ from tests.integration.test_api import ISSUER, _container, _key, _sign_in
 
 CATALOG = {
     "get_overview",
+    "rank_task",
+    "rank_project",
     "find_tasks",
     "get_task",
     "list_pending_changes",
@@ -542,7 +544,8 @@ def test_an_agent_works_its_own_queue_without_review_in_suggest_mode(client):
     task = client.get(f"/api/tasks/{loose}").json()
     assert task["assignee"] == {"kind": "agent", "id": agent_id, "name": "Claude Code"}
     assert task["status"] == "in_progress"
-    assert [t["key"] for t in call(client, key, "my_queue", {})["tasks"]] == [loose, mine]
+    # The queue follows the owner's order (oldest first until someone ranks them).
+    assert [t["key"] for t in call(client, key, "my_queue", {})["tasks"]] == [mine, loose]
     found = call(client, key, "find_tasks", {"assignee": "Amp"})["tasks"]
     assert [t["key"] for t in found] == [theirs]
 

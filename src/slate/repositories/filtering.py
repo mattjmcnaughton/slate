@@ -5,7 +5,7 @@ same semantics in SQL, and the contract tests check that both agree.
 
 Sorting: the chosen key ascends (or descends with ``order="desc"``); tasks
 without a value for it (no due date, priority 0) always come last. Ties break
-by due date, then priority, then id (creation order), all ascending.
+by due date, then rank (the owner's order), then id (creation order), all ascending.
 """
 
 from __future__ import annotations
@@ -28,7 +28,9 @@ def matches(task: Task, f: TaskFilter, projects: dict[UUID, Project]) -> bool:
         if task.status not in f.statuses:
             return False
     elif not f.include_closed and not f.trashed and task.status in CLOSED_STATUSES:
-        return False
+        recent = f.closed_after is not None and task.completed_at is not None
+        if not (recent and task.completed_at >= f.closed_after):
+            return False
     if f.ids is not None and task.id not in f.ids:
         return False
     if f.project_id is not None and task.project_id != f.project_id:
@@ -76,7 +78,7 @@ _EPOCH = datetime.min
 
 
 def _tiebreak(t: Task) -> tuple:
-    return (t.due_date or _FAR, t.priority or 9, t.id)
+    return (t.due_date or _FAR, t.rank, t.id)
 
 
 def sort_tasks(tasks: list[Task], f: TaskFilter) -> list[Task]:
@@ -88,8 +90,10 @@ def sort_tasks(tasks: list[Task], f: TaskFilter) -> list[Task]:
                 return t.created_at
             case "updated":
                 return t.updated_at
-            case "position":
-                return t.position
+            case "rank":
+                return t.rank
+            case "project_rank":
+                return t.project_rank
             case _:
                 return t.due_date
 
