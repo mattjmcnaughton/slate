@@ -90,7 +90,10 @@ def test_auto_mode_still_asks_before_merging():
     c = _app()
     _add(c, "Renew passport")
     dup = _add(c, "renew the passport")
-    assert c.patch("/api/agents/duplicates", json={"mode": "auto"}).json()["mode"] == "auto"
+    assert (
+        c.patch("/api/agents/duplicates", json={"mode": "apply_small"}).json()["mode"]
+        == "apply_small"
+    )
     assert c.post("/api/agents/duplicates/run").json() == {"proposed": 1, "applied": 0}
     assert c.get(f"/api/tasks/{dup['id']}").json()["status"] == "todo"
 
@@ -100,7 +103,7 @@ def test_autonomous_merge_applies_and_undo_restores_both_items():
     label = c.post("/api/labels", json={"name": "errand"}).json()
     keep = _add(c, "Return library books")
     dup = _add(c, "return the library books", label_ids=[label["id"]])
-    c.patch("/api/agents/duplicates", json={"mode": "autonomous"})
+    c.patch("/api/agents/duplicates", json={"mode": "apply_everything"})
     assert c.post("/api/agents/duplicates/run").json() == {"proposed": 0, "applied": 1}
     assert c.get(f"/api/tasks/{keep['id']}").json()["label_ids"] == [label["id"]]
     [p] = _changes(c, "applied")
@@ -158,7 +161,7 @@ def test_triage_suggests_shapes_for_triage_items_that_wait_and_mark_them_triaged
     )
     # Auto mode applies easy changes at once, but a suggestion marks the item triaged,
     # so it waits for the owner.
-    c.patch("/api/agents/triage", json={"mode": "auto"})
+    c.patch("/api/agents/triage", json={"mode": "apply_small"})
     assert c.post("/api/agents/triage/run").json() == {"proposed": 2, "applied": 0}
     sent = calls[0]
     assert "Kitchen ideas are low priority." in sent
@@ -260,7 +263,7 @@ def test_triage_restructures_a_brain_dump_capture_when_it_shapes_it(fake_model):
         ]
     )
     # Auto-apply still asks before rewriting someone's words.
-    c.patch("/api/agents/triage", json={"mode": "auto"})
+    c.patch("/api/agents/triage", json={"mode": "apply_small"})
     assert c.post("/api/agents/triage/run").json() == {"proposed": 2, "applied": 0}
     assert f"<full_text>{BRAIN_DUMP}</full_text>" in calls[0]
     assert "<full_text>the oat one" not in calls[0]
@@ -285,7 +288,7 @@ def test_autonomous_triage_rewrites_and_undo_restores_the_words(fake_model):
     c, _ = _app_with_clock()
     dump = _add(c, "garden", description=BRAIN_DUMP)
     fake_model(lambda: [Suggestion(ref=dump["key"], body=NOTE, reason="R.")])
-    c.patch("/api/agents/triage", json={"mode": "autonomous"})
+    c.patch("/api/agents/triage", json={"mode": "apply_everything"})
     assert c.post("/api/agents/triage/run").json() == {"proposed": 0, "applied": 1}
     assert c.get(f"/api/tasks/{dump['id']}").json()["description"] == NOTE
     [p] = _changes(c, "applied")
@@ -395,24 +398,29 @@ def test_a_run_keeps_a_mode_the_owner_changed_while_the_model_was_thinking(monke
 
     async def suggest(config, context):
         # The owner flips two agents in Settings during the model call.
-        await background.configure(container, ws, "triage", mode="propose")
-        await background.configure(container, ws, "gardener", mode="autonomous", trigger="schedule")
+        await background.configure(container, ws, "triage", mode="ask_first")
+        await background.configure(
+            container, ws, "gardener", mode="apply_everything", trigger="schedule"
+        )
         return [Suggestion(ref=item["key"], priority=2, reason="Kitchen work.")]
 
     monkeypatch.setattr(background, "suggest", suggest)
-    c.patch("/api/agents/triage", json={"mode": "autonomous"})
+    c.patch("/api/agents/triage", json={"mode": "apply_everything"})
     clock.advance(seconds=1)
     # It acts on the mode as it is now, and writes neither agent's settings back.
     assert c.post("/api/agents/triage/run").json() == {"proposed": 1, "applied": 0}
     agents = {a["key"]: a for a in c.get("/api/agents").json()}
-    assert agents["triage"]["mode"] == "propose"
+    assert agents["triage"]["mode"] == "ask_first"
     # Settings tells the owner which agents send what they read to the AI provider.
     assert {k for k, a in agents.items() if a["uses_model"]} == {
         "triage",
         "gardener",
         "plan",
     }
-    assert (agents["gardener"]["mode"], agents["gardener"]["trigger"]) == ("autonomous", "schedule")
+    assert (agents["gardener"]["mode"], agents["gardener"]["trigger"]) == (
+        "apply_everything",
+        "schedule",
+    )
 
 
 def test_triage_never_rewrites_text_it_could_not_read_in_full(fake_model):
@@ -470,9 +478,9 @@ def test_an_agent_that_is_off_never_runs_and_keeps_its_mode_for_when_it_is_back_
     clock.advance(seconds=1)
     item = _add(c, "Order tiles")
     calls = fake_model(lambda: [Suggestion(ref=item["key"], priority=2, reason="Kitchen work.")])
-    c.patch("/api/agents/triage", json={"mode": "autonomous"})
+    c.patch("/api/agents/triage", json={"mode": "apply_everything"})
     off = c.patch("/api/agents/triage", json={"enabled": False}).json()
-    assert (off["enabled"], off["mode"]) == (False, "autonomous")
+    assert (off["enabled"], off["mode"]) == (False, "apply_everything")
 
     # Not after a save, and not on Run now: nothing is sent to the model.
     for key in ("duplicates", "gardener"):
@@ -491,7 +499,7 @@ def test_an_agent_that_is_off_never_runs_and_keeps_its_mode_for_when_it_is_back_
 
     # Back on: the mode it had, and the next due hour from now, not the two days missed.
     on = c.patch("/api/agents/triage", json={"enabled": True}).json()
-    assert (on["enabled"], on["mode"]) == (True, "autonomous")
+    assert (on["enabled"], on["mode"]) == (True, "apply_everything")
     [(due, _, _)] = runner.due.values()
     assert due > clock.now()
     c.portal.call(runner.run_due)
@@ -512,7 +520,7 @@ def test_turning_an_agent_off_during_a_model_call_drops_what_the_model_answered(
         return [Suggestion(ref=item["key"], priority=2, reason="Kitchen work.")]
 
     monkeypatch.setattr(background, "suggest", suggest)
-    c.patch("/api/agents/triage", json={"mode": "autonomous"})
+    c.patch("/api/agents/triage", json={"mode": "apply_everything"})
     clock.advance(seconds=1)
     assert c.post("/api/agents/triage/run").json() == {"proposed": 0, "applied": 0}
     assert _changes(c) == [] and c.get(f"/api/tasks/{item['id']}").json()["priority"] != 2
@@ -544,7 +552,7 @@ def test_the_morning_plan_runs_once_a_day_and_takes_the_owners_instructions(fake
     runner = c.app.state.background
     assert {k: _plan(c)[k] for k in ("enabled", "mode", "trigger", "hour", "runs")} == {
         "enabled": False,
-        "mode": "propose",
+        "mode": "ask_first",
         "trigger": "schedule",
         "hour": 7,
         "runs": "Daily at 7 AM",
@@ -655,7 +663,7 @@ def test_the_morning_plan_puts_what_is_due_into_free_time_or_moves_it_and_undo_r
     assert item(plumber) == (today, None, None)
 
     # A new plan replaces what was not answered. Set to apply, it changes the items itself.
-    c.patch("/api/agents/plan", json={"mode": "autonomous"})
+    c.patch("/api/agents/plan", json={"mode": "apply_everything"})
     fake_schedule(lambda: [slot(ref=passport["key"], start="14:00", reason="After lunch.")])
     assert c.post("/api/agents/plan/run").json() == {"proposed": 0, "applied": 1}
     assert [p for p in _changes(c, "pending") if p["origin"] == "plan"] == []
@@ -726,7 +734,7 @@ def test_the_gardener_checks_what_changed_by_the_rules_and_leaves_triage_to_tria
             Suggestion(ref=shaped["key"], title="grout it", project_id=kitchen["id"], reason="r")
         ]
     )
-    c.patch("/api/agents/triage", json={"mode": "autonomous"})
+    c.patch("/api/agents/triage", json={"mode": "apply_everything"})
     clock.advance(seconds=1)
     assert c.post("/api/agents/triage/run").json()["applied"] == 1
 
@@ -739,7 +747,7 @@ def test_the_gardener_checks_what_changed_by_the_rules_and_leaves_triage_to_tria
             background.Fix(ref=capture["key"], title="Not sent", reason="Not sent."),
         ]
     )
-    c.patch("/api/agents/gardener", json={"mode": "auto"})
+    c.patch("/api/agents/gardener", json={"mode": "apply_small"})
     clock.advance(seconds=1)
     # In auto, a label applies at once; a rename waits in Review.
     assert c.post("/api/agents/gardener/run").json() == {"proposed": 1, "applied": 1}

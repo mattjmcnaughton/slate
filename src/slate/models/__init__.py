@@ -144,7 +144,7 @@ class WorkspaceRow(Base):
     timezone: Mapped[str] = mapped_column(String(64))
     next_task_number: Mapped[int] = mapped_column(Integer, default=1)
     agent_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
-    agent_mode: Mapped[str] = mapped_column(String(16), default="suggest")
+    agent_mode: Mapped[str] = mapped_column(String(16), default="ask_first")
     agent_instructions: Mapped[str] = mapped_column(Text, default="")
     background_agents: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=dict)
     planning: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
@@ -240,6 +240,7 @@ class AgentRow(OwnedMixin, Base):
     )
     name: Mapped[str] = mapped_column(String(120))
     client_id: Mapped[str | None] = mapped_column(Text)
+    mode: Mapped[str] = mapped_column(String(16), default="ask_first", server_default="ask_first")
     created_at: Mapped[datetime] = mapped_column(TS)
     updated_at: Mapped[datetime] = mapped_column(TS)
 

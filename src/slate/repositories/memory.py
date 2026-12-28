@@ -20,7 +20,6 @@ from slate.domain import (
     Agent,
     AgentConversation,
     AgentMessage,
-    AgentMode,
     ApiKey,
     Area,
     AuditEvent,
@@ -36,6 +35,7 @@ from slate.domain import (
     Settings,
     Task,
     Workspace,
+    agent_mode,
 )
 from slate.rank import key_between
 from slate.repositories.audited import AuditedUnitOfWork
@@ -356,7 +356,7 @@ class MemorySettingsRepository(_Owned):
         return Settings(
             timezone=w.timezone,
             agent_enabled=w.agent_enabled,
-            agent_mode=AgentMode(w.agent_mode),
+            agent_mode=agent_mode(w.agent_mode),
             agent_instructions=w.agent_instructions,
             background_agents=copy.deepcopy(w.background_agents),
             planning=copy.deepcopy(w.planning),

@@ -309,6 +309,7 @@ def _present_agent(summary: agent_service.AgentSummary) -> AgentOut:
             for k in summary.connections
         ],
         open_assigned_count=summary.open_assigned,
+        mode=a.mode,
     )
 
 
@@ -324,10 +325,11 @@ async def list_mcp_agents(svc: ServiceDep, user: BrowserUserDep) -> list[AgentOu
     tags=["mcp agents"],
     responses={404: {"description": "Not found in your workspace"}},
 )
-async def rename_mcp_agent(
+async def change_mcp_agent(
     agent_id: UUID, body: AgentPatch, svc: ServiceDep, user: BrowserUserDep
 ) -> AgentOut:
-    if await agent_service.rename(svc.uow, agent_id, body.name) is None:
+    """Rename an agent or set its mode. Browser only: an MCP client cannot change its own."""
+    if await agent_service.change(svc.uow, agent_id, name=body.name, mode=body.mode) is None:
         raise HTTPException(404, "agent not found")
     summaries = await agent_service.list_agents(svc.uow, user.id)
     return _present_agent(next(s for s in summaries if s.agent.id == agent_id))

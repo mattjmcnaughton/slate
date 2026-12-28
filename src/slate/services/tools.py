@@ -1,12 +1,14 @@
 """The agent tool catalog, shared by the sidebar assistant and the MCP server.
 
 Each tool is a plain async function over ``TaskService``. ``call_tool`` is the
-single entry point for agents, and it is where the workspace's Agent mode is
-enforced (not in any prompt):
+single entry point for agents, and it is where the caller's mode is enforced (not
+in any prompt). Slate's own agent follows the workspace's Agent mode; each MCP
+client follows its own agent's mode (``mode_for``), which only the owner sets:
 
 - reads run;
-- writes run now in ``apply`` mode and become Pending changes in ``suggest`` mode,
-  except an MCP agent's work on its own queue (``runs_without_review``);
+- writes run now in ``apply_everything``; in ``apply_small`` only small, easy-to-undo
+  writes run now (``is_small``); everything else becomes a Pending change, except an
+  MCP agent's work on its own queue (``runs_without_review``);
 - moving a task to the Trash is a write like any other: its Undo restores it;
 - deletes that cannot be undone (projects, areas, labels, comments, calendar
   events), and settings that change how every agent behaves (``always_review``:
@@ -24,7 +26,7 @@ because the owner may have edited the input.
 
 Excluded on purpose, so no agent can reach them: secrets (API keys, the AI key, the
 Fastmail app password), signing in and out, OAuth consent, naming MCP agents, and
-the Agent mode itself: each would let an agent widen its own access.
+any agent's mode: each would let an agent widen its own access.
 """
 
 from __future__ import annotations
@@ -120,7 +122,7 @@ class CatalogTool:
     # A list field whose items are checked and saved one by one: a bad item is
     # reported in ``WriteResult.failed`` and the others are saved.
     items: str | None = None
-    # A write that waits for the owner in every Agent mode: settings, and deletes that
+    # A write that waits for the owner in every mode: settings, and deletes that
     # cannot be undone.
     always_review: bool = False
     # Runs instead of the Agent-mode dispatch, with its own rules and transactions.
@@ -253,7 +255,7 @@ async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
     return t.Overview(
         today=today,
         timezone=settings.timezone,
-        agent_mode=str(settings.agent_mode),
+        agent_mode=await mode_for(uow, svc.via, svc.agent_id),
         how_i_work=settings.agent_instructions,
         areas=[
             t.AreaRow(id=a.id, name=a.name, description=a.description)
@@ -1594,8 +1596,8 @@ async def _undo_event(svc: TaskService, a: t.SaveEvent) -> Plan:
 async def review_pending_change(ctx: ToolContext, a: t.ReviewPendingChange) -> t.WriteResult:
     """Apply, dismiss, or undo a Review item for an agent.
 
-    An agent can always dismiss its own drafts. Everything else needs Agent mode
-    ``apply``: in ``suggest`` mode the owner decides, and an agent that could apply
+    An agent can always dismiss its own drafts. Everything else needs the mode
+    ``apply_everything``, and an agent never applies its own drafts: otherwise it
     would approve its own suggestions. ``always_review`` changes (settings and
     deletes that cannot be undone) are the owner's in every mode, and so is an undo
     that runs one: taking back a new project deletes it.
@@ -1604,13 +1606,16 @@ async def review_pending_change(ctx: ToolContext, a: t.ReviewPendingChange) -> t
         p = await uow.pending_changes.get(a.id)
         if p is None:
             raise NotFoundError("pending change")
-        mode = (await uow.settings.get()).agent_mode
+        mode = await mode_for(uow, ctx.origin, ctx.agent_id)
     own = ctx.agent_id is not None and p.agent_id == ctx.agent_id
-    if not (a.action == "dismiss" and own) and mode != AgentMode.APPLY:
+    if not (a.action == "dismiss" and own) and mode != AgentMode.APPLY_EVERYTHING:
         raise ToolError(
-            "needs_apply_mode",
-            "In suggest mode the owner reviews changes in Slate; you can only dismiss your own.",
+            "needs_apply_everything",
+            "Unless your mode is Apply everything, the owner reviews changes in Slate; you "
+            "can only dismiss your own.",
         )
+    if a.action == "apply" and own:
+        raise ToolError("owner_only", "Your own suggestions are the owner's to apply.")
     tool = TOOLS.get(p.tool)
     if a.action == "apply" and (tool is None or tool.always_review):
         raise ToolError(
@@ -1664,9 +1669,9 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "get_overview",
         "read",
-        "Start here. Today's date and time zone, the Agent mode, How I work (the owner's rules "
-        "for naming, filing, and labeling: follow them in every write), every area and open "
-        "project with ids and the owner's descriptions, every label, overdue "
+        "Start here. Today's date and time zone, your mode (agent_mode), How I work (the "
+        "owner's rules for naming, filing, and labeling: follow them in every write), every "
+        "area and open project with ids and the owner's descriptions, every label, overdue "
         "tasks, tasks due today, the Triage queue, counts, named agents, and the background agents "
         "with their settings.",
         t.Empty,
@@ -1774,7 +1779,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         "claim",
         "write",
         "Start an item: assign it to you and move it to In progress. On your own items this "
-        "runs at once even in suggest mode.",
+        "runs at once in every mode.",
         t.TaskRef,
         claim,
         _prepare_claim,
@@ -1804,7 +1809,7 @@ CATALOG: tuple[CatalogTool, ...] = (
         "delete_task",
         "delete",
         "Move a task with its subtasks and comments to the Trash, where the owner can restore "
-        "it for 30 days. Follows the Agent mode, like other writes.",
+        "it for 30 days. A small change: it runs now in apply_small and apply_everything.",
         t.TaskRef,
         delete_task,
         _prepare_ref,
@@ -1963,9 +1968,10 @@ CATALOG: tuple[CatalogTool, ...] = (
         "review_pending_change",
         "write",
         "Act on a Review item from list_pending_changes: apply it (optionally with edited "
-        "input), dismiss it, or undo an applied one. Needs Agent mode apply, except "
-        "dismissing your own drafts. Settings changes and deletes that cannot be undone are "
-        "the owner's to apply, and so is an undo that deletes what a write made.",
+        "input), dismiss it, or undo an applied one. Needs mode apply_everything, except "
+        "dismissing your own drafts, and never applies your own drafts. Settings changes "
+        "and deletes that cannot be undone are the owner's to apply, and so is an undo that "
+        "deletes what a write made.",
         t.ReviewPendingChange,
         _not_queued,
         direct=review_pending_change,
@@ -2001,19 +2007,19 @@ def _service(uow: Any, ctx: ToolContext, via: str, agent_id: UUID | None = None)
     return svc
 
 
-# Writes an agent may make on items assigned to it without review in suggest mode.
+# Writes an agent may make on items assigned to it without review in every mode.
 OWN_QUEUE_TOOLS = frozenset({"claim", "complete_task", "reopen_task", "add_comment"})
 OWN_QUEUE_FIELDS = frozenset({"ref", "status", "assignee"})
 
 
 async def runs_without_review(svc: TaskService, tool_name: str, args: BaseModel) -> bool:
-    """Whether a prepared write from an MCP agent skips review in suggest mode.
+    """Whether a prepared write from an MCP agent skips review in any mode.
 
     An agent works its own queue without asking: it may ``claim``,
     ``complete_task``, ``reopen_task``, ``add_comment`` on, or ``save_tasks``
     the status (and the assignee, to itself) of, items already assigned to it.
     Anything else, including any field besides status, a new item, an item
-    assigned to someone else, or a mix, follows the Agent mode. Deletes never
+    assigned to someone else, or a mix, follows the caller's mode. Deletes never
     reach here: they always wait for approval.
     """
     agent_id = svc.agent_id
@@ -2038,12 +2044,62 @@ async def runs_without_review(svc: TaskService, tool_name: str, args: BaseModel)
     return True
 
 
+async def mode_for(uow: Any, origin: str | None, agent_id: UUID | None) -> AgentMode:
+    """The mode a caller's writes follow: an MCP client's own agent's, else the
+    workspace's Agent mode, which is Slate's own agent's."""
+    if agent_id is not None:
+        agent = await uow.agents.get(agent_id)
+        return agent.mode if agent is not None else AgentMode.ASK_FIRST
+    if origin == "mcp":  # a connection with no agent: the safest mode
+        return AgentMode.ASK_FIRST
+    return (await uow.settings.get()).agent_mode
+
+
+# Writes that are easy to undo, so Apply small changes runs them at once. Rewrites of
+# someone's words, merges, calendar events, and Run now (which spends the owner's AI
+# key) are not among them.
+SMALL_TOOLS = frozenset(
+    {
+        "complete_task",
+        "reopen_task",
+        "claim",
+        "restore_task",
+        "delete_task",  # to the Trash, which its Undo restores
+        "add_comment",
+        "rank_task",
+        "rank_project",
+    }
+)
+WORDS = frozenset({"title", "description", "name"})
+
+
+def is_small(tool_name: str, args: BaseModel) -> bool:
+    """Whether a prepared write is a small change: one Apply small changes runs now."""
+    if tool_name in SMALL_TOOLS:
+        return True
+    if tool_name == "save_tasks" and isinstance(args, t.SaveTasks):
+        return all(f.ref is None or not f.model_fields_set & WORDS for f in args.tasks)
+    if tool_name in ("save_project", "save_area", "save_label"):
+        return getattr(args, "id", None) is None or not args.model_fields_set & WORDS
+    return False
+
+
+async def runs_now(svc: TaskService, mode: AgentMode, tool_name: str, args: BaseModel) -> bool:
+    """Whether a prepared write runs now in ``mode`` rather than waiting in Review.
+    ``always_review`` writes never reach here."""
+    if mode == AgentMode.APPLY_EVERYTHING:
+        return True
+    if mode == AgentMode.APPLY_SMALL and is_small(tool_name, args):
+        return True
+    return await runs_without_review(svc, tool_name, args)
+
+
 def _input_json(a: BaseModel) -> dict[str, Any]:
     return a.model_dump(mode="json", exclude_unset=True)
 
 
 async def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any]) -> BaseModel:
-    """Run one catalog tool for an agent, applying the workspace's Agent mode."""
+    """Run one catalog tool for an agent, applying the caller's mode."""
     tool = TOOLS.get(name)
     if tool is None:
         raise ToolError("unknown_tool", "No such tool.")
@@ -2058,11 +2114,9 @@ async def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any]) -> B
             if tool.kind == "read":
                 return await tool.run(svc, args)
             assert tool.prepare and tool.drafts
-            mode = (await uow.settings.get()).agent_mode
+            mode = await mode_for(uow, ctx.origin, ctx.agent_id)
             args = await tool.prepare(svc, args)
-            if tool.always_review or (
-                mode != AgentMode.APPLY and not await runs_without_review(svc, name, args)
-            ):
+            if tool.always_review or not await runs_now(svc, mode, name, args):
                 ids = []
                 drafts = await tool.drafts(svc, args)
                 for summary, draft in drafts:
@@ -2175,7 +2229,7 @@ def _item_error(field: str, index: int, item: Any, e: Exception) -> t.ItemError:
 
 
 async def _call_each(ctx: ToolContext, tool: CatalogTool, raw: list[Any]) -> t.WriteResult:
-    """A batch write whose items are checked, and in apply mode saved, one by one.
+    """A batch write whose items are checked, and when they run now saved, one by one.
 
     Items that pass go on as one Pending change each, as before, or are saved; the
     rest are listed in ``failed`` by their position in the request. When none pass,
@@ -2204,8 +2258,8 @@ async def _call_each(ctx: ToolContext, tool: CatalogTool, raw: list[Any]) -> t.W
         batch = tool.input.model_validate(
             {field: [x for _, one in ready for x in getattr(one, field)]}
         )
-        mode = (await uow.settings.get()).agent_mode
-        if mode != AgentMode.APPLY and not await runs_without_review(svc, tool.name, batch):
+        mode = await mode_for(uow, ctx.origin, ctx.agent_id)
+        if not await runs_now(svc, mode, tool.name, batch):
             ids = []
             for summary, draft in await tool.drafts(svc, batch):
                 p = await uow.pending_changes.add(

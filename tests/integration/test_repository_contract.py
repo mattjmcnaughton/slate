@@ -365,8 +365,12 @@ async def test_agent_settings_pending_changes_and_messages(raw_factory):
         owner = (await uow.workspaces.get(ws_a)).owner_id
     async with raw_factory(ws_a) as uow:
         s = await uow.settings.get()
-        assert (s.agent_enabled, s.agent_mode, s.agent_instructions) == (False, "suggest", "")
-        s.agent_enabled, s.agent_mode, s.agent_instructions = True, AgentMode.APPLY, "Be brief"
+        assert (s.agent_enabled, s.agent_mode, s.agent_instructions) == (False, "ask_first", "")
+        s.agent_enabled, s.agent_mode, s.agent_instructions = (
+            True,
+            AgentMode.APPLY_EVERYTHING,
+            "Be brief",
+        )
         assert s.planning == {}
         s.planning = {"day_start": "07:00:00", "unavailable": [{"label": "Work", "days": [0]}]}
         await uow.settings.save(s)
@@ -386,7 +390,11 @@ async def test_agent_settings_pending_changes_and_messages(raw_factory):
         await uow.commit()
     async with raw_factory(ws_a) as uow:
         s = await uow.settings.get()
-        assert (s.agent_enabled, s.agent_mode, s.agent_instructions) == (True, "apply", "Be brief")
+        assert (s.agent_enabled, s.agent_mode, s.agent_instructions) == (
+            True,
+            "apply_everything",
+            "Be brief",
+        )
         assert s.planning["unavailable"] == [{"label": "Work", "days": [0]}]
         got = await uow.pending_changes.get(p.id)
         assert got.input == {"tasks": [{"title": "x"}]} and got.status == PendingStatus.PENDING
@@ -1343,6 +1351,7 @@ async def test_agents_start_off_migration_keeps_what_existing_workspaces_run(bac
 
     untouched, tuned = new_id(), new_id()
     stored = {
+        # Stored under the old names; 0031 renames them.
         "triage": {"enabled": False, "mode": "auto"},
         "cleanup": {"mode": "autonomous", "instructions": "Keep links."},
         "categorize": {"mode": "autonomous"},
@@ -1391,18 +1400,104 @@ async def test_agents_start_off_migration_keeps_what_existing_workspaces_run(bac
         # Clean up folds into triage, which both ran: triage is turned on, in its own mode,
         # and takes clean up's instructions.
         assert await running(untouched) == dict.fromkeys(
-            ("duplicates", "triage", "gardener"), (True, "propose")
-        ) | {"plan": (False, "propose")}
+            ("duplicates", "triage", "gardener"), (True, "ask_first")
+        ) | {"plan": (False, "ask_first")}
         assert await running(tuned) == {
-            "duplicates": (True, "propose"),
-            "triage": (True, "auto"),
-            "gardener": (True, "auto"),
-            "plan": (False, "propose"),
+            "duplicates": (True, "ask_first"),
+            "triage": (True, "apply_small"),
+            "gardener": (True, "apply_small"),
+            "plan": (False, "ask_first"),
         }
         async with factory(tuned) as uow:
             triage = next(
                 r for r in background.rows(await uow.settings.get()) if r["key"] == "triage"
             )
         assert triage["instructions"] == "Keep links."
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize("backend", [b for b in BACKENDS if b != "memory"])
+async def test_agent_modes_migration_keeps_what_every_agent_did(backend, tmp_path):
+    """0031: the old mode names become the new ones, and each MCP client starts at its
+    workspace's Agent mode, so nothing it does changes."""
+    from alembic import command
+    from alembic.config import Config
+
+    from slate.db import MIGRATIONS_DIR
+    from slate.services import background
+
+    url = (
+        f"sqlite+aiosqlite:///{tmp_path / 'modes.db'}"
+        if backend == "sqlite"
+        else os.environ["TEST_POSTGRES_URL"]
+    )
+    engine = make_engine(url)
+
+    def migrate(conn, target: str) -> None:
+        cfg = Config()
+        cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, target)
+
+    uuid_, at = sa.Uuid(), UTCDateTime()
+    insert_user = sa.text(
+        "INSERT INTO users (id, issuer, subject, name, created_at, last_login_at) "
+        "VALUES (:id, 'i', :subject, 'U', :now, :now)"
+    ).bindparams(sa.bindparam("id", type_=uuid_), sa.bindparam("now", type_=at))
+    insert_workspace = sa.text(
+        "INSERT INTO workspaces (id, owner_id, name, timezone, next_task_number, agent_enabled, "
+        "agent_mode, agent_instructions, background_agents, created_at) "
+        "VALUES (:id, :owner, 'P', 'UTC', 1, false, :mode, '', :agents, :now)"
+    ).bindparams(
+        sa.bindparam("id", type_=uuid_),
+        sa.bindparam("owner", type_=uuid_),
+        sa.bindparam("agents", type_=sa.JSON()),
+        sa.bindparam("now", type_=at),
+    )
+    insert_agent = sa.text(
+        "INSERT INTO agents (id, workspace_id, name, created_at, updated_at) "
+        "VALUES (:id, :ws, :name, :now, :now)"
+    ).bindparams(
+        sa.bindparam("id", type_=uuid_),
+        sa.bindparam("ws", type_=uuid_),
+        sa.bindparam("now", type_=at),
+    )
+    applying, asking = new_id(), new_id()
+    try:
+        if backend == "postgres":
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.drop_all)
+                await conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
+        async with engine.begin() as conn:
+            await conn.run_sync(migrate, "0030_audit_log")
+            for ws, mode, agents in (
+                # Stored under the old names, as before this migration.
+                (applying, "apply", {"triage": {"enabled": True, "mode": "auto"}}),
+                (asking, "suggest", {"gardener": {"enabled": True, "mode": "autonomous"}}),
+            ):
+                owner = new_id()
+                await conn.execute(insert_user, {"id": owner, "subject": str(owner), "now": NOW})
+                await conn.execute(
+                    insert_workspace,
+                    {"id": ws, "owner": owner, "mode": mode, "agents": agents, "now": NOW},
+                )
+                await conn.execute(
+                    insert_agent, {"id": new_id(), "ws": ws, "name": "Claude Code", "now": NOW}
+                )
+        await run_migrations(engine)
+
+        factory = SqlUnitOfWorkFactory(make_sessionmaker(engine), FixedClock(NOW))
+        found = {}
+        for ws in (applying, asking):
+            async with factory(ws) as uow:
+                settings = await uow.settings.get()
+                [client] = await uow.agents.list()
+                modes = {r["key"]: r["mode"] for r in background.rows(settings)}
+                found[ws] = (settings.agent_mode, client.mode, modes)
+        assert found[applying][:2] == ("apply_everything", "apply_everything")
+        assert found[applying][2]["triage"] == "apply_small"
+        assert found[asking][:2] == ("ask_first", "ask_first")
+        assert found[asking][2]["gardener"] == "apply_everything"
     finally:
         await engine.dispose()

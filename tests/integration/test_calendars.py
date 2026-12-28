@@ -22,7 +22,7 @@ from slate.db import make_engine, make_sessionmaker, run_migrations
 from slate.fakes.calendar import FASTMAIL_PASSWORD, FASTMAIL_USER, FakeCalendar, demo_server
 from slate.repositories.sql import SqlUnitOfWorkFactory
 from slate.services import ics
-from tests.integration.test_agent import _set, call, fail
+from tests.integration.test_agent import _clients, call, fail
 from tests.integration.test_api import NOW, _client, _container, _key, _sign_in
 
 TODAY = date(2026, 11, 21)  # the tests' clock: Sat 09:00 in New York
@@ -496,7 +496,7 @@ def test_agents_read_the_calendar_and_change_it_through_review(client, fake):
         "10:00:00",
     )
     # The id names the version that was read: the event has changed since.
-    _set(client, mode="apply")
+    _clients(client, "apply_everything")
     assert fail(client, key, "save_event", move).startswith("invalid")
 
     # With the owner's leave an event is added at once; a delete still waits.
@@ -525,7 +525,7 @@ def test_agents_read_the_calendar_and_change_it_through_review(client, fake):
 def test_an_event_an_agent_moved_or_added_goes_back_with_undo(client, fake):
     _fastmail(client)
     key = _key(client, "mcp")
-    _set(client, mode="apply")
+    _clients(client, "apply_everything")
     day = {"start": "2026-11-21", "end": "2026-11-21"}
 
     def review() -> dict:
@@ -640,7 +640,7 @@ def test_an_appointment_is_busy_and_syncs_its_place_and_people_and_stays_once_do
 
 def test_an_agent_marks_an_appointment_through_review_and_undo_puts_it_back(client):
     key = _key(client, "mcp")
-    _set(client, mode="apply")
+    _clients(client, "apply_everything")
     task = client.post(
         "/api/tasks", json={"title": "Dentist", "due_date": "2026-11-23", "due_time": "09:00"}
     ).json()

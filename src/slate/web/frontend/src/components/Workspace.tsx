@@ -43,7 +43,7 @@ import {
 } from "./Panels";
 import { PlanCard, useProposalActions } from "./Proposals";
 import { QuickAddModal } from "./QuickAdd";
-import { ReviewPanel, queueOrder, reviewOrder } from "./Review";
+import { ReviewPanel, modeDoes, modeLabel, queueOrder, reviewOrder } from "./Review";
 import { SetupSteps, useFirstRun } from "./Setup";
 import { ModeLine, useGlobalKeys } from "./Shell";
 import { TaskDetail } from "./TaskDetail";
@@ -423,16 +423,12 @@ function ModeLink() {
     ? ["No AI key", "Add your AI key in Settings to ask Slate."]
     : settings.enabled === false
       ? ["Off", "The agent is off. Turn it on in Settings."]
-      : settings.mode === "apply"
-        ? [
-            "Applies changes",
-            "Slate applies changes at once, each with an Undo, and deleted items go to the Trash.",
-          ]
-        : ["Proposes changes", "Slate proposes changes and waits for you."];
+      : [modeLabel(settings.mode), modeDoes(settings.mode)];
   return (
     <button
       type="button"
       title={does}
+      aria-label={`Slate's mode: ${label}`}
       onClick={() => go("/settings/agents")}
       className="block text-left text-micro leading-[14px] text-ink3 hover:text-ink"
     >

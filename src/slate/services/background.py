@@ -17,10 +17,12 @@ what the owner told it alone (``instructions``), on top of How I work.
 
 Each agent has a mode per workspace:
 
-- ``propose``: every change becomes a Pending change the owner applies or dismisses.
-- ``auto``: changes that are easy to undo (project, labels, priority, date)
+- ``ask_first``: every change becomes a Pending change the owner applies or dismisses.
+- ``apply_small``: changes that are easy to undo (project, labels, priority, date)
   apply at once; merges and rewrites still wait.
-- ``autonomous``: everything applies at once.
+- ``apply_everything``: everything applies at once.
+
+These are the same modes Slate's own agent and MCP clients have (``AgentMode``).
 
 Every change an agent applies on its own is stored as an applied Pending change
 with its reason and an ``undo`` recipe, so the owner can review and revert it.
@@ -57,7 +59,17 @@ from pydantic import BaseModel, Field
 
 from slate import audit
 from slate.agents.model import ModelConfig, resolve_model
-from slate.domain import Area, PendingChange, PendingStatus, Project, Task, TaskFilter, task_key
+from slate.domain import (
+    AgentMode,
+    Area,
+    PendingChange,
+    PendingStatus,
+    Project,
+    Task,
+    TaskFilter,
+    agent_mode,
+    task_key,
+)
 from slate.dtos import tools as t
 from slate.services.model_keys import decrypt
 from slate.services.push import PushMessage
@@ -79,7 +91,7 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-MODES = ("propose", "auto", "autonomous")
+MODES = tuple(m.value for m in AgentMode)
 
 
 @dataclass(frozen=True)
@@ -178,11 +190,12 @@ def _state(settings: Any, key: str) -> dict[str, Any]:
     info = AGENTS[key]
     state = {
         "enabled": False,
-        "mode": "propose",
+        "mode": AgentMode.ASK_FIRST.value,
         "trigger": "save",
         "hour": info.hour,
         **settings.background_agents.get(key, {}),
     }
+    state["mode"] = agent_mode(state["mode"]).value  # a mode saved under its old name
     if info.schedule_only:
         state["trigger"] = "schedule"
     return state
@@ -251,7 +264,11 @@ async def configure(
 ) -> None:
     """Turn an agent on or off, or change its mode, trigger, scheduled hour, or its own
     instructions; unsent ones stay."""
-    if key not in AGENTS or mode not in (None, *MODES) or trigger not in (None, *TRIGGERS):
+    try:
+        mode = agent_mode(mode).value if mode is not None else None
+    except ValueError:
+        raise KeyError(key) from None
+    if key not in AGENTS or trigger not in (None, *TRIGGERS):
         raise KeyError(key)
     if hour is not None and not 0 <= hour <= 23:
         raise KeyError(key)
@@ -1048,7 +1065,9 @@ async def _run_agent(container: Container, workspace_id: UUID, key: str) -> dict
         if not now["enabled"]:
             found = []
         for change in found:
-            applies = mode == "autonomous" or (mode == "auto" and not change.asks)
+            applies = mode == AgentMode.APPLY_EVERYTHING or (
+                mode == AgentMode.APPLY_SMALL and not change.asks
+            )
             counts[
                 "applied"
                 if await _record(uow, svc, workspace.owner_id, key, change, applies)

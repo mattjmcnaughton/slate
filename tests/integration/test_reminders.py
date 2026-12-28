@@ -204,7 +204,7 @@ def test_a_timed_item_added_over_mcp_wakes_reminders_and_the_calendar():
     from tests.integration.test_agent import call
 
     c, container, _, _ = _app()
-    c.patch("/api/agent/settings", json={"mode": "apply"})
+    c.patch("/api/agent/settings", json={"mode": "apply_everything"})
     key = c.post("/api/api-keys", json={"name": "Claude", "kind": "mcp"}).json()["secret"]
     woken: list[bool] = []
     wake = container.on_write

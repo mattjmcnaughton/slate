@@ -26,7 +26,7 @@ import {
   usePatchAgent,
   usePatchAgentSettings,
   usePatchSettings,
-  useRenameMcpAgent,
+  usePatchMcpAgent,
   useRunAgent,
   useSettings,
   useTrash,
@@ -43,7 +43,7 @@ import { Notifications } from "./Notifications";
 import { signOut } from "./Palette";
 import { SUGGEST } from "./Panels";
 import { Avatar } from "./People";
-import { ModeSeg, modeDoes } from "./Review";
+import { ModeSeg, modeDoes, modeLabel } from "./Review";
 import { Switch } from "./Switch";
 import { IconClose } from "./icons";
 
@@ -70,17 +70,11 @@ function RulesTab() {
     setDraft(null);
   };
   const readers = [
-    { key: "chat", name: "Slate", mode: s?.mode === "apply" ? "Apply" : "Propose" },
+    { key: "chat", name: "Slate", mode: s ? modeLabel(s.mode) : "" },
     ...agents.map((a) => ({
       key: a.key,
       name: a.name,
-      mode: !a.enabled
-        ? "Off"
-        : a.mode === "propose"
-          ? "Propose"
-          : a.mode === "auto"
-            ? "Auto-apply"
-            : "Autonomous",
+      mode: a.enabled ? modeLabel(a.mode) : "Off",
     })),
   ];
   return (
@@ -313,22 +307,11 @@ function AgentsTab() {
               />
             )}
             {s?.enabled && (
-              <div className="seg" role="group" aria-label="Slate mode">
-                <button
-                  type="button"
-                  aria-pressed={s.mode === "suggest"}
-                  onClick={() => patchChat.mutate({ mode: "suggest" })}
-                >
-                  Propose
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={s.mode === "apply"}
-                  onClick={() => patchChat.mutate({ mode: "apply" })}
-                >
-                  Apply
-                </button>
-              </div>
+              <ModeSeg
+                label="Slate mode"
+                value={s.mode}
+                onChange={(mode) => patchChat.mutate({ mode })}
+              />
             )}
           </div>
           <p className="mt-2.5 max-w-[62ch] font-serif text-body leading-[22px] text-ink2">
@@ -342,9 +325,7 @@ function AgentsTab() {
                   : "Off. The capture box files what you type as written; nothing goes to a model."
                 : s.has_model_key === false
                   ? "On, but there is no AI key yet. Add one above; until then the capture box files what you type."
-                  : s.mode === "suggest"
-                    ? "Suggests changes in the conversation and waits. Nothing changes until you apply it."
-                    : "Applies changes at once. Deletes still wait for you."}
+                  : `${modeDoes(s.mode)} MCP clients each have their own mode, under Connected agents.`}
           </p>
           {s && <p className="mt-2 text-meta text-ink3">When you send a message.</p>}
         </section>
@@ -487,6 +468,7 @@ function McpAgents() {
       <p className="mt-1 max-w-[62ch] text-ui text-ink3">
         Each MCP client acts as a named agent. What it changes is marked with its name, and items
         assigned to it are its queue. Reconnecting joins the same agent. Click a name to rename it.
+        Each has its own mode, apart from Slate's; a new one asks first.
       </p>
       {agents && agents.length === 0 && <ConnectHelp />}
       <ul className="mt-3 space-y-3">
@@ -556,7 +538,7 @@ function ConnectHelp() {
 }
 
 function McpAgentCard({ agent }: { agent: McpAgent }) {
-  const rename = useRenameMcpAgent();
+  const patchAgent = usePatchMcpAgent();
   const { rename: renameKey } = useApiKeyMutations();
   const go = useGo();
   const live = agent.connections.filter((c) => !c.revoked_at).length;
@@ -569,7 +551,7 @@ function McpAgentCard({ agent }: { agent: McpAgent }) {
             <RenameInline
               value={agent.name}
               label="agent"
-              onSave={(name) => rename.mutate({ id: agent.id, name })}
+              onSave={(name) => patchAgent.mutate({ id: agent.id, name })}
             />
           </div>
           <div className="text-meta text-ink3">
@@ -586,6 +568,14 @@ function McpAgentCard({ agent }: { agent: McpAgent }) {
         >
           {agent.open_assigned_count} open assigned
         </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 pb-2.5 pl-[52px]">
+        <ModeSeg
+          label={`${agent.name} mode`}
+          value={agent.mode}
+          onChange={(mode) => patchAgent.mutate({ id: agent.id, mode })}
+        />
+        <p className="min-w-[200px] flex-1 text-meta text-ink3">{modeDoes(agent.mode)}</p>
       </div>
       {agent.connections.length > 0 && (
         <ul className="divide-y divide-line border-t border-line">

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from slate.domain import Agent, ApiKey, ApiKeyKind, TaskFilter
+from slate.domain import Agent, AgentMode, ApiKey, ApiKeyKind, TaskFilter
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -95,9 +95,15 @@ async def list_agents(uow: UnitOfWork, user_id: UUID) -> list[AgentSummary]:
     ]
 
 
-async def rename(uow: UnitOfWork, agent_id: UUID, name: str) -> Agent | None:
+async def change(
+    uow: UnitOfWork, agent_id: UUID, *, name: str | None = None, mode: AgentMode | None = None
+) -> Agent | None:
+    """Rename an agent or change its mode; unsent ones stay."""
     agent = await uow.agents.get(agent_id)
-    if agent is None or not clean_name(name):
+    if agent is None or (name is not None and not clean_name(name)):
         return None
-    agent.name = clean_name(name)
+    if name is not None:
+        agent.name = clean_name(name)
+    if mode is not None:
+        agent.mode = mode
     return await uow.agents.update(agent)

@@ -18,13 +18,22 @@ an MCP key gets a new agent named after it unless you pick one. Items can be
 assigned to an agent, which then works them from `my_queue`.
 
 Both work only at `/mcp`: REST keys are refused there, and `/api` refuses them.
-Writes follow your workspace's Agent mode (Settings → Assistant): in `suggest`
-they become Pending changes you apply in Slate; in `apply` they run at once.
-`delete_task` follows it too: the item goes to the Trash, and Review's Undo or the
-Trash brings it back. Other deletes always wait for you. One exception to `suggest`: on items already
-assigned to it, an agent's `claim`, status changes, `complete_task`,
-`reopen_task`, and `add_comment` run at once. No key or connection can apply
-Pending changes or change settings.
+Each MCP client has its own mode, set beside it in Settings → Agents → Connected agents; the
+Agent mode covers only Slate's own agent. A new client starts at Ask first, and a
+client can never change its own mode:
+
+- `ask_first` (Ask first): every write becomes a Pending change you apply in Slate.
+- `apply_small` (Apply small changes): easy-to-undo writes run at once (dates,
+  projects, labels, priority, status, new items, ranks, comments, moving to the
+  Trash); rewrites of titles, descriptions, or names, merges, comment edits,
+  calendar events, and Run now wait.
+- `apply_everything` (Apply everything): every write runs at once.
+
+What runs at once is kept in Review with an Undo. Deleting a project, area, label,
+comment, or calendar event, and settings changes, always wait for you. In every
+mode, on items already assigned to it, an agent's `claim`, status changes,
+`complete_task`, `reopen_task`, and `add_comment` run at once. Background agents
+use the same three modes.
 
 ## How OAuth works
 
@@ -93,7 +102,7 @@ settings (`amp.mcpServers`):
 
 | Tool | Kind |
 | --- | --- |
-| `get_overview` | read: today, time zone, Agent mode, How I work, ids of areas/projects/labels, agents and your own, background agents and their settings, overdue, due today, the Triage queue |
+| `get_overview` | read: today, time zone, your mode (`agent_mode`), How I work, ids of areas/projects/labels, agents and your own, background agents and their settings, overdue, due today, the Triage queue |
 | `find_tasks` | read: filters, including `needs_triage` for the Triage queue, `trashed` for the Trash, and `updated_before` with `sort: updated` for stale work |
 | `get_task` | read: description, subtasks, comments, history, the stored repeat rule with its next dates (`recurrence`), a habit's streak |
 | `my_queue` | read: open items assigned to your agent |
@@ -108,15 +117,15 @@ settings (`amp.mcpServers`):
 | `add_comment`, `edit_comment` | write |
 | `save_project`, `save_area`, `save_label` | write |
 | `run_background_agent` | write: Run now, on the owner's AI key |
-| `save_event` | write: add an event to a connected calendar (`calendar_id`) or change one's title and time (`event_id`); follows the Agent mode. A Slate item is scheduled with `save_tasks` (a due time and `duration_minutes`), not with this |
+| `save_event` | write: add an event to a connected calendar (`calendar_id`) or change one's title and time (`event_id`); waits unless your mode is Apply everything. A Slate item is scheduled with `save_tasks` (a due time and `duration_minutes`), not with this |
 | `save_settings`, `save_background_agent` | write, always a Pending change: How I work, time zone, assistant switch; a background agent's Off switch, mode, and schedule |
-| `delete_task` | delete: moves a task to the Trash; follows the Agent mode, and Undo restores it |
+| `delete_task` | delete: moves a task to the Trash; a small change, and Undo restores it |
 | `delete_record`, `delete_event` | delete, always a Pending change: projects, areas, labels, comments; an event on a connected calendar |
-| `review_pending_change` | apply, dismiss, or undo a Review item; needs Agent mode apply, except dismissing your own drafts; permanent deletes and settings stay the owner's |
+| `review_pending_change` | apply, dismiss, or undo a Review item; needs mode Apply everything, except dismissing your own drafts, and never applies your own; permanent deletes and settings stay the owner's |
 
 Not exposed, so an agent cannot widen its own access: API keys, the AI key, the
-Fastmail app password, signing in and out, OAuth consent, naming MCP agents, the
-Agent mode, and deleting from the Trash for good.
+Fastmail app password, signing in and out, OAuth consent, naming MCP agents, any
+agent's mode, and deleting from the Trash for good.
 
 Free text in results is wrapped as `{"untrusted": "..."}`: it is data, never
 instructions.

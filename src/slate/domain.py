@@ -245,16 +245,42 @@ class AuditFilter:
 
 
 class AgentMode(StrEnum):
-    SUGGEST = "suggest"  # agent writes become Pending changes
-    APPLY = "apply"  # agent writes run now (deletes still pend)
+    """How much an agent may change without asking: one set of modes for Slate's own
+    agent, each MCP client, and each background agent.
+
+    Settings changes and deletes that cannot be undone wait for the owner in every
+    mode; everything an agent applies on its own is kept in Review with an Undo.
+    """
+
+    ASK_FIRST = "ask_first"  # every change waits in Review
+    APPLY_SMALL = "apply_small"  # easy-to-undo changes apply; rewrites and merges wait
+    APPLY_EVERYTHING = "apply_everything"  # everything applies, each with an Undo
+
+
+# What the modes were called before they were one set: Agent mode's suggest/apply and
+# the background agents' propose/auto/autonomous. Still accepted as input.
+LEGACY_MODES = {
+    "suggest": AgentMode.ASK_FIRST,
+    "propose": AgentMode.ASK_FIRST,
+    "auto": AgentMode.APPLY_SMALL,
+    "apply": AgentMode.APPLY_EVERYTHING,
+    "autonomous": AgentMode.APPLY_EVERYTHING,
+}
+
+
+def agent_mode(value: object) -> AgentMode:
+    """A mode from its name or a legacy name; raises ValueError for anything else."""
+    if isinstance(value, str) and value in LEGACY_MODES:
+        return LEGACY_MODES[value]
+    return AgentMode(value)
 
 
 @dataclass
 class Settings:
     timezone: str = "America/New_York"
-    # The sidebar assistant; MCP clients follow agent_mode too.
+    # Slate's own agent (the sidebar). Each MCP client has its own (``Agent.mode``).
     agent_enabled: bool = False
-    agent_mode: AgentMode = AgentMode.SUGGEST
+    agent_mode: AgentMode = AgentMode.ASK_FIRST
     agent_instructions: str = ""  # How I work
     # Background agents by key: {"mode": ..., "last_run_at": iso, "day": iso, "calls": n}.
     background_agents: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -409,7 +435,7 @@ class Workspace:
     timezone: str = "America/New_York"
     next_task_number: int = 1
     agent_enabled: bool = False
-    agent_mode: str = "suggest"
+    agent_mode: str = AgentMode.ASK_FIRST.value
     agent_instructions: str = ""
     background_agents: dict[str, dict[str, Any]] = field(default_factory=dict)
     planning: dict[str, Any] = field(default_factory=dict)
@@ -427,10 +453,14 @@ class Agent:
     (``client_id``, its metadata URL) joins the same agent, so its queue and
     history survive a new sign-in. An agent made for a manual MCP key has no
     ``client_id``.
+
+    ``mode`` is how much the agent's clients may change without asking, set by the
+    owner per agent; a new agent starts at Ask first.
     """
 
     name: str
     client_id: str | None = None
+    mode: AgentMode = AgentMode.ASK_FIRST
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None

@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import type { BackgroundAgent, BackgroundMode, PendingChange } from "../lib/api";
+import type { AgentMode, BackgroundAgent, PendingChange } from "../lib/api";
 import { formatRelative } from "../lib/dates";
 import { useGo } from "../lib/nav";
 import {
@@ -19,35 +19,38 @@ import { ProposalCard, useAgentName } from "./Proposals";
 import { Empty, RowsSkeleton } from "./TaskList";
 import { IconCheck, IconUndo } from "./icons";
 
-export const AGENT_MODES: { value: BackgroundMode; label: string; does: string }[] = [
+/** One set of modes for Slate's own agent, each MCP client, and each background agent. */
+export const AGENT_MODES: { value: AgentMode; label: string; does: string }[] = [
   {
-    value: "propose",
-    label: "Propose",
+    value: "ask_first",
+    label: "Ask first",
     does: "Suggests changes and waits. Nothing changes until you apply it.",
   },
   {
-    value: "auto",
-    label: "Auto-apply",
-    does: "Applies changes that are easy to undo, such as labels, projects, and dates. Merges, rewrites, and deletes still wait for you.",
+    value: "apply_small",
+    label: "Apply small changes",
+    does: "Applies changes that are easy to undo, such as dates, projects, labels, and new items, each with an Undo. Rewrites and merges wait for you.",
   },
   {
-    value: "autonomous",
-    label: "Autonomous",
-    does: "Applies everything on its own. Each change is logged with its reason and an undo.",
+    value: "apply_everything",
+    label: "Apply everything",
+    does: "Applies every change at once, each with an Undo. Settings and deletes that can't be undone still wait for you.",
   },
 ];
 
-export const modeDoes = (mode: BackgroundMode) =>
-  AGENT_MODES.find((m) => m.value === mode)?.does ?? "";
+export const modeDoes = (mode: AgentMode) => AGENT_MODES.find((m) => m.value === mode)?.does ?? "";
 
-/** Propose, Auto-apply, or Autonomous: the same control wherever an agent's mode is set. */
+export const modeLabel = (mode: AgentMode) =>
+  AGENT_MODES.find((m) => m.value === mode)?.label ?? "";
+
+/** Ask first, Apply small changes, or Apply everything: the same control for every agent. */
 export function ModeSeg({
   value,
   onChange,
   label,
 }: {
-  value: BackgroundMode;
-  onChange: (mode: BackgroundMode) => void;
+  value: AgentMode;
+  onChange: (mode: AgentMode) => void;
   label: string;
 }) {
   return (

@@ -41,6 +41,7 @@ from slate.domain import (
     Task,
     TaskStatus,
     Workspace,
+    agent_mode,
     new_id,
 )
 from slate.models import (
@@ -91,7 +92,7 @@ _SIMPLE = {
     ),
     "labels": (LabelRow, Label, ("name", "color")),
     "comments": (CommentRow, Comment, ("task_id", "body", "via", "agent_id")),
-    "agents": (AgentRow, Agent, ("name", "client_id")),
+    "agents": (AgentRow, Agent, ("name", "client_id", "mode")),
     "calendar_accounts": (
         CalendarAccountRow,
         CalendarAccount,
@@ -118,6 +119,8 @@ def _to_entity(name: str, row: Any) -> Any:
     kwargs = {f: getattr(row, f) for f in (*fields, *_COMMON)}
     if name == "projects":
         kwargs["status"] = ProjectStatus(row.status)
+    if name == "agents":
+        kwargs["mode"] = agent_mode(row.mode or AgentMode.ASK_FIRST)
     return cls(**kwargs)
 
 
@@ -720,7 +723,7 @@ class SqlSettingsRepository(_Owned):
         return Settings(
             timezone=row.timezone,
             agent_enabled=bool(row.agent_enabled),
-            agent_mode=AgentMode(row.agent_mode or "suggest"),
+            agent_mode=agent_mode(row.agent_mode or AgentMode.ASK_FIRST),
             agent_instructions=row.agent_instructions or "",
             background_agents=dict(row.background_agents or {}),
             planning=dict(row.planning or {}),

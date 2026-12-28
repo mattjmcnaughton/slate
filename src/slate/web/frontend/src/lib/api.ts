@@ -486,6 +486,8 @@ export interface McpAgent {
   /** Newest first, revoked included. */
   connections: McpConnection[];
   open_assigned_count: number;
+  /** What this client may change without asking; set only here, by the owner. */
+  mode: AgentMode;
 }
 
 /** Who a new connection or MCP key acts as: an existing agent, or a new one by name. Neither: the default. */
@@ -517,7 +519,11 @@ export interface ApiKeyCreated extends ApiKey {
   secret: string;
 }
 
-export type AgentMode = "suggest" | "apply";
+/**
+ * How much an agent may change without asking; the same three modes for Slate's own agent,
+ * each MCP client, and each background agent.
+ */
+export type AgentMode = "ask_first" | "apply_small" | "apply_everything";
 
 export interface AgentSettings {
   enabled: boolean;
@@ -598,9 +604,6 @@ export interface PendingChange {
   plan?: { date: string; start?: string; minutes?: number; move_to?: string } | null;
 }
 
-/** Propose: waits for you. Auto-apply: applies what is easy to undo. Autonomous: applies everything. */
-export type BackgroundMode = "propose" | "auto" | "autonomous";
-
 export type BackgroundTrigger = "save" | "schedule";
 
 /** What can change about a background agent: whether it is on, its mode, and when it runs. */
@@ -617,7 +620,7 @@ export interface BackgroundAgent {
   runs: string;
   /** Off: it never runs, so nothing it would read is sent. Its mode and schedule are kept. */
   enabled: boolean;
-  mode: BackgroundMode;
+  mode: AgentMode;
   /** save: shortly after you change items. schedule: once a day at `hour`. */
   trigger: BackgroundTrigger;
   /** Hour of the day (0-23) in your time zone, for the schedule. */
@@ -873,7 +876,8 @@ export const api = {
   answerConsent: (id: string, approve: boolean, actAs: ActAs = {}) =>
     post<{ redirect_to: string }>("/api/oauth/consent", { id, approve, ...actAs }),
   mcpAgents: () => get<McpAgent[]>("/api/mcp-agents"),
-  renameMcpAgent: (id: string, name: string) => patch<McpAgent>(`/api/mcp-agents/${id}`, { name }),
+  patchMcpAgent: (id: string, body: { name?: string; mode?: AgentMode }) =>
+    patch<McpAgent>(`/api/mcp-agents/${id}`, body),
 
   agentSettings: () => get<AgentSettings>("/api/agent/settings"),
   patchAgentSettings: (body: Partial<Pick<AgentSettings, "enabled" | "mode" | "instructions">>) =>

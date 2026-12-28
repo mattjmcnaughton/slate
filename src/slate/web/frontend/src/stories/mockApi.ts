@@ -550,6 +550,7 @@ const MCP_AGENTS = (): McpAgent[] => [
     client_host: "claude.ai",
     created_at: ago(24 * 9),
     open_assigned_count: 0,
+    mode: "ask_first",
     connections: [
       {
         id: uuid(6, 3),
@@ -576,6 +577,7 @@ const MCP_AGENTS = (): McpAgent[] => [
     client_host: null,
     created_at: ago(24 * 6),
     open_assigned_count: 0,
+    mode: "ask_first",
     connections: [
       {
         id: uuid(6, 1),
@@ -594,6 +596,7 @@ const MCP_AGENTS = (): McpAgent[] => [
     client_host: "ampcode.com",
     created_at: ago(24),
     open_assigned_count: 0,
+    mode: "ask_first",
     connections: [
       {
         id: uuid(6, 5),
@@ -1034,7 +1037,7 @@ export function resetMockApi(s: Scenario) {
   seedRanks();
   agentSettings = {
     enabled: true,
-    mode: "suggest",
+    mode: "ask_first",
     instructions: s === "empty" ? "" : howIWork,
     provider: "OpenRouter (zero data retention)",
   };
@@ -1888,7 +1891,8 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
     case "PATCH mcp-agents/:ref": {
       const a = db.mcpAgents.find((x) => x.id === ref);
       if (!a) throw new Reply(404, { detail: "agent not found" });
-      a.name = String(body.name);
+      if (body.name !== undefined) a.name = String(body.name);
+      if (body.mode !== undefined) a.mode = body.mode as McpAgent["mode"];
       for (const t of db.tasks) if (t.assignee?.id === a.id) t.assignee.name = a.name;
       return a;
     }
@@ -1984,7 +1988,7 @@ export const AGENTS: BackgroundAgent[] = [
     does: "Checks each new item against the ones you already have.",
     runs: "When an item is added",
     enabled: true,
-    mode: "propose",
+    mode: "ask_first",
     trigger: "save",
     hour: 8,
     uses_model: false,
@@ -1996,7 +2000,7 @@ export const AGENTS: BackgroundAgent[] = [
     does: "Suggests how to shape each new item in Triage: a clearer title, a project or area, labels, and a date, and turns a brain dump into a summary with its points grouped, by your How I work and your area and project descriptions. Accepting a suggestion marks the item triaged.",
     runs: "After you add items to Triage",
     enabled: true,
-    mode: "auto",
+    mode: "apply_small",
     trigger: "save",
     hour: 8,
     uses_model: true,
@@ -2009,7 +2013,7 @@ export const AGENTS: BackgroundAgent[] = [
     does: "Checks items you add or change against your How I work and your area and project descriptions, and fixes titles, homes, and labels that break them. After you change How I work or a description, it checks every item, a few at a time.",
     runs: "A couple of minutes after you add or change items",
     enabled: true,
-    mode: "auto",
+    mode: "apply_small",
     trigger: "save",
     hour: 8,
     uses_model: true,
@@ -2022,7 +2026,7 @@ export const AGENTS: BackgroundAgent[] = [
     does: "Each morning, gives what is due today and overdue a time in your free time, and moves what does not fit to a later day.",
     runs: "Daily at 7 AM",
     enabled: true,
-    mode: "propose",
+    mode: "ask_first",
     trigger: "schedule",
     hour: 7,
     uses_model: true,

@@ -19,7 +19,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, WithJsonSchema
 
-from slate.domain import ProjectStatus, TaskStatus
+from slate.domain import AgentMode, ProjectStatus, TaskStatus
+from slate.dtos import MODE_HELP, ModeIn
 
 
 class UntrustedMark:
@@ -220,10 +221,7 @@ class BackgroundAgentRow(Out):
     does: str
     runs: str = Field(description="When it runs, in words, such as 'Daily at 8 AM'.")
     enabled: bool = Field(description="Off: it never runs, and nothing it reads is sent.")
-    mode: Literal["propose", "auto", "autonomous"] = Field(
-        description="propose: everything waits in Review. auto: easy-to-undo changes apply "
-        "at once, the rest wait. autonomous: it applies everything itself, with an undo."
-    )
+    mode: AgentMode = Field(description=MODE_HELP)
     trigger: Literal["save", "schedule"] = Field(
         description="save: shortly after items change. schedule: once a day at hour."
     )
@@ -254,7 +252,10 @@ class UnavailableTimeRow(Out):
 class Overview(Out):
     today: date
     timezone: str
-    agent_mode: str
+    agent_mode: AgentMode = Field(
+        description="The mode your writes follow: for an MCP client, its own; for Slate's "
+        "agent, the workspace's. " + MODE_HELP
+    )
     areas: list[AreaRow]
     projects: list[ProjectRow]
     labels: list[LabelRow]
@@ -714,7 +715,7 @@ class SaveSettings(In):
 class SaveBackgroundAgent(In):
     key: str = Field(max_length=40, description="A key from get_overview's background_agents.")
     enabled: bool | None = Field(default=None, description="false is the Off switch.")
-    mode: Literal["propose", "auto", "autonomous"] | None = None
+    mode: ModeIn | None = Field(default=None, description=MODE_HELP)
     trigger: Literal["save", "schedule"] | None = None
     hour: int | None = Field(default=None, ge=0, le=23, description="For trigger schedule.")
     instructions: str | None = Field(

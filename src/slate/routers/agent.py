@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, SecretStr, StringConstraints
 from slate.agents.model import provider_label
 from slate.deps import BrowserUserDep, ContainerDep, UserDep
 from slate.domain import AgentMode, PendingStatus
+from slate.dtos import MODE_HELP, ModeIn
 from slate.repositories.base import NotFoundError
 from slate.services import images as image_service
 from slate.services.agent import AgentError, AgentTurns, Conversations
@@ -43,8 +44,8 @@ ERRORS: dict[int | str, dict[str, Any]] = {
 class AgentSettingsOut(BaseModel):
     enabled: bool = Field(description="Whether the sidebar assistant is on for this workspace.")
     mode: AgentMode = Field(
-        description="suggest: agent writes become Pending changes. apply: they run at once "
-        "(deletes still wait). Applies to the sidebar and MCP clients."
+        description="What Slate's own agent may change without asking. Each MCP client has "
+        "its own mode (/api/mcp-agents). " + MODE_HELP
     )
     instructions: str = Field(description="How I work: the owner's rules every agent follows.")
     provider: str = Field(description="Where messages are sent: the owner's own key, or none.")
@@ -74,7 +75,7 @@ class ModelKeyIn(BaseModel):
 
 class AgentSettingsPatch(BaseModel):
     enabled: bool | None = None
-    mode: AgentMode | None = None
+    mode: ModeIn | None = None
     instructions: str | None = Field(default=None, max_length=20_000)
 
 
@@ -517,7 +518,7 @@ class BackgroundAgentOut(BaseModel):
     does: str
     runs: str
     enabled: bool = Field(description="Off: it never runs, and nothing it reads is sent.")
-    mode: Literal["propose", "auto", "autonomous"]
+    mode: AgentMode = Field(description=MODE_HELP)
     trigger: Literal["save", "schedule"] = Field(
         description="save: shortly after you change items. schedule: once a day at hour."
     )
@@ -532,7 +533,7 @@ class BackgroundAgentOut(BaseModel):
 
 class BackgroundAgentPatch(BaseModel):
     enabled: bool | None = None
-    mode: Literal["propose", "auto", "autonomous"] | None = None
+    mode: ModeIn | None = None
     trigger: Literal["save", "schedule"] | None = None
     hour: int | None = Field(default=None, ge=0, le=23)
     instructions: str | None = Field(default=None, max_length=4000)

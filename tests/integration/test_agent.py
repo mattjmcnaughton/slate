@@ -81,6 +81,13 @@ def _set(c: TestClient, **settings) -> None:
     assert c.patch("/api/agent/settings", json=settings).status_code == 200
 
 
+def _clients(c: TestClient, mode: str) -> None:
+    """Set every MCP client's own mode, as the owner does in Settings."""
+    for agent in c.get("/api/mcp-agents").json():
+        r = c.patch(f"/api/mcp-agents/{agent['id']}", json={"mode": mode})
+        assert r.status_code == 200, r.text
+
+
 def _tasks(c: TestClient) -> list[str]:
     return [t["title"] for t in c.get("/api/tasks", params={"include_closed": True}).json()]
 
@@ -126,7 +133,7 @@ def test_suggest_mode_pends_and_only_a_browser_applies_once(client):
 
 def test_apply_mode_runs_writes_and_trashes_items_with_an_undo(client):
     key = _key(client, "mcp")
-    _set(client, mode="apply")
+    _clients(client, "apply_everything")
     made = call(
         client, key, "save_tasks", {"tasks": [{"title": "Call Sam", "duration_minutes": 20}]}
     )
@@ -150,7 +157,7 @@ def test_apply_mode_runs_writes_and_trashes_items_with_an_undo(client):
     # An agent cannot change the mode: there is no tool, and keys get 403.
     assert (
         client.patch(
-            "/api/agent/settings", json={"mode": "suggest"}, headers=_key(client)
+            "/api/agent/settings", json={"mode": "ask_first"}, headers=_key(client)
         ).status_code
         == 403
     )
@@ -176,7 +183,7 @@ def test_save_tasks_saves_the_good_items_and_lists_the_bad_ones(client):
     out = call(client, key, "save_tasks", {"tasks": batch})
     assert out["outcome"] == "pending" and len(out["pending_change_ids"]) == 2
     assert [f["index"] for f in out["failed"]] == [1, 3]
-    _set(client, mode="apply")
+    _clients(client, "apply_everything")
     out = call(client, key, "save_tasks", {"tasks": batch})
     assert out["outcome"] == "applied"
     assert [t["title"]["untrusted"] for t in out["tasks"]] == ["Copy A", "Copy C"]
@@ -269,7 +276,7 @@ def test_sidebar_is_off_until_enabled_and_drafts_cards(client):
 
 
 def test_sidebar_apply_mode_applies_and_reports(client):
-    _set(client, enabled=True, mode="apply")
+    _set(client, enabled=True, mode="apply_everything")
     ref = client.post("/api/tasks", json={"title": "Stretch"}).json()["key"]
     events = _events(_send(client, f"please complete {ref}").text)
     applied = [d for e, d in events if e == "applied"]
@@ -433,7 +440,8 @@ def test_stub_model_is_refused_on_a_public_origin():
 
 def test_mcp_clients_get_how_i_work_and_file_raw_captures_for_triage(client):
     key = _key(client, "mcp")
-    _set(client, mode="apply", instructions="Half-formed ideas go to triage, labeled #someday.")
+    _set(client, instructions="Half-formed ideas go to triage, labeled #someday.")
+    _clients(client, "apply_everything")
     overview = call(client, key, "get_overview", {})
     assert overview["how_i_work"] == "Half-formed ideas go to triage, labeled #someday."
     assert "item_types" not in overview
@@ -455,7 +463,7 @@ def test_mcp_clients_get_how_i_work_and_file_raw_captures_for_triage(client):
 
 def test_agents_read_and_write_area_and_project_descriptions(client):
     key = _key(client, "mcp")
-    _set(client, mode="apply")
+    _clients(client, "apply_everything")
     area = client.post("/api/areas", json={"name": "Home", "description": "House"}).json()
     assert area["description"] == "House"
     client.post(
@@ -494,7 +502,7 @@ def test_mcp_writes_are_attributed_to_the_keys_agent(client):
     [created] = client.get(f"/api/tasks/{ref}/activity").json()
     assert (created["via"], created["agent_id"]) == ("mcp", agent_id)
 
-    _set(client, mode="apply")
+    _clients(client, "apply_everything")
     call(client, key, "add_comment", {"ref": ref, "body": "Started"})
     client.post(f"/api/tasks/{ref}/comments", json={"body": "Thanks"})
     comments = client.get(f"/api/tasks/{ref}/comments").json()
@@ -569,7 +577,7 @@ def test_the_sidebar_can_assign_but_has_no_queue(client):
     from slate.services.tools import ToolContext, ToolError, call_tool
 
     _mcp_key(client, "Amp")
-    _set(client, mode="apply")
+    _set(client, mode="apply_everything")
     container = client.app.state.container
     me = client.get("/api/me").json()
     user = User(id=UUID(me["id"]), workspace_id=UUID(me["workspace_id"]), name="Me")
@@ -627,7 +635,7 @@ def test_an_agent_can_ask_what_got_done_and_what_has_gone_stale(client):
 
 def test_get_task_returns_the_stored_repeat_rule_and_its_next_dates(client):
     key, _ = _mcp_key(client)
-    _set(client, mode="apply")
+    _clients(client, "apply_everything")
     # The migration pilot's write: an explicit start that the rule's text leaves out.
     gutters = {
         "title": "Gutter cleaning",
@@ -676,11 +684,11 @@ def test_review_queue_from_mcp_needs_apply_mode_and_leaves_owner_changes_to_the_
     # Suggest mode: the owner decides; an agent can only take back its own draft.
     for action in ("apply", "dismiss"):
         args = {"id": theirs_id, "action": action}
-        assert fail(client, key, "review_pending_change", args).startswith("needs_apply_mode")
+        assert fail(client, key, "review_pending_change", args).startswith("needs_apply_everything")
     out = call(client, key, "review_pending_change", {"id": mine_id, "action": "dismiss"})
     assert out["summary"]["untrusted"] == "Dismissed: New task: Mine"
 
-    _set(client, mode="apply")
+    _clients(client, "apply_everything")
     out = call(client, key, "review_pending_change", {"id": theirs_id, "action": "apply"})
     assert out["summary"]["untrusted"] == "Applied: New task: Theirs"
     assert "Theirs" in _tasks(client) and "Mine" not in _tasks(client)
@@ -700,7 +708,7 @@ def test_review_queue_from_mcp_needs_apply_mode_and_leaves_owner_changes_to_the_
             client,
             key,
             "save_background_agent",
-            {"key": "duplicates", "enabled": True, "mode": "autonomous"},
+            {"key": "duplicates", "enabled": True, "mode": "apply_everything"},
         ),
     ]
     for out in owner_only:
@@ -715,7 +723,7 @@ def test_review_queue_from_mcp_needs_apply_mode_and_leaves_owner_changes_to_the_
     assert overview["projects_by_area"] is False
     assert client.get("/api/settings").json()["projects_by_area"] is False
     [dups] = [a for a in overview["background_agents"] if a["key"] == "duplicates"]
-    assert (dups["mode"], dups["enabled"]) == ("autonomous", True)
+    assert (dups["mode"], dups["enabled"]) == ("apply_everything", True)
 
     # Run now, then undo what the background agent applied on its own.
     client.post("/api/tasks", json={"title": "Return library books"})
@@ -757,7 +765,7 @@ def test_review_queue_from_mcp_needs_apply_mode_and_leaves_owner_changes_to_the_
 
 def test_agents_edit_comments_delete_records_and_restore_from_the_trash(client):
     key, agent_id = _mcp_key(client)
-    _set(client, mode="apply")
+    _clients(client, "apply_everything")
     ref = client.post("/api/tasks", json={"title": "Sweep"}).json()["key"]
     call(client, key, "add_comment", {"ref": ref, "body": "Frist pass"})
     [comment] = call(client, key, "get_task", {"ref": ref})["comments"]
@@ -811,7 +819,7 @@ def _undo(c: TestClient, pid: str) -> dict:
 
 def test_every_write_an_agent_applies_is_kept_in_review_and_undo_puts_it_back(client):
     key, agent_id = _mcp_key(client)
-    _set(client, mode="apply")
+    _clients(client, "apply_everything")
     area = client.post("/api/areas", json={"name": "Home"}).json()
     project = client.post("/api/projects", json={"name": "Kitchen"}).json()
     old, new = (client.post("/api/labels", json={"name": n}).json() for n in ("errand", "call"))
@@ -910,7 +918,7 @@ def test_every_write_an_agent_applies_is_kept_in_review_and_undo_puts_it_back(cl
 
 def test_undo_puts_an_item_back_in_its_place_and_an_agent_cannot_undo_into_a_delete(client):
     key, _ = _mcp_key(client)
-    _set(client, mode="apply")
+    _clients(client, "apply_everything")
     a, b, c = (client.post("/api/tasks", json={"title": x}).json()["key"] for x in "abc")
 
     def order() -> list[str]:
@@ -962,7 +970,7 @@ def test_a_change_the_owner_applies_can_be_undone_and_the_sidebar_keeps_its_own(
     assert "Old" in _tasks(client) and client.get("/api/trash").json() == []
 
     # What the sidebar applies arrives with the reply, and stays with it.
-    _set(client, enabled=True, mode="apply")
+    _set(client, enabled=True, mode="apply_everything")
     events = _events(_send(client, f"please complete {ref}").text)
     [card] = [d for e, d in events if e == "pending_change"]
     assert (card["status"], card["auto_applied"], card["origin"]) == ("applied", True, "agent")
@@ -976,7 +984,7 @@ def test_review_forgets_what_agents_did_after_thirty_days_and_keeps_what_waits(c
     key, _ = _mcp_key(client)
     clock = client.app.state.container.clock
     waiting = call(client, key, "save_tasks", {"tasks": [{"title": "Waits"}]})
-    _set(client, mode="apply")
+    _clients(client, "apply_everything")
     old = call(client, key, "save_tasks", {"tasks": [{"title": "Old"}]})
     clock.advance(days=29)
     call(client, key, "save_tasks", {"tasks": [{"title": "Newer"}]})
@@ -1105,7 +1113,7 @@ def _log(c: TestClient, **params) -> list[dict]:
 
 def test_the_audit_log_names_each_door_and_undoes_from_before_values(client):
     key, agent_id = _mcp_key(client)
-    _set(client, mode="apply")
+    _clients(client, "apply_everything")
     task = client.post("/api/tasks", json={"title": "Pay rent"}).json()
     made = call(client, key, "save_tasks", {"tasks": [{"ref": task["key"], "priority": 1}]})
     client.patch(f"/api/tasks/{task['id']}", json={"title": "Pay January rent"})
@@ -1157,4 +1165,67 @@ def test_the_audit_log_names_each_door_and_undoes_from_before_values(client):
     rest = _key(client)
     assert (
         client.post("/api/audit/undo", headers=rest, json={"ids": [mine["id"]]}).status_code == 403
+    )
+
+
+def test_each_mcp_client_has_its_own_mode_apart_from_slates_agent(client):
+    claude, claude_id = _mcp_key(client)
+    amp, amp_id = _mcp_key(client, "Amp")
+    ref = client.post("/api/tasks", json={"title": "Paint fence"}).json()["key"]
+    # Slate's own agent applying everything does not open up MCP clients: they ask first.
+    _set(client, mode="apply_everything")
+    assert call(client, claude, "get_overview", {})["agent_mode"] == "ask_first"
+    assert call(client, claude, "save_tasks", {"tasks": [{"title": "X"}]})["outcome"] == "pending"
+
+    # Apply small changes: easy-to-undo writes run, rewrites and merges wait.
+    r = client.patch(f"/api/mcp-agents/{claude_id}", json={"mode": "apply_small"})
+    assert r.json()["mode"] == "apply_small"
+    assert call(client, claude, "get_overview", {})["agent_mode"] == "apply_small"
+    small = [
+        ("save_tasks", {"tasks": [{"title": "Buy primer", "due_string": "sat"}]}),
+        ("save_tasks", {"tasks": [{"ref": ref, "priority": 2, "due_string": "fri"}]}),
+        ("save_label", {"name": "outdoor"}),
+        ("complete_task", {"ref": ref}),
+        ("reopen_task", {"ref": ref}),
+    ]
+    for tool, args in small:
+        assert call(client, claude, tool, args)["outcome"] == "applied", tool
+    dup = client.post("/api/tasks", json={"title": "paint the fence"}).json()["key"]
+    for tool, args in [
+        ("save_tasks", {"tasks": [{"ref": ref, "title": "Paint the back fence"}]}),
+        (
+            "save_tasks",
+            {"tasks": [{"title": "New", "ref": None}, {"ref": ref, "description": "x"}]},
+        ),
+        ("merge_tasks", {"keep": ref, "duplicate": dup}),
+        ("save_settings", {"how_i_work": "Be brief."}),
+    ]:
+        assert call(client, claude, tool, args)["outcome"] == "pending", tool
+    assert client.get(f"/api/tasks/{ref}").json()["title"] == "Paint fence"
+    # Moving to the Trash is small: its Undo restores the item.
+    assert call(client, claude, "delete_task", {"ref": dup})["outcome"] == "applied"
+
+    # Another client keeps its own mode, and in Ask first cannot approve Review items.
+    assert call(client, amp, "save_tasks", {"tasks": [{"title": "Y"}]})["outcome"] == "pending"
+    [waiting, *_] = client.get("/api/pending-changes").json()
+    review = {"id": waiting["id"], "action": "apply"}
+    assert fail(client, amp, "review_pending_change", review).startswith("needs_apply_everything")
+    # A client never applies its own suggestions, even in Apply everything.
+    client.patch(f"/api/mcp-agents/{amp_id}", json={"mode": "apply_everything"})
+    mine = call(client, amp, "list_pending_changes", {})["pending_changes"]
+    own = next(p for p in mine if p["agent_id"] == amp_id)
+    assert fail(
+        client, amp, "review_pending_change", {"id": own["id"], "action": "apply"}
+    ).startswith("owner_only")
+
+    # Only the owner's browser sets a mode; the old names still work as input.
+    rest = _key(client)
+    patch = {"mode": "apply_everything"}
+    assert client.patch(f"/api/mcp-agents/{claude_id}", json=patch, headers=rest).status_code == 403
+    assert client.patch(f"/api/mcp-agents/{claude_id}", json={"mode": "suggest"}).json()[
+        "mode"
+    ] == ("ask_first")
+    assert client.patch(f"/api/mcp-agents/{claude_id}", json={"mode": "yolo"}).status_code == 422
+    assert client.patch("/api/agent/settings", json={"mode": "apply"}).json()["mode"] == (
+        "apply_everything"
     )

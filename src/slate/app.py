@@ -38,10 +38,12 @@ assistant, or apply Pending changes: those need a browser session.
 there, and REST keys are refused there.
 The MCP tools are the same 13 the sidebar assistant uses.
 
-**Agent mode.** Writes from the assistant and MCP clients follow your workspace's
-Agent mode: `suggest` stores them as Pending changes for you to apply, `apply`
-runs them at once. Moving an item to the Trash follows it too, with an Undo; deleting
-a project, area, label, comment, or calendar event always waits for you.
+**Modes.** Writes from the assistant follow your workspace's Agent mode, and each
+MCP client follows its own mode (`/api/mcp-agents`): `ask_first` stores them as
+Pending changes for you to apply, `apply_small` runs easy-to-undo ones at once, and
+`apply_everything` runs them all at once. Moving an item to the Trash is a small
+change, with an Undo; deleting a project, area, label, comment, or calendar event
+always waits for you.
 """
 
 

@@ -7,12 +7,12 @@ sending ``"due_date": null`` clears the date, leaving it out keeps it.
 from __future__ import annotations
 
 from datetime import date, datetime, time
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
-from slate.domain import ApiKeyKind, ProjectStatus, TaskStatus
+from slate.domain import AgentMode, ApiKeyKind, ProjectStatus, TaskStatus, agent_mode
 from slate.services.planning import Planning, Unavailable
 
 
@@ -117,6 +117,18 @@ class AgentConnectionOut(Model):
     revoked_at: datetime | None
 
 
+MODE_HELP = (
+    "ask_first: every change waits in Review. apply_small: easy-to-undo changes (dates, "
+    "projects, labels, priority, status, new items, moving to the Trash) apply at once; "
+    "rewrites and merges wait. apply_everything: everything applies at once. In every "
+    "mode, settings changes and deletes that cannot be undone wait for the owner, and "
+    "what applies is kept in Review with an Undo."
+)
+
+# A mode as input: the old names (suggest, apply, propose, auto, autonomous) still work.
+ModeIn = Annotated[AgentMode, BeforeValidator(agent_mode)]
+
+
 class AgentOut(Model):
     """A named identity MCP connections act as."""
 
@@ -127,10 +139,12 @@ class AgentOut(Model):
     created_at: datetime
     connections: list[AgentConnectionOut] = Field(description="Newest first, revoked included.")
     open_assigned_count: int
+    mode: AgentMode = Field(description="What this agent's MCP clients may change. " + MODE_HELP)
 
 
 class AgentPatch(Model):
-    name: str = Field(min_length=1, max_length=120)
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    mode: ModeIn | None = Field(default=None, description=MODE_HELP)
 
 
 class ConsentResult(Model):

@@ -12,6 +12,7 @@ import { useDesk } from "../stores/desk";
 import { useUI } from "../stores/ui";
 import {
   type Agenda,
+  type AgentMode,
   type AgentRun,
   type AgentSettings,
   ApiError,
@@ -834,15 +835,17 @@ export const useMcpAgents = () =>
     staleTime: 60_000,
   });
 
-export function useRenameMcpAgent() {
+/** Rename an MCP client's agent or set its mode. */
+export function usePatchMcpAgent() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, name }: { id: string; name: string }) => api.renameMcpAgent(id, name),
-    onMutate: async ({ id, name }) => {
+    mutationFn: ({ id, ...body }: { id: string; name?: string; mode?: AgentMode }) =>
+      api.patchMcpAgent(id, body),
+    onMutate: async ({ id, ...body }) => {
       await qc.cancelQueries({ queryKey: qk.mcpAgents });
       const prev = qc.getQueryData<McpAgent[]>(qk.mcpAgents);
       qc.setQueryData<McpAgent[]>(qk.mcpAgents, (old) =>
-        old?.map((a) => (a.id === id ? { ...a, name } : a)),
+        old?.map((a) => (a.id === id ? { ...a, ...body } : a)),
       );
       return { prev };
     },
