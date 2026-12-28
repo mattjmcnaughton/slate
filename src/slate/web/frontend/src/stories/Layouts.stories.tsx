@@ -104,6 +104,25 @@ export const PhoneBarAsking = phone(
   proto("A and B, conversation open", { model: "bar", agent: true }),
 );
 export const PhoneBarAskingDark = dark(PhoneBarAsking);
+// The docked bar the other way round: Ask is the main button and what Enter does, with
+// Add next to it. Compare with the three stories above, where Add is the main button.
+export const PhoneBarAskFirst = phone(
+  proto("A and B, Ask first", { model: "bar", phonePrimary: "ask" }),
+);
+export const PhoneBarAskFirstTyping = phone(
+  proto("A and B, Ask first, typing", {
+    model: "bar",
+    phonePrimary: "ask",
+    typing: "Call Sam fri 5pm #q1 p2",
+  }),
+);
+export const PhoneBarAskFirstAsking = phone(
+  proto("A and B, Ask first, conversation open", {
+    model: "bar",
+    phonePrimary: "ask",
+    agent: true,
+  }),
+);
 export const PhoneRoomsAsk = phone(proto("C. Ask tab", { model: "rooms", agent: true }));
 export const PhoneRoomsAskDark = dark(PhoneRoomsAsk);
 export const PhoneRoomsLists = phone(proto("C. Today tab", { model: "rooms" }));

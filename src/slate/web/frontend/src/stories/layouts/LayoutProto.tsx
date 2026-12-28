@@ -49,6 +49,8 @@ export interface ProtoProps {
   fresh?: boolean;
   /** Open this item's detail (its SLT number). */
   detail?: number;
+  /** Phones in beside and bar: what the docked bar's main button and Enter do. */
+  phonePrimary?: "add" | "ask";
 }
 
 /** Lists drop their own add line where the slate bar does the adding. */
@@ -112,7 +114,14 @@ function PhoneSheet({
   );
 }
 
-export function LayoutProto({ model, agent = false, typing, fresh, detail }: ProtoProps) {
+export function LayoutProto({
+  model,
+  agent = false,
+  typing,
+  fresh,
+  detail,
+  phonePrimary = "add",
+}: ProtoProps) {
   const phone = useIsPhone();
   const path = usePath();
   const go = useGo();
@@ -203,7 +212,7 @@ export function LayoutProto({ model, agent = false, typing, fresh, detail }: Pro
           <div className="flex shrink-0 flex-col items-center gap-2 border-t border-line bg-panel px-2.5 pb-2 pt-2">
             {!open && <Stub onOpen={() => setOpen(true)} />}
             <SlateBar
-              primary="add"
+              primary={phonePrimary}
               where={where}
               seed={typing}
               slim
@@ -213,7 +222,7 @@ export function LayoutProto({ model, agent = false, typing, fresh, detail }: Pro
         )}
         <Tabs ask={!oneBar} asking={asking} onGo={nav} onAsk={() => setOpen(true)} />
         {oneBar && open && (
-          <PhoneSheet where={where} primary="add" onClose={() => setOpen(false)} />
+          <PhoneSheet where={where} primary={phonePrimary} onClose={() => setOpen(false)} />
         )}
         {detailId !== null && <TaskDetail id={detailId} phone />}
         <Layers />
