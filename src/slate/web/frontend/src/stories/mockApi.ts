@@ -999,10 +999,20 @@ function agenda(start = today, end = addDays(start, 13)): Agenda {
         return s !== null && diffDays(date, t.due_date as string) % s === 0;
       })
       .map((t) => ({ task_id: t.id, date }));
+    const finishedOn = (t: Task) => {
+      if (!t.completed_at || t.status !== "done") return null;
+      const at = new Date(t.completed_at);
+      const local = new Date(at.getTime() - at.getTimezoneOffset() * 60_000);
+      return local.toISOString().slice(0, 10);
+    };
     days.push({
       date,
-      tasks: top.filter((t) => t.due_date === date && t.status !== "canceled"),
+      // As on the server: open items only; finished ones are under done.
+      tasks: top.filter((t) => t.due_date === date && !closed(t.status)),
       ghosts,
+      done: top
+        .filter((t) => finishedOn(t) === date)
+        .map((t) => ({ task: t, completed_at: t.completed_at as string, due: t.due_date })),
     });
   }
   const overdue =
@@ -1778,7 +1788,46 @@ export function tuneMockApi(opts: {
   modelKey?: "saved" | "none" | "unavailable";
   /** Other calendars connected (default) or none. */
   calendars?: boolean;
+  /** Items finished today and the past few days (default), or none. */
+  done?: boolean;
 }) {
+  if (opts.done !== false) {
+    const at = (days: number, hour: number) => {
+      const t = new Date(`${d(days)}T00:00:00`);
+      t.setHours(hour);
+      return t.toISOString();
+    };
+    const fin = (id: number, title: string, day: number, extra: Partial<Task>, hour: number) =>
+      task(id, title, { due_date: d(day), status: "done", completed_at: at(day, hour), ...extra });
+    db.tasks.push(
+      fin(
+        91,
+        "Morning pages",
+        0,
+        { due_time: "07:30:00", duration_minutes: 30, project_id: pid(2) },
+        8,
+      ),
+      fin(92, "Email the landlord about the lease", 0, { duration_minutes: 10 }, 9),
+      fin(93, "Pick up the dry cleaning", 0, {}, 10),
+      fin(94, "Run 5k", -1, { due_time: "07:00:00", duration_minutes: 45, project_id: pid(2) }, 8),
+      fin(
+        95,
+        "Draft the Q1 goals",
+        -1,
+        { due_time: "14:00:00", duration_minutes: 90, project_id: pid(3) },
+        16,
+      ),
+      fin(96, "Pay rent", -1, { duration_minutes: 5 }, 12),
+      fin(97, "Order tile grout", -2, { project_id: pid(1) }, 11),
+      fin(
+        98,
+        "Prep the offsite deck",
+        -2,
+        { due_time: "10:00:00", duration_minutes: 120, project_id: pid(3) },
+        12,
+      ),
+    );
+  }
   if (opts.calendars === false) {
     calendarAccounts = [];
     externalEvents = [];

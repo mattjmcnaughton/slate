@@ -374,10 +374,20 @@ export interface Ghost {
   date: string;
 }
 
+/** Something finished on a day: an item done for good, or one run of a repeating one. */
+export interface Finished {
+  task: Task;
+  completed_at: string;
+  /** The date that run was due; a repeating item has moved on since. */
+  due: string | null;
+}
+
 export interface AgendaDay {
   date: string;
   tasks: Task[];
   ghosts: Ghost[];
+  /** Finished this day, by the day it was finished. */
+  done: Finished[];
 }
 
 export interface Agenda {

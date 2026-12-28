@@ -9,7 +9,7 @@
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { type CalendarSync, type ExternalEvent, type Task, api } from "../lib/api";
+import { type CalendarSync, type ExternalEvent, type Finished, type Task, api } from "../lib/api";
 import {
   addDays,
   addMinutes,
@@ -38,7 +38,7 @@ import {
 import { useUI } from "../stores/ui";
 import { type EventDraft, EventSheet } from "./CalendarEvent";
 import { PanelFrame } from "./Panels";
-import { IconChevron, IconChevronLeft, IconRepeat, IconSync } from "./icons";
+import { IconCheck, IconChevron, IconChevronLeft, IconRepeat, IconSync } from "./icons";
 
 const HOUR = 52; // px per hour
 const START = 7; // first hour drawn
@@ -55,6 +55,8 @@ interface Placed {
   minutes: number;
   kind: Kind;
   guessed?: boolean;
+  /** A run finished this day, drawn faded where it was scheduled. */
+  finished?: boolean;
   lane?: number;
   lanes?: number;
 }
@@ -131,6 +133,8 @@ interface Day {
   timed: Placed[];
   anytime: Task[];
   planned: number;
+  /** Finished this day, by the day it was finished. */
+  done: Finished[];
   /** Other calendars' events with a time, and their all-day ones. */
   events: EventPlaced[];
   allDay: ExternalEvent[];
@@ -191,8 +195,21 @@ function useDays(start: string | undefined): Days {
         });
       } else anytime.push(t);
     }
+    // A finished block stays faded where it was scheduled, when that was this day.
+    for (const f of d.done) {
+      const t = f.task;
+      if (f.due !== d.date || !t.due_time || !t.duration_minutes) continue;
+      timed.push({
+        key: `${t.id}-done-${d.date}`,
+        task: t,
+        start: mins(t.recurrence?.time ?? t.due_time),
+        minutes: t.duration_minutes,
+        kind: "block",
+        finished: true,
+      });
+    }
     const planned =
-      timed.reduce((s, p) => s + (isOpen(p.task) ? p.minutes : 0), 0) +
+      timed.reduce((s, p) => s + (isOpen(p.task) && !p.finished ? p.minutes : 0), 0) +
       anytime.reduce((s, t) => s + (t.duration_minutes ?? 0), 0);
     const mine = (external?.events ?? []).filter((e) => e.date === d.date);
     const events = mine
@@ -203,7 +220,15 @@ function useDays(start: string | undefined): Days {
         start: mins(e.start as string),
         minutes: e.minutes,
       }));
-    return { date: d.date, timed, anytime, planned, events, allDay: mine.filter((e) => e.all_day) };
+    return {
+      date: d.date,
+      timed,
+      anytime,
+      planned,
+      done: d.done ?? [],
+      events,
+      allDay: mine.filter((e) => e.all_day),
+    };
   });
   return { today: data.today, days, overdue: data.overdue.filter(isOpen), errors };
 }
@@ -321,7 +346,7 @@ function plan(day: Day, items: Task[], from: number): Placed[] {
 }
 
 function Block({ p, lookups, compact }: { p: Placed; lookups: Lookups; compact?: boolean }) {
-  const done = !isOpen(p.task);
+  const done = p.finished || !isOpen(p.task);
   const pos = position(p);
   const open = () => useUI.getState().openDetail(p.task.id);
   if (p.kind === "point") {
@@ -516,6 +541,60 @@ function Gutter() {
         ),
       )}
     </div>
+  );
+}
+
+const doneWhen = (f: Finished) => {
+  const t = f.task;
+  if (f.due && t.due_time) return clock(mins(t.recurrence?.time ?? t.due_time));
+  return t.duration_minutes ? formatDuration(t.duration_minutes) : "";
+};
+
+/**
+ * What got done on the day, above Anytime. On the phone it is one line until
+ * tapped, so the day's grid stays in view; on the desk it is open.
+ */
+function DoneRow({ items }: { items: Finished[] }) {
+  const [open, setOpen] = useState(false);
+  if (!items.length) return null;
+  const total = items.reduce((s, f) => s + (f.task.duration_minutes ?? 0), 0);
+  const summary = `${items.length} ${items.length === 1 ? "item" : "items"}${
+    total > 0 ? ` · ${formatDuration(total)}` : ""
+  }`;
+  return (
+    <section className="border-b border-line bg-done/[0.06] px-4 py-1.5 desk:px-5 desk:py-2">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="flex min-h-[32px] w-full items-center gap-2 text-left text-meta desk:pointer-events-none desk:min-h-0"
+      >
+        <IconCheck size={12} className="text-done" />
+        <span className="font-semibold text-done">Done</span>
+        <span className="min-w-0 flex-1 truncate text-ink3">{summary}</span>
+        <span className="text-ink3 desk:hidden">
+          <IconChevron size={12} className={open ? "rotate-90" : ""} />
+        </span>
+      </button>
+      <div className={`${open ? "flex" : "hidden"} flex-col desk:mt-0.5 desk:flex`}>
+        {items.map((f) => (
+          <button
+            key={`${f.task.id}-${f.completed_at}`}
+            type="button"
+            onClick={() => useUI.getState().openDetail(f.task.id)}
+            className="flex min-h-[36px] items-center gap-2 text-left desk:min-h-[26px]"
+          >
+            <span className="flex h-[13px] w-[13px] shrink-0 items-center justify-center rounded-full bg-done text-panel">
+              <IconCheck size={9} />
+            </span>
+            <span className="min-w-0 flex-1 truncate text-ui text-ink3 line-through">
+              {f.task.title}
+            </span>
+            <span className="shrink-0 text-meta tabular-nums text-ink3">{doneWhen(f)}</span>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -776,6 +855,7 @@ function DayView({ planning }: { planning: boolean }) {
       )}
       <CalendarErrors errors={errors} />
       <AllDay events={day?.allDay ?? []} />
+      {!planning && <DoneRow items={day?.done ?? []} />}
       <AnytimeTray
         items={anytime.filter((t) => !placed.has(t.id))}
         overdue={late.filter((t) => !placed.has(t.id))}
@@ -826,6 +906,7 @@ function WeekView() {
               minutes: p.minutes,
               title: p.task.title,
               faint: p.kind === "ghost",
+              struck: Boolean(p.finished) || !isOpen(p.task),
               color: p.kind === "point" ? "rgb(var(--red))" : colorOf(p.task, lookups),
             })),
             ...d.events.map((p) => ({
@@ -834,6 +915,7 @@ function WeekView() {
               minutes: p.minutes,
               title: p.event.title || "(no title)",
               faint: false,
+              struck: false,
               color: p.event.color ?? "#64748b",
             })),
           ].sort((a, b) => a.start - b.start);
@@ -886,7 +968,11 @@ function WeekView() {
                   >
                     <span className="w-14 shrink-0 tabular-nums text-ink3">{clock(p.start)}</span>
                     <span className="h-2 w-2 shrink-0 rounded-sm" style={{ background: p.color }} />
-                    <span className="min-w-0 flex-1 truncate">{p.title}</span>
+                    <span
+                      className={`min-w-0 flex-1 truncate ${p.struck ? "text-ink3 line-through" : ""}`}
+                    >
+                      {p.title}
+                    </span>
                     <span className="shrink-0 tabular-nums text-ink3">
                       {p.minutes ? formatDuration(p.minutes) : "due"}
                     </span>
@@ -894,6 +980,14 @@ function WeekView() {
                 ))}
                 {d.anytime.length > 0 && (
                   <div className="pl-16 text-meta text-ink3">+ {d.anytime.length} anytime</div>
+                )}
+                {d.done.length > 0 && (
+                  <div className="flex items-center gap-1.5 pl-16 text-meta text-done">
+                    <IconCheck size={10} />
+                    <span className="min-w-0 flex-1 truncate">
+                      {d.done.length} done: {d.done.map((f) => f.task.title).join(", ")}
+                    </span>
+                  </div>
                 )}
               </div>
             </button>
@@ -924,6 +1018,25 @@ function WeekView() {
               <div className="truncate text-micro text-ink3">
                 {d.anytime.length ? `${d.anytime.length} anytime` : " "}
               </div>
+              {d.done.length > 0 && (
+                <div
+                  className="flex items-center gap-1 truncate text-micro font-medium text-done"
+                  title={d.done.map((f) => f.task.title).join(", ")}
+                >
+                  <IconCheck size={9} />
+                  {d.done.length} done
+                </div>
+              )}
+              {d.done
+                .filter((f) => !d.timed.some((p) => p.finished && p.task.id === f.task.id))
+                .map((f) => (
+                  <div
+                    key={`${f.task.id}-${f.completed_at}`}
+                    className="truncate text-micro text-ink3 line-through"
+                  >
+                    {f.task.title}
+                  </div>
+                ))}
               {d.allDay.map((e) => (
                 <div
                   key={`${e.href}-${e.date}`}

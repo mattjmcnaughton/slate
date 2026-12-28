@@ -276,6 +276,16 @@ class MemoryActivityRepository(_Repo[Activity]):
         rows = [a for a in self._all() if a.task_id == task_id]
         return sorted(rows, key=lambda a: (a.created_at, a.id))
 
+    async def list_between(
+        self, kinds: tuple[str, ...], start: datetime, end: datetime
+    ) -> list[Activity]:
+        rows = [
+            a
+            for a in self._all()
+            if a.kind in kinds and a.created_at is not None and start <= a.created_at < end
+        ]
+        return sorted(rows, key=lambda a: (a.created_at, a.id))
+
 
 class MemorySettingsRepository(_Owned):
     def _workspace(self) -> Workspace:

@@ -142,6 +142,13 @@ create, change, or delete one event, and read a calendar's change tag. CalDAV
 interface, return it from `open_provider` for a new `CalendarAccount.provider` value,
 and add its connect route and sign-in form in Settings.
 
+The calendar's Done row shows what was finished each day, by the day it was
+finished in the workspace's zone (`finished_by_day` in `services/agenda.py`, returned
+as `done` on each `/api/agenda` day). It reads `completed` and `completed_run`
+activity, so runs of repeating items and habits count; an item reopened since drops
+out. A finished block is drawn faded where it was scheduled when that was the same
+day. On the phone the row is one line until tapped.
+
 `slate.fakes.calendar` is a working fake CalDAV server with Basic auth, MKCALENDAR,
 and getctag. The
 integration tests run against it in process. To use it by hand:

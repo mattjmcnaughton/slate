@@ -374,6 +374,7 @@ class ActivityRow(Base):
     __table_args__ = (
         _ref("task_id", "tasks", "fk_activity_task", "CASCADE"),
         Index("ix_activity_task", "task_id"),
+        Index("ix_activity_workspace_created", "workspace_id", "created_at"),
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     workspace_id: Mapped[UUID] = mapped_column(Uuid)

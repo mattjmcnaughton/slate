@@ -27,6 +27,8 @@ def matches(task: Task, f: TaskFilter, projects: dict[UUID, Project]) -> bool:
             return False
     elif not f.include_closed and task.status in CLOSED_STATUSES:
         return False
+    if f.ids is not None and task.id not in f.ids:
+        return False
     if f.project_id is not None and task.project_id != f.project_id:
         return False
     if f.area_id is not None:

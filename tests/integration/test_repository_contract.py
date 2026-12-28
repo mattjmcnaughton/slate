@@ -17,6 +17,7 @@ from slate.clock import FixedClock
 from slate.db import make_engine, make_sessionmaker, run_migrations
 from slate.domain import (
     Account,
+    Activity,
     ApiKey,
     ApiKeyKind,
     Area,
@@ -882,3 +883,24 @@ async def test_calendar_accounts_belong_to_one_workspace(raw_factory):
         await uow.calendar_accounts.delete(account.id)
         await uow.commit()
         assert await uow.calendar_accounts.list() == []
+
+
+async def test_completions_by_time_and_tasks_by_id(uow_factory):
+    async with uow_factory() as uow:
+        a = await uow.tasks.add(Task(title="A"))
+        b = await uow.tasks.add(Task(title="B", status=TaskStatus.DONE))
+        await uow.tasks.add(Task(title="C"))
+        for task, kind, hours in ((a, "completed_run", 1), (b, "completed", 5), (a, "updated", 2)):
+            at = NOW + timedelta(hours=hours)
+            await uow.activity.add(Activity(task_id=task.id, kind=kind, created_at=at))
+        await uow.activity.add(
+            Activity(task_id=b.id, kind="completed", created_at=NOW + timedelta(days=2))
+        )
+        await uow.commit()
+    async with uow_factory() as uow:
+        got = await uow.activity.list_between(
+            ("completed", "completed_run"), NOW, NOW + timedelta(days=1)
+        )
+        assert [(x.task_id, x.kind) for x in got] == [(a.id, "completed_run"), (b.id, "completed")]
+        found = await uow.tasks.list(TaskFilter(ids=(a.id, b.id), include_closed=True))
+        assert sorted(t.title for t in found) == ["A", "B"]

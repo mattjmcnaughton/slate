@@ -536,6 +536,8 @@ class SqlTaskRepository(_Owned):
             q = q.where(TaskRow.due_date <= f.due_before)
         if f.due_after is not None:
             q = q.where(TaskRow.due_date >= f.due_after)
+        if f.ids is not None:
+            q = q.where(TaskRow.id.in_(f.ids))
         if f.q:
             pat = f"%{f.q.lower()}%"
             q = q.where(
@@ -593,6 +595,21 @@ class SqlActivityRepository(_Owned):
         q = (
             select(ActivityRow)
             .where(ActivityRow.workspace_id == self.ws, ActivityRow.task_id == task_id)
+            .order_by(ActivityRow.created_at, ActivityRow.id)
+        )
+        return [self._entity(r) for r in (await self.s.execute(q)).scalars()]
+
+    async def list_between(
+        self, kinds: tuple[str, ...], start: datetime, end: datetime
+    ) -> list[Activity]:
+        q = (
+            select(ActivityRow)
+            .where(
+                ActivityRow.workspace_id == self.ws,
+                ActivityRow.kind.in_(kinds),
+                ActivityRow.created_at >= start,
+                ActivityRow.created_at < end,
+            )
             .order_by(ActivityRow.created_at, ActivityRow.id)
         )
         return [self._entity(r) for r in (await self.s.execute(q)).scalars()]
