@@ -6,7 +6,9 @@ import { keyLabels } from "../lib/keys";
 import { useGo } from "../lib/nav";
 import { disablePush } from "../lib/push";
 import { syncCalendarNow, useDebounced, useLookups, useToday } from "../lib/queries";
-import { useDesk } from "../stores/desk";
+import { agentShowing, showAgent, useDesk } from "../stores/desk";
+import { composer } from "./Composer";
+import { toggleAgent } from "./Shell";
 import { useTheme } from "../stores/theme";
 import { type MenuKind, targetIds, useUI } from "../stores/ui";
 import { DueChip } from "./TaskMeta";
@@ -253,14 +255,6 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
         run: go("/review"),
       },
       {
-        id: "home",
-        group: "Go to",
-        label: "Capture and ask",
-        icon: <span className="caret" />,
-        keys: "g h",
-        run: go("/"),
-      },
-      {
         id: "settings",
         group: "Go to",
         label: "Settings",
@@ -282,12 +276,33 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
         run: go("/settings/rules"),
       },
       {
-        id: "byhand",
+        id: "agent",
         group: "Commands",
-        label: useDesk.getState().byHand ? "Show the agent" : "Hide the agent (by hand)",
+        label: agentShowing() ? "Hide Slate" : "Ask Slate",
         icon: <IconColumns size={14} />,
         keys: "mod+j",
-        run: () => useDesk.getState().setByHand(!useDesk.getState().byHand),
+        run: toggleAgent,
+      },
+      {
+        id: "new-conversation",
+        group: "Commands",
+        label: "New conversation with Slate",
+        icon: <span className="caret" />,
+        run: () => {
+          useDesk.getState().openConversation(null);
+          showAgent();
+          window.setTimeout(() => composer.focus(), 0);
+        },
+      },
+      {
+        id: "conversations",
+        group: "Commands",
+        label: "Earlier conversations with Slate",
+        icon: <span className="caret" />,
+        run: () => {
+          showAgent();
+          useDesk.getState().setAgentList(true);
+        },
       },
     );
     if (page.toggleView) {
@@ -315,8 +330,8 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
         icon: <StatusIcon status="todo" />,
         run: () => {
           useDesk.getState().setSetupHidden(false);
-          useDesk.getState().setByHand(false);
-          navigate("/");
+          useDesk.getState().openConversation(null);
+          showAgent();
         },
       },
       {

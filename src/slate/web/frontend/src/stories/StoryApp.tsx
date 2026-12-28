@@ -18,8 +18,18 @@ export interface DeskParams {
   /** none: a fresh day. demo: the seeded conversation. streaming: a reply mid-stream. */
   conversation?: "none" | "demo" | "streaming";
   composer?: ComposerSeed;
-  /** Hide the agent column: the app by hand. */
-  byHand?: boolean;
+  /** The agent column is closed, so the list has the full width. */
+  agentClosed?: boolean;
+  /** The agent fills the window, with its conversations beside it. */
+  agentFull?: boolean;
+  /** The agent shows its list of conversations. */
+  agentList?: boolean;
+  /** Phone: the agent's sheet is up over the list. */
+  agentSheet?: boolean;
+  /** A new conversation: nothing said in it, though earlier ones exist. */
+  fresh?: boolean;
+  /** Items the agent changed in the open conversation (they carry its mark). */
+  touched?: string[];
   /** Only Slate's own drafts; no background proposals or actions. */
   quiet?: boolean;
   editingRules?: boolean;
@@ -54,7 +64,7 @@ export interface SlateParams {
   scenario?: Scenario;
   /** UI store state to open, such as the palette, quick add, or a task's detail. */
   ui?: Partial<UIState>;
-  /** Workspace setup for the route: conversation, capture box, by hand, board. */
+  /** Workspace setup for the route: conversation, capture box, the agent column, board. */
   desk?: DeskParams;
 }
 
@@ -104,11 +114,18 @@ export function StoryApp({ params, children }: { params: SlateParams; children: 
       calendars: desk.calendars,
     });
     useDesk.setState({
-      byHand: Boolean(desk.byHand),
+      agentOpen: !desk.agentClosed,
+      agentFull: Boolean(desk.agentFull),
+      agentList: Boolean(desk.agentList),
+      agentSheet: Boolean(desk.agentSheet),
+      agentWidth: 420,
+      conversationId: desk.fresh ? null : undefined,
+      touched: desk.touched ?? [],
+      seen: [],
       setupHidden: !desk.setup,
       board: Boolean(desk.board),
       reviewCursor: 0,
-      live: desk.conversation === "streaming" ? [STREAMING] : null,
+      live: desk.conversation === "streaming" ? [STREAMING] : desk.fresh ? [] : null,
       composerSeed: desk.composer ?? null,
       editingRules: Boolean(desk.editingRules),
     });

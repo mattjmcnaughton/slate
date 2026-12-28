@@ -17,13 +17,24 @@ interface Props {
   hideDue?: boolean;
   /** The item's type, when it is not a plain task: marks the row with the type. */
   type?: ItemType;
-  /** Narrow places (side panels, agent replies): drop the key, labels, and counts. */
+  /** Narrow places (a phone, agent replies): drop the key, labels, and counts. */
   compact?: boolean;
+  /** An agent changed this item and you have not opened it since. */
+  agentMark?: boolean;
 }
 
 const SWIPE = 72;
 
-export function TaskRow({ task, today, lookups, hideWhere, hideDue, type, compact }: Props) {
+export function TaskRow({
+  task,
+  today,
+  lookups,
+  hideWhere,
+  hideDue,
+  type,
+  compact,
+  agentMark,
+}: Props) {
   const selected = useUI((s) => s.selectedId === task.id);
   const checked = useUI((s) => s.checkedIds.includes(task.id));
   const open = useUI((s) => s.detailId === task.id);
@@ -182,6 +193,15 @@ export function TaskRow({ task, today, lookups, hideWhere, hideDue, type, compac
             <span title={`Assigned to ${task.assignee.name}`} className="flex">
               <AssigneeAvatar assignee={task.assignee} size={18} />
             </span>
+          )}
+          {agentMark && (
+            // The agent's mark: it changed this item, and you have not opened it since.
+            <span
+              role="img"
+              aria-label="Changed by an agent"
+              title="An agent changed this. Open it to see what."
+              className="caret text-[14px]"
+            />
           )}
         </span>
       </div>

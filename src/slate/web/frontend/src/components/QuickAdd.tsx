@@ -30,48 +30,29 @@ export function tokenStyle(_kind: string, unresolved: boolean): React.CSSPropert
   };
 }
 
-interface Props {
-  variant: "inline" | "modal" | "subtask";
-  /** Overrides the page defaults (used for subtasks). */
-  defaults?: { projectId?: string | null; areaId?: string | null; parentId?: string };
-  onDone?: () => void;
-  autoFocus?: boolean;
-  placeholder?: string;
-}
-
-export function QuickAdd({ variant, defaults, onDone, autoFocus, placeholder }: Props) {
-  const [text, setText] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
-  const overlayRef = useRef<HTMLDivElement>(null);
+/**
+ * File one typed line by hand, with no model: parsed again exactly, placed by the list on
+ * screen (its project, area, day, or type), and saved. Says so in a toast unless `quiet`.
+ */
+export function useAddTyped() {
   const qc = useQueryClient();
-  const page = useUI((s) => s.page);
-  const toast = useUI((s) => s.toast);
   const quickAdd = useQuickAdd();
   const patch = usePatchTask();
   const today = useToday();
-  const parsed = useParse(text);
-  const data = text.trim() ? parsed.data : undefined;
-  const spans = buildSpans(text, data?.tokens ?? []);
-
-  // Let the global "c" key focus this line instead of opening the modal.
-  useEffect(() => {
-    if (variant !== "inline") return;
-    const focus = () => inputRef.current?.focus();
-    useUI.getState().setInlineQuickAdd(focus);
-    return () => {
-      if (useUI.getState().inlineQuickAdd === focus) useUI.getState().setInlineQuickAdd(null);
-    };
-  }, [variant]);
-
-  const syncScroll = () => {
-    if (overlayRef.current && inputRef.current) {
-      overlayRef.current.scrollLeft = inputRef.current.scrollLeft;
-    }
-  };
-
-  const submit = async () => {
-    const value = text;
-    if (!value.trim() || quickAdd.isPending) return;
+  const add = async (
+    value: string,
+    opts: {
+      defaults?: { projectId?: string | null; areaId?: string | null; parentId?: string };
+      /** Named in the toast: "Added SLT-4 to Today". */
+      where?: string;
+      quiet?: boolean;
+      onAdded?: () => void;
+      /** Not saved: the words should go back in the box. */
+      onFailed?: () => void;
+    } = {},
+  ) => {
+    const { defaults } = opts;
+    const { page, toast } = useUI.getState();
     // The debounced preview may lag the last keystroke; parse the exact text.
     let fresh: ParseResult;
     try {
@@ -81,10 +62,12 @@ export function QuickAdd({ variant, defaults, onDone, autoFocus, placeholder }: 
         staleTime: 30_000,
       });
     } catch {
+      opts.onFailed?.();
       return;
     }
     if (!fresh.title.trim()) {
       toast({ tone: "error", message: "Add a title as well as the date, project, or labels." });
+      opts.onFailed?.();
       return;
     }
     const projectId = defaults?.projectId !== undefined ? defaults.projectId : page.projectId;
@@ -107,13 +90,64 @@ export function QuickAdd({ variant, defaults, onDone, autoFocus, placeholder }: 
           if (page.kind && page.kind !== task.kind && !defaults?.parentId) {
             patch.mutate({ id: task.id, patch: { kind: page.kind } });
           }
-          if (variant !== "subtask") toast({ message: `Added ${task.key}` });
+          if (!opts.quiet) {
+            toast({ message: `Added ${task.key}${opts.where ? ` to ${opts.where}` : ""}` });
+          }
           if (fresh.unknown_project) qc.invalidateQueries({ queryKey: qk.projects });
-          setText("");
-          onDone?.();
+          opts.onAdded?.();
         },
+        onError: () => opts.onFailed?.(),
       },
     );
+  };
+  return { add, pending: quickAdd.isPending };
+}
+
+interface Props {
+  variant: "inline" | "modal" | "subtask";
+  /** Overrides the page defaults (used for subtasks). */
+  defaults?: { projectId?: string | null; areaId?: string | null; parentId?: string };
+  onDone?: () => void;
+  autoFocus?: boolean;
+  placeholder?: string;
+}
+
+export function QuickAdd({ variant, defaults, onDone, autoFocus, placeholder }: Props) {
+  const [text, setText] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const typed = useAddTyped();
+  const today = useToday();
+  const parsed = useParse(text);
+  const data = text.trim() ? parsed.data : undefined;
+  const spans = buildSpans(text, data?.tokens ?? []);
+
+  // Let the global "c" key focus this line instead of opening the modal.
+  useEffect(() => {
+    if (variant !== "inline") return;
+    const focus = () => inputRef.current?.focus();
+    useUI.getState().setInlineQuickAdd(focus);
+    return () => {
+      if (useUI.getState().inlineQuickAdd === focus) useUI.getState().setInlineQuickAdd(null);
+    };
+  }, [variant]);
+
+  const syncScroll = () => {
+    if (overlayRef.current && inputRef.current) {
+      overlayRef.current.scrollLeft = inputRef.current.scrollLeft;
+    }
+  };
+
+  const submit = async () => {
+    if (!text.trim() || typed.pending) return;
+    await typed.add(text, {
+      defaults,
+      quiet: variant === "subtask",
+      onAdded: () => {
+        setText("");
+        onDone?.();
+      },
+    });
   };
 
   const compact = variant === "subtask";

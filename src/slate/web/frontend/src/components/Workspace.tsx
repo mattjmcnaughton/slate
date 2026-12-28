@@ -1,7 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
-import { useIsPhone } from "../hooks/useMedia";
-import { api } from "../lib/api";
+import { useIsPhone, useMedia } from "../hooks/useMedia";
 import { formatLong } from "../lib/dates";
 import type { Binding } from "../lib/keys";
 import { useGo, usePath, usePrefetch } from "../lib/nav";
@@ -16,12 +15,18 @@ import {
   usePendingChanges,
   useProjects,
 } from "../lib/queries";
-import { useDesk } from "../stores/desk";
+import {
+  AGENT_WIDTH_DEFAULT,
+  AGENT_WIDTH_MIN,
+  clampAgentWidth,
+  showAgent,
+  useDesk,
+} from "../stores/desk";
 import { useTheme } from "../stores/theme";
 import { anyLayerOpen, useUI } from "../stores/ui";
 import { CalendarPanel } from "./Calendar";
 import { Composer, composer } from "./Composer";
-import { Conversation, useConversation } from "./Conversation";
+import { Conversation, ConversationList, useConversation } from "./Conversation";
 import { TypeGlyph, isBuiltin, plural, typeIcon } from "./ItemType";
 import { MenuHost } from "./Menus";
 import { ConfirmDialog, Keys, ShortcutSheet, Toasts } from "./Overlays";
@@ -47,15 +52,21 @@ import { TaskDetail } from "./TaskDetail";
 import {
   Dot,
   IconAll,
+  IconBack,
   IconCalendar,
+  IconClose,
   IconColumns,
+  IconExpand,
+  IconHistory,
   IconInbox,
   IconMoon,
   IconNote,
+  IconPlus,
   IconProjects,
   IconReview,
   IconSearch,
   IconSettings,
+  IconShrink,
   IconSun,
   IconToday,
   IconUpcoming,
@@ -101,6 +112,12 @@ export function panelOf(path: string): { title: string; node: React.ReactNode } 
   }
 }
 
+/** Whether the workspace is on a view. Today is also where "/" and unknown paths land. */
+function isAt(path: string, to: string): boolean {
+  if (path === to || path.startsWith(`${to}/`)) return true;
+  return to === "/today" && panelOf(path) === null && !path.startsWith("/settings");
+}
+
 /** Everything waiting for an answer: background proposals and drafts from Slate or MCP. */
 function useWaiting(): number {
   const all = usePendingChanges().data;
@@ -128,15 +145,12 @@ function RailItem({
   const path = usePath();
   const go = useGo();
   const prefetch = usePrefetch(to);
-  const active = to === "/" ? path === "/" : path === to || path.startsWith(`${to}/`);
+  const active = isAt(path, to);
   return (
     <button
       type="button"
       {...prefetch}
-      onClick={() => {
-        if (to === "/") useDesk.getState().setByHand(false);
-        go(to);
-      }}
+      onClick={() => go(to)}
       aria-current={active ? "page" : undefined}
       title={keys ? `${label} (${keys.toUpperCase()})` : label}
       className={`flex h-8 w-full items-center gap-2.5 rounded-md text-left text-ui ${
@@ -172,7 +186,7 @@ function useTodayCount(): number | undefined {
     : undefined;
 }
 
-function Rail() {
+function Rail({ inert }: { inert: boolean }) {
   const areas = useAreas().data ?? [];
   const projects = useProjects().data ?? [];
   const inbox = useInbox();
@@ -185,7 +199,11 @@ function Rail() {
   const custom = types.filter((t) => !isBuiltin(t));
 
   return (
-    <nav aria-label="Main" className="flex w-nav shrink-0 flex-col border-r border-line bg-bg">
+    <nav
+      aria-label="Main"
+      inert={inert}
+      className="flex w-nav shrink-0 flex-col border-r border-line bg-bg"
+    >
       <div className="flex h-bar items-center gap-2.5 pl-4 pr-2.5">
         <Mark />
         <span className="text-body font-semibold tracking-[-0.01em]">Slate</span>
@@ -202,13 +220,7 @@ function Rail() {
         </button>
       </div>
       <div className="scroll-thin flex-1 overflow-y-auto px-2 pb-3">
-        <RailItem
-          to="/"
-          icon={<span className="caret text-[13px]" />}
-          label="Capture and ask"
-          keys="g h"
-        />
-        <div className="mt-3">
+        <div>
           <RailItem to="/today" icon={<IconToday />} label="Today" count={todayCount} keys="g t" />
           <RailItem to="/upcoming" icon={<IconUpcoming />} label="Upcoming" keys="g u" />
           <RailItem to="/calendar" icon={<IconCalendar />} label="Calendar" keys="g c" />
@@ -306,8 +318,12 @@ const SUGGESTIONS = [
   "Turn this screenshot into tasks",
 ];
 
-/** A fresh day: the date, where things stand in one sentence, and a few ways to start. */
-function Welcome({ agentOn, needsKey }: { agentOn: boolean; needsKey: boolean }) {
+/** Nothing said yet: the date, where things stand in one sentence, and a few ways to start. */
+function Welcome({
+  agentOn,
+  needsKey,
+  large,
+}: { agentOn: boolean; needsKey: boolean; large?: boolean }) {
   const agenda = useAgenda().data;
   const waiting = useWaiting();
   const go = useGo();
@@ -327,9 +343,11 @@ function Welcome({ agentOn, needsKey }: { agentOn: boolean; needsKey: boolean })
   );
   return (
     <div className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="mx-auto mt-auto w-full max-w-[680px] px-5 pb-6 pt-4 desk:px-6 desk:pb-9">
-        <h1 className="headline min-h-[40px]">{agenda ? formatLong(agenda.today) : ""}</h1>
-        <p className="mt-3 min-h-[52px] max-w-[54ch] font-serif text-prose text-ink2">
+      <div className="mx-auto mt-auto w-full max-w-[680px] px-5 pb-5 pt-4">
+        <h2 className={`min-h-[28px] ${large ? "headline" : "font-serif text-heading text-ink"}`}>
+          {agenda ? formatLong(agenda.today) : ""}
+        </h2>
+        <p className="mt-2 min-h-[52px] max-w-[54ch] font-serif text-prose text-ink2">
           {agenda ? (
             <>
               {link("/today", `${todo} to do today`)}
@@ -349,7 +367,7 @@ function Welcome({ agentOn, needsKey }: { agentOn: boolean; needsKey: boolean })
         ) : needsKey ? (
           <KeyPrompt />
         ) : agentOn ? (
-          <ul className="mt-4">
+          <ul className="mt-3">
             {SUGGESTIONS.map((s) => (
               <li key={s}>
                 <button
@@ -363,8 +381,8 @@ function Welcome({ agentOn, needsKey }: { agentOn: boolean; needsKey: boolean })
             ))}
           </ul>
         ) : (
-          <p className="mt-4 text-ui text-ink3">
-            The agent is off, so what you type is filed as written.{" "}
+          <p className="mt-3 text-ui text-ink3">
+            The agent is off, so what you type is added as written.{" "}
             {link("/settings/agents", "Turn it on")}
           </p>
         )}
@@ -373,19 +391,16 @@ function Welcome({ agentOn, needsKey }: { agentOn: boolean; needsKey: boolean })
   );
 }
 
-/** The agent is on but has no key: say so once, and where to add it. Typing still files items. */
+/** The agent is on but has no key: say so once, and where to add it. Add still files items. */
 export function KeyPrompt({ docked }: { docked?: boolean }) {
   const go = useGo();
   return (
     <p
       className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-ui text-ink2 ${
-        docked ? "mb-2 px-1" : "mt-4"
+        docked ? "mb-2 px-1" : "mt-3"
       }`}
     >
-      <span>
-        <span className="caret mr-2" aria-hidden />
-        Add your AI key to talk to the agent. Until then, what you type is filed as written.
-      </span>
+      <span>Add your AI key to ask Slate. Until then, what you type is added as written.</span>
       <button
         type="button"
         onClick={() => go("/settings/agents")}
@@ -397,95 +412,352 @@ export function KeyPrompt({ docked }: { docked?: boolean }) {
   );
 }
 
-/** The agent: the conversation above, the slate docked below. The slate never moves. */
-function AgentColumn({ beside, phone }: { beside: boolean; phone: boolean }) {
-  const { exchanges, loading } = useConversation();
+/** How the agent sits: a column beside the list, over it on a narrow window, the whole
+ * window, or a phone's sheet. */
+type AgentForm = "docked" | "over" | "full" | "sheet";
+
+/** What the agent does with a change, in a word, linking to where that is set. */
+function ModeLink() {
   const settings = useAgentSettings().data;
   const needsKey = useNeedsKey();
-  const qc = useQueryClient();
-  const setByHand = useDesk((s) => s.setByHand);
-  const busy = exchanges.some((x) => x.streaming);
-  const clear = async () => {
-    useDesk.getState().setLive(() => []);
-    qc.setQueryData(["conversation"], []);
-    try {
-      await api.clearConversation();
-    } catch {
-      useUI.getState().toast({ tone: "error", message: "Could not clear the conversation" });
-    }
-  };
+  const go = useGo();
+  if (!settings) return null;
+  const [label, does] = needsKey
+    ? ["No AI key", "Add your AI key in Settings to ask Slate."]
+    : settings.enabled === false
+      ? ["Off", "The agent is off. Turn it on in Settings."]
+      : settings.mode === "apply"
+        ? ["Applies changes", "Slate applies changes at once. Deletes still wait for you."]
+        : ["Proposes changes", "Slate proposes changes and waits for you."];
   return (
-    <section aria-label="Slate" className="flex min-h-0 min-w-0 flex-1 flex-col desk:min-w-[380px]">
-      <header
-        className={`flex h-bar shrink-0 items-center justify-end gap-1 px-2.5 ${
-          exchanges.length ? "border-b border-line" : ""
-        }`}
-      >
-        {phone && (
-          <span className="mr-auto flex items-center gap-2 pl-1.5">
-            <Mark size={20} />
-            <span className="text-body font-semibold">Slate</span>
-          </span>
-        )}
-        {exchanges.length > 0 && (
-          <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={clear}>
-            New conversation
-          </button>
-        )}
-        {beside && (
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Hide the agent"
-            title="Hide the agent and work by hand (Ctrl J)"
-            onClick={() => setByHand(true)}
-          >
-            <IconColumns size={15} />
-          </button>
-        )}
+    <button
+      type="button"
+      title={does}
+      onClick={() => go("/settings/agents")}
+      className="block text-left text-micro leading-[14px] text-ink3 hover:text-ink"
+    >
+      {label}
+    </button>
+  );
+}
+
+/** The agent's bar: its name and mode, then its conversations, a new one, and its size. */
+function AgentHeader({ form, id }: { form: AgentForm; id: string | null }) {
+  const list = useDesk((s) => s.agentList);
+  const busy = useDesk((s) => (s.live ?? []).some((x) => x.streaming));
+  const desk = useDesk.getState;
+  const close = () =>
+    form === "sheet" ? useDesk.setState({ agentSheet: false }) : showAgent(false);
+  if (list && form !== "full") {
+    return (
+      <header className="flex h-bar shrink-0 items-center gap-1 border-b border-line pl-1.5 pr-2">
+        <button
+          type="button"
+          onClick={() => desk().setAgentList(false)}
+          className="flex h-11 items-center gap-1 rounded-md pl-1 pr-2 text-ui text-ink2 hover:bg-hover hover:text-ink desk:h-7"
+        >
+          <IconBack size={15} />
+          Back
+        </button>
+        <h2 className="min-w-0 flex-1 truncate pl-1 text-title font-semibold tracking-[-0.01em]">
+          Conversations
+        </h2>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={busy}
+          onClick={() => desk().openConversation(null)}
+        >
+          <IconPlus size={13} />
+          New
+        </button>
       </header>
-      {exchanges.length ? (
-        <Conversation exchanges={exchanges} />
-      ) : loading ? (
-        <div className="flex-1" />
-      ) : (
-        <Welcome agentOn={settings?.enabled !== false} needsKey={needsKey} />
-      )}
-      <div className="mx-auto w-full max-w-[680px] shrink-0 px-3 pb-3 desk:px-6 desk:pb-5">
-        {needsKey && exchanges.length > 0 && <KeyPrompt docked />}
-        <Composer autoFocus={!beside && !phone} />
+    );
+  }
+  return (
+    <header className="flex h-bar shrink-0 items-center gap-0.5 border-b border-line pl-4 pr-1.5 desk:pr-2">
+      <span className="caret mr-2 text-[15px]" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <h2 className="text-body font-semibold leading-5 tracking-[-0.01em] text-ink">Slate</h2>
+        <ModeLink />
       </div>
+      {form !== "full" && (
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Conversations"
+          title="Earlier conversations"
+          onClick={() => desk().setAgentList(true)}
+        >
+          <IconHistory size={15} />
+        </button>
+      )}
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label="New conversation"
+        title="New conversation"
+        disabled={busy || id === null}
+        onClick={() => {
+          desk().openConversation(null);
+          composer.focus();
+        }}
+      >
+        <IconPlus size={15} />
+      </button>
+      {form !== "sheet" && (
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Full screen"
+          aria-pressed={form === "full"}
+          title={form === "full" ? "Back to the side" : "Fill the window"}
+          onClick={() => desk().setAgentFull(form !== "full")}
+        >
+          {form === "full" ? <IconShrink size={15} /> : <IconExpand size={15} />}
+        </button>
+      )}
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={form === "sheet" ? "Close" : "Hide Slate"}
+        title={form === "sheet" ? "Close" : "Hide Slate (Ctrl J)"}
+        onClick={close}
+      >
+        {form === "sheet" || form === "full" ? <IconClose size={15} /> : <IconColumns size={15} />}
+      </button>
+    </header>
+  );
+}
+
+/** The column's left edge: drag it, or focus it and use the arrow keys. Double-click resets. */
+function ResizeEdge() {
+  const width = useDesk((s) => s.agentWidth);
+  const set = useDesk((s) => s.setAgentWidth);
+  const drag = useRef<{ x: number; width: number } | null>(null);
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize Slate"
+      aria-valuenow={width}
+      aria-valuemin={AGENT_WIDTH_MIN}
+      aria-valuemax={clampAgentWidth(Number.POSITIVE_INFINITY)}
+      tabIndex={0}
+      title="Drag to resize. Double-click to reset."
+      className="group absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none"
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { x: e.clientX, width };
+      }}
+      onPointerMove={(e) => {
+        // The edge is on the column's left: moving left widens it.
+        if (drag.current) set(drag.current.width + drag.current.x - e.clientX);
+      }}
+      onPointerUp={() => {
+        drag.current = null;
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+      }}
+      onDoubleClick={() => set(AGENT_WIDTH_DEFAULT)}
+      onKeyDown={(e) => {
+        const next = {
+          ArrowLeft: width + 16,
+          ArrowRight: width - 16,
+          Home: AGENT_WIDTH_MIN,
+          End: Number.POSITIVE_INFINITY,
+        }[e.key];
+        if (next === undefined) return;
+        e.preventDefault();
+        set(next);
+      }}
+    >
+      <span className="absolute inset-y-0 left-[3px] w-0.5 bg-ink/0 group-hover:bg-ink/25 group-focus-visible:bg-ink/40 group-active:bg-ink/40" />
+    </div>
+  );
+}
+
+/**
+ * The agent: Slate's conversation above its box. One column beside every list, which
+ * Ctrl J shows and hides; dragged wider or narrower; the whole window with its
+ * conversations beside it; or a sheet over the list on a phone.
+ */
+function Agent({ form }: { form: AgentForm }) {
+  const { id, exchanges, loading } = useConversation();
+  const settings = useAgentSettings().data;
+  const needsKey = useNeedsKey();
+  const width = useDesk((s) => s.agentWidth);
+  const list = useDesk((s) => s.agentList) && form !== "full";
+  // A narrower window narrows the column, so the list beside it keeps its room.
+  useEffect(() => {
+    const fit = () => useDesk.getState().setAgentWidth(useDesk.getState().agentWidth);
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
+  const talk = (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <AgentHeader form={form} id={exchanges.length ? id : null} />
+      {list ? (
+        <ConversationList current={id} />
+      ) : (
+        <>
+          {exchanges.length ? (
+            <Conversation exchanges={exchanges} />
+          ) : loading ? (
+            <div className="flex-1" />
+          ) : (
+            <Welcome
+              agentOn={settings?.enabled !== false}
+              needsKey={needsKey}
+              large={form === "full"}
+            />
+          )}
+          <div
+            className={`mx-auto w-full max-w-[680px] shrink-0 px-2.5 pb-2.5 desk:px-3 desk:pb-3 ${
+              form === "full" ? "desk:px-6 desk:pb-5" : ""
+            }`}
+          >
+            {needsKey && exchanges.length > 0 && <KeyPrompt docked />}
+            <Composer autoFocus={form === "sheet"} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+  if (form === "sheet") {
+    return (
+      <div className="absolute inset-0 z-30 flex flex-col justify-end bg-scrim">
+        <button
+          type="button"
+          aria-label="Close"
+          className="absolute inset-0 cursor-default"
+          onClick={() => useDesk.setState({ agentSheet: false })}
+        />
+        <section
+          aria-label="Slate"
+          className="anim-sheet relative flex h-[calc(100%-44px)] flex-col overflow-hidden rounded-t-2xl bg-bg shadow-pop"
+        >
+          {talk}
+        </section>
+      </div>
+    );
+  }
+  if (form === "full") {
+    return (
+      <section aria-label="Slate" className="absolute inset-0 z-30 flex bg-bg">
+        <nav
+          aria-label="Conversations"
+          className="flex w-64 shrink-0 flex-col border-r border-line wide:w-72"
+        >
+          <div className="flex h-bar shrink-0 items-center border-b border-line pl-4 pr-2">
+            <h2 className="flex-1 text-body font-semibold tracking-[-0.01em]">Conversations</h2>
+          </div>
+          <ConversationList current={id} side />
+        </nav>
+        {talk}
+      </section>
+    );
+  }
+  return (
+    <section
+      aria-label="Slate"
+      style={form === "docked" ? { width } : undefined}
+      className={`anim-pane flex shrink-0 flex-col border-l border-line bg-bg ${
+        form === "docked"
+          ? "relative"
+          : "absolute inset-y-0 right-0 z-20 w-[min(420px,calc(100%-56px))] shadow-pop"
+      }`}
+    >
+      {form === "docked" && <ResizeEdge />}
+      {talk}
     </section>
+  );
+}
+
+/** The agent column, closed: its mark stays at the edge, lit while it has something new. */
+function AgentEdge() {
+  const { exchanges } = useConversation();
+  const busy = exchanges.some((x) => x.streaming);
+  return (
+    <aside
+      aria-label="Slate"
+      className="flex w-11 shrink-0 justify-center border-l border-line bg-bg"
+    >
+      <button
+        type="button"
+        onClick={() => {
+          showAgent();
+          window.setTimeout(() => composer.focus(), 0);
+        }}
+        aria-label="Show Slate"
+        title="Ask Slate (Ctrl J)"
+        className="mt-2 flex h-8 w-8 items-center justify-center rounded-md hover:bg-hover"
+      >
+        <span className={`caret text-[15px] ${busy ? "caret-live" : ""}`} />
+      </button>
+    </aside>
+  );
+}
+
+/** Phone: the slate docked above the tabs on every list, and what the agent last did. */
+function Dock() {
+  const { exchanges } = useConversation();
+  const live = useDesk((s) => s.live);
+  const pending = usePendingChanges().data;
+  const open = () => useDesk.setState({ agentSheet: true });
+  const last = exchanges[exchanges.length - 1];
+  const waiting = (live ?? [])
+    .flatMap((x) => x.pendingIds)
+    .filter((id) => pending?.find((p) => p.id === id)?.status === "pending").length;
+  const changed = (live ?? []).flatMap((x) => x.applied.flatMap((a) => a.tasks)).length;
+  const line = !live?.length
+    ? null
+    : [
+        last?.streaming ? "Working…" : null,
+        changed ? `Changed ${changed} item${changed > 1 ? "s" : ""}` : null,
+        waiting ? `${waiting} waiting for you` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ") || "Replied";
+  return (
+    <div className="flex shrink-0 flex-col items-center gap-2 border-t border-line bg-panel px-2.5 pb-2 pt-2">
+      {line && (
+        <button
+          type="button"
+          onClick={open}
+          className="flex h-9 max-w-full items-center gap-2 rounded-full bg-raise pl-3 pr-3.5 text-ui text-ink2 shadow-pop"
+        >
+          <span
+            className={`caret text-[13px] ${last?.streaming ? "caret-live" : ""}`}
+            aria-hidden
+          />
+          <span className="truncate">{line}</span>
+          <span className="font-medium text-ink">Open</span>
+        </button>
+      )}
+      <div className="w-full">
+        <Composer variant="dock" onOpen={open} />
+      </div>
+    </div>
   );
 }
 
 /** The key hints along the bottom follow where you are; lists keep the app's own mode line. */
 function Hints({ path }: { path: string }) {
   const selected = useUI((s) => s.selectedId !== null || s.checkedIds.length > 0);
-  const byHand = useDesk((s) => s.byHand);
-  const hints: [string, string][] | null =
-    path === "/review" && !selected
-      ? [
-          ["j", "next"],
-          ["k", "previous"],
-          ["a", "apply"],
-          ["x", "dismiss"],
-        ]
-      : path === "/" && !selected && !byHand
-        ? [
-            ["c", "write"],
-            ["r", "record"],
-            ["g t", "today"],
-            ["g i", "inbox"],
-            ["g r", "review"],
-          ]
-        : null;
-  if (!hints) return <ModeLine />;
+  const agentOpen = useDesk((s) => s.agentOpen);
+  if (path !== "/review" || selected) return <ModeLine />;
+  const hints: [string, string][] = [
+    ["j", "next"],
+    ["k", "previous"],
+    ["a", "apply"],
+    ["x", "dismiss"],
+  ];
   return (
     <footer className="flex h-8 shrink-0 items-center gap-4 overflow-hidden border-t border-line bg-bg px-4 text-meta text-ink3">
-      <span className="min-w-[88px] font-medium text-ink2">
-        {path === "/review" ? "Review" : "Slate"}
-      </span>
+      <span className="min-w-[88px] font-medium text-ink2">Review</span>
       {hints.map(([keys, label]) => (
         <span key={keys} className="flex items-center gap-1.5 whitespace-nowrap">
           <Keys keys={keys} />
@@ -495,7 +767,7 @@ function Hints({ path }: { path: string }) {
       <span className="flex-1" />
       <span className="flex items-center gap-1.5 whitespace-nowrap">
         <Keys keys="mod+j" />
-        {byHand ? "show agent" : "by hand"}
+        {agentOpen ? "hide Slate" : "ask Slate"}
       </span>
       <span className="flex items-center gap-1.5 whitespace-nowrap">
         <Keys keys="mod+k" />
@@ -540,7 +812,6 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
         className="anim-sheet scroll-thin relative max-h-[80dvh] overflow-y-auto rounded-t-2xl bg-panel pb-[calc(64px+env(safe-area-inset-bottom))] pt-2"
       >
         <div className="mx-auto mb-1 h-1 w-9 rounded-full bg-line2" />
-        {item("/upcoming", <IconUpcoming size={18} />, "Upcoming")}
         {item("/calendar", <IconCalendar size={18} />, "Calendar")}
         {item("/all", <IconAll size={18} />, "All items")}
         {item("/notes", <IconNote size={18} />, "Notes")}
@@ -594,13 +865,13 @@ function TabBar() {
   const go = useGo();
   const waiting = useWaiting();
   const [more, setMore] = useState(false);
-  const tabs = [
-    { to: "/", label: "Ask", icon: <span className="caret text-[18px]" /> },
+  const tabs: { to: string; label: string; icon: React.ReactNode; count?: number }[] = [
     { to: "/today", label: "Today", icon: <IconToday size={20} /> },
+    { to: "/upcoming", label: "Upcoming", icon: <IconUpcoming size={20} /> },
     { to: "/inbox", label: "Inbox", icon: <IconInbox size={20} /> },
     { to: "/review", label: "Review", icon: <IconReview size={20} />, count: waiting },
   ];
-  const onTab = tabs.some((t) => (t.to === "/" ? path === "/" : path.startsWith(t.to)));
+  const onTab = tabs.some((t) => isAt(path, t.to));
   return (
     <>
       {more && <MoreSheet onClose={() => setMore(false)} />}
@@ -615,10 +886,9 @@ function TabBar() {
             label={t.label}
             icon={t.icon}
             count={t.count}
-            active={!more && (t.to === "/" ? path === "/" : path.startsWith(t.to))}
+            active={!more && isAt(path, t.to)}
             onClick={() => {
               setMore(false);
-              if (t.to === "/") useDesk.getState().setByHand(false);
               go(t.to);
             }}
           />
@@ -633,7 +903,7 @@ function TabBar() {
               <circle cx="15.5" cy="10" r="1.6" />
             </svg>
           }
-          active={more || (!onTab && path !== "/")}
+          active={more || !onTab}
           onClick={() => setMore(!more)}
         />
       </nav>
@@ -679,27 +949,30 @@ function TabButton({
 }
 
 /**
- * The app: the agent is home, and every list opens beside it as a side panel.
- * Ctrl J hides the agent, and the same panels become the whole app, worked by hand.
- * On a phone each view is the whole screen, with a tab bar along the bottom.
+ * The app: you land on Today, every list is the main area, and Slate, the agent, is one
+ * column beside it that Ctrl J shows and hides. On a phone each list is the whole
+ * screen, with the slate docked above the tabs and the conversation a sheet over the list.
  */
 export function Workspace() {
   const phone = useIsPhone();
+  const roomy = useMedia("(min-width: 1180px)");
   const path = usePath();
-  const go = useGo();
   const me = useMe();
   usePushResync(me.data?.id);
   const qc = useQueryClient();
-  const byHand = useDesk((s) => s.byHand);
+  const agentOpen = useDesk((s) => s.agentOpen);
+  const agentFull = useDesk((s) => s.agentFull);
+  const agentSheet = useDesk((s) => s.agentSheet);
   const detailId = useUI((s) => s.detailId);
   const { apply, dismiss } = useProposalActions();
 
-  const state = useRef({ path, go, apply, dismiss });
-  state.current = { path, go, apply, dismiss };
+  const shown = useRef(path);
+  const state = useRef({ path, apply, dismiss });
+  state.current = { path, apply, dismiss };
   useGlobalKeys(() => {
     const ui = useUI.getState();
     const desk = useDesk.getState();
-    const { path, go, apply, dismiss } = state.current;
+    const { path, apply, dismiss } = state.current;
     const free = () => !anyLayerOpen();
     const reviewing = () =>
       free() && (path === "/review" || path === "/pending") && ui.detailId === null;
@@ -713,14 +986,12 @@ export function Workspace() {
     };
     const bindings: Binding[] = [
       {
-        keys: "c",
-        when: () => free() && path === "/" && !desk.byHand,
-        run: () => composer.focus(),
-      },
-      {
         keys: "r",
-        when: () => free() && path === "/" && !desk.byHand,
-        run: () => composer.record(),
+        when: free,
+        run: () => {
+          showAgent();
+          window.setTimeout(() => composer.record(), 0);
+        },
       },
       { keys: "j", when: reviewing, run: step(1) },
       { keys: "k", when: reviewing, run: step(-1) },
@@ -736,23 +1007,23 @@ export function Workspace() {
         when: () => reviewing() && Boolean(focused()),
         run: () => dismiss(focused()),
       },
-      {
-        keys: "escape",
-        when: () =>
-          free() && ui.detailId === null && !ui.checkedIds.length && path !== "/" && !desk.byHand,
-        run: () => go("/"),
-      },
     ];
     return bindings;
   });
 
-  // An item's detail belongs to the view it was opened from.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs on each view change
+  // An item's detail belongs to the view it was opened from, and a phone's sheet to its list.
   useEffect(() => {
     useUI.getState().closeDetail();
     useUI.getState().clearChecked();
     useUI.getState().select(null);
+    if (shown.current !== path) useDesk.setState({ agentSheet: false });
+    shown.current = path;
   }, [path]);
+
+  // Opening an item the agent changed is seeing the change: its mark goes.
+  useEffect(() => {
+    if (detailId !== null) useDesk.getState().untouch(detailId);
+  }, [detailId]);
 
   // Keep the review cursor on a card that exists as cards are answered.
   const pending = usePendingChanges().data;
@@ -777,44 +1048,47 @@ export function Workspace() {
   }
 
   const settings = path.startsWith("/settings");
-  // By hand there is always a list open; Today stands in for home.
-  const panel = panelOf(path) ?? (byHand && !settings ? panelOf("/today") : null);
-  const showAgent = !settings && !(byHand && !phone) && !(phone && panel);
+  // You always land on Today: it stands in for "/" and for any path that names no view.
+  const panel = panelOf(path) ?? { title: "Today", node: <TodayPanel /> };
+  const form: AgentForm | null =
+    phone || settings || !agentOpen ? null : agentFull ? "full" : roomy ? "docked" : "over";
+  // Beside the docked agent an item opens over its list; otherwise beside it.
+  const detailInside = form === "docked";
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-bg pt-[env(safe-area-inset-top)] desk:flex-row">
-      {!phone && <Rail />}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex min-h-0 flex-1">
+    <div className="relative flex h-full flex-col overflow-hidden bg-bg pt-[env(safe-area-inset-top)] desk:flex-row">
+      {/* Full window, Slate covers the lists: they keep their place but take no focus. */}
+      {!phone && <Rail inert={form === "full"} />}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" inert={form === "full"}>
+        <div className="relative flex min-h-0 flex-1">
           {settings ? (
             <Suspense fallback={<div className="flex-1 bg-panel" />}>
               <SettingsScreen path={path} />
             </Suspense>
           ) : (
             <>
-              {showAgent && <AgentColumn beside={Boolean(panel)} phone={phone} />}
-              {panel && (
-                <section
-                  key="panel"
-                  aria-label={panel.title}
-                  className={`relative flex min-w-0 flex-col bg-panel ${
-                    showAgent
-                      ? "anim-pane w-[min(560px,48%)] shrink-0 border-l border-line"
-                      : "flex-1"
-                  }`}
-                >
-                  {panel.node}
-                  {detailId !== null && !phone && (
-                    <TaskDetail id={detailId} phone={false} backTo={panel.title} />
-                  )}
-                </section>
+              <section
+                aria-label={panel.title}
+                className="relative flex min-w-0 flex-1 flex-col bg-panel"
+              >
+                {panel.node}
+                {detailId !== null && detailInside && (
+                  <TaskDetail id={detailId} phone={false} backTo={panel.title} />
+                )}
+              </section>
+              {detailId !== null && !phone && !detailInside && (
+                <TaskDetail id={detailId} phone={false} />
               )}
-              {!panel && detailId !== null && !phone && <TaskDetail id={detailId} phone={false} />}
+              {form && form !== "full" && <Agent form={form} />}
+              {!phone && !form && <AgentEdge />}
             </>
           )}
         </div>
+        {phone && !settings && !agentSheet && <Dock />}
+        {phone && agentSheet && <Agent form="sheet" />}
         {!phone && <Hints path={path} />}
       </div>
+      {form === "full" && <Agent form="full" />}
       {phone && detailId !== null && <TaskDetail id={detailId} phone />}
       {phone && <TabBar />}
       <QuickAddModal />

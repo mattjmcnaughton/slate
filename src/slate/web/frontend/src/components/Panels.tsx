@@ -44,7 +44,6 @@ import {
   IconAssign,
   IconBack,
   IconBoard,
-  IconClose,
   IconList,
   IconPlus,
   IconRepeat,
@@ -55,8 +54,8 @@ import {
 const Board = lazy(() => import("./Board").then((m) => ({ default: m.Board })));
 
 /**
- * A side panel: a fixed bar, then a list that scrolls. Next to the agent it is a column
- * with compact rows; with the agent hidden (or on a phone) it is the whole screen.
+ * A list's frame: a fixed bar, then a list that scrolls. It is the main area, with the
+ * agent's column beside it when that is open; on a phone it is the whole screen.
  */
 export function PanelFrame({
   title,
@@ -71,12 +70,11 @@ export function PanelFrame({
   /** A panel opened from another panel: where the back button goes. */
   back?: { label: string; to: string };
   actions?: React.ReactNode;
-  /** Use the full width with the agent hidden (boards). */
+  /** Use the full width (boards). */
   wide?: boolean;
   children: React.ReactNode;
 }) {
   const go = useGo();
-  const byHand = useDesk((s) => s.byHand);
   return (
     <>
       <header className="flex h-bar shrink-0 items-center gap-2 border-b border-line pl-4 pr-1.5 desk:gap-2.5 desk:pl-5 desk:pr-2.5">
@@ -100,26 +98,17 @@ export function PanelFrame({
         )}
         <span className="flex-1" />
         {actions}
-        {!byHand && (
-          <button
-            type="button"
-            aria-label="Close panel"
-            title="Close (Esc)"
-            onClick={() => go("/")}
-            className="icon-btn hidden desk:inline-flex"
-          >
-            <IconClose size={15} />
-          </button>
-        )}
       </header>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-        <div className={byHand && !wide ? "mx-auto max-w-[920px]" : ""}>{children}</div>
+        <div className={wide ? "" : "mx-auto max-w-[920px]"}>{children}</div>
       </div>
     </>
   );
 }
 
+/** The list's own add line. A phone has the slate docked on every list instead. */
 function AddLine({ placeholder }: { placeholder?: string }) {
+  if (useIsPhone()) return null;
   return (
     <div className="px-2 pt-2 desk:px-3">
       <QuickAdd variant="inline" placeholder={placeholder} />
@@ -127,10 +116,8 @@ function AddLine({ placeholder }: { placeholder?: string }) {
   );
 }
 
-/** Beside the agent rows drop their key, labels, and counts; by hand they show everything. */
-function useCompact() {
-  return !useDesk((s) => s.byHand);
-}
+/** A phone's rows drop their key, labels, and counts; everywhere else rows show everything. */
+const useCompact = useIsPhone;
 
 const isOpen = (t: Task) => t.status !== "done" && t.status !== "canceled";
 
@@ -156,7 +143,7 @@ export function TodayPanel() {
           empty={
             <Empty
               title="All clear for today"
-              body={phone ? "Add something above." : "Press C to add something."}
+              body={phone ? "Add something below." : "Press C to add something."}
             />
           }
         />
@@ -259,7 +246,7 @@ export function InboxPanel() {
       title="Inbox"
       sub={data ? `${data.length} to file` : undefined}
       actions={
-        (compact || phone) && data && data.length > 0 ? (
+        data && data.length > 0 ? (
           <button
             type="button"
             className={phone ? "btn-ghost btn-sm mr-1.5 font-medium" : "btn btn-sm"}

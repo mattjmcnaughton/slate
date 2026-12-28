@@ -25,16 +25,16 @@ const phone = (story: Story): Story => ({
 });
 
 /** Today: blocks with a length, the 5 PM deadline as a point, and Anytime above. */
-export const Day = view("/calendar", { byHand: true });
+export const Day = view("/calendar", { agentClosed: true });
 export const DayDark = dark(Day);
 export const DayPhone = phone(view("/calendar"));
 export const DayPhoneDark = dark(DayPhone);
 /** Plan places Anytime items, longest first, into gaps between 9 and 6. No AI call. */
-export const DayPlan = view("/calendar/plan", { byHand: true });
+export const DayPlan = view("/calendar/plan", { agentClosed: true });
 export const DayPlanPhone = phone(view("/calendar/plan"));
 export const DayPlanPhoneDark = dark(DayPlanPhone);
 /** Seven days from today. Repeating items draw their later runs as dashed ghosts. */
-export const Week = view("/calendar/week", { byHand: true });
+export const Week = view("/calendar/week", { agentClosed: true });
 export const WeekDark = dark(Week);
 /** On a phone the week is a list: how full each day is, then its timed items. */
 export const WeekPhone = phone(view("/calendar/week"));
@@ -44,7 +44,7 @@ export const AgentAndCalendar = view("/calendar");
 /** Fastmail events beside Slate's items: tinted in their calendar's color. */
 export const DayWithCalendarsPhone = phone(view("/calendar"));
 /** Without other calendars connected, only Slate's own items show. */
-export const DayNoCalendars = view("/calendar", { byHand: true, calendars: false });
+export const DayNoCalendars = view("/calendar", { agentClosed: true, calendars: false });
 /** Settings → Calendars: Fastmail by app password, and where Slate's items go. */
 export const SettingsCalendars = view("/settings/calendars");
 export const SettingsCalendarsDark = dark(SettingsCalendars);
@@ -53,7 +53,7 @@ export const SettingsCalendarsPhone = phone(view("/settings/calendars"));
 /** Duration sits under Due in an item's detail; with a time it says when it ends. */
 export const ItemWithDuration = view(
   "/calendar",
-  { byHand: true },
+  { agentClosed: true },
   { ui: { detailId: tid(52), selectedId: tid(52) } },
 );
 export const ItemWithDurationPhone = phone(

@@ -22,7 +22,9 @@ export function Toasts() {
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 bottom-[calc(76px+env(safe-area-inset-bottom))] z-[60] flex flex-col items-center gap-2 px-3 desk:bottom-10 desk:items-end desk:px-5"
+      // Clear of the composer in every layout: under the header on a phone, and at the
+      // foot of the list (never over Slate's column) on a desk.
+      className="pointer-events-none fixed inset-x-0 top-[calc(56px+env(safe-area-inset-top))] z-[60] flex flex-col items-center gap-2 px-3 desk:bottom-10 desk:left-nav desk:top-auto desk:items-start desk:px-5"
     >
       {toasts.map((t) => (
         <div
@@ -112,10 +114,20 @@ const SHEET: { title: string; rows: [string, string][] }[] = [
     title: "Anywhere",
     rows: [
       ["mod+k", "Command palette"],
-      ["c", "Add a task"],
+      ["mod+j", "Ask Slate, or hide it"],
+      ["c", "Add to the list on screen"],
+      ["r", "Record a voice memo"],
       ["/", "Search"],
       ["?", "This sheet"],
       ["escape", "Close the top layer"],
+    ],
+  },
+  {
+    title: "In Slate's box",
+    rows: [
+      ["enter", "Ask Slate"],
+      ["mod+enter", "Add as typed"],
+      ["shift+enter", "New line"],
     ],
   },
   {
@@ -123,16 +135,19 @@ const SHEET: { title: string; rows: [string, string][] }[] = [
     rows: [
       ["g t", "Today"],
       ["g u", "Upcoming"],
+      ["g c", "Calendar"],
       ["g i", "Inbox"],
-      ["g a", "All tasks"],
+      ["g a", "All items"],
+      ["g n", "Notes"],
+      ["g r", "Review"],
       ["g p", "Projects"],
     ],
   },
   {
     title: "In lists",
     rows: [
-      ["j", "Next task"],
-      ["k", "Previous task"],
+      ["j", "Next item"],
+      ["k", "Previous item"],
       ["enter", "Open"],
       ["x", "Select (multi)"],
       ["e", "Complete"],
@@ -144,6 +159,15 @@ const SHEET: { title: string; rows: [string, string][] }[] = [
       ["a", "Assign"],
       ["v", "List or board"],
       ["backspace", "Delete"],
+    ],
+  },
+  {
+    title: "In Review",
+    rows: [
+      ["j", "Next change"],
+      ["k", "Previous change"],
+      ["a", "Apply"],
+      ["x", "Dismiss"],
     ],
   },
 ];

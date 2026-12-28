@@ -22,7 +22,7 @@ afterAll(async () => {
 });
 
 async function renderApp(route: string) {
-  const view = render(<StoryApp params={{ route, desk: { byHand: true } }}>{null}</StoryApp>);
+  const view = render(<StoryApp params={{ route, desk: { agentClosed: true } }}>{null}</StoryApp>);
   // Let the shell clear its first-render selection before a test sets one.
   await act(() => new Promise((r) => setTimeout(r, 200)));
   return view;

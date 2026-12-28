@@ -1,6 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { isPhone } from "../hooks/useMedia";
 import { ApiError, api } from "../lib/api";
 import { sendOnEnter } from "../lib/composerKeys";
 import { formatDue, formatTime } from "../lib/dates";
@@ -8,21 +7,23 @@ import { keyLabels } from "../lib/keys";
 import { useGo, usePath } from "../lib/nav";
 import {
   useAgentSettings,
+  useItemTypes,
   useLookups,
   useNeedsKey,
   useParse,
-  useQuickAdd,
   useToday,
 } from "../lib/queries";
 import { buildSpans } from "../lib/tokens";
-import { useDesk } from "../stores/desk";
+import { agentShowing, showAgent, useDesk } from "../stores/desk";
 import { useUI } from "../stores/ui";
 import { sendToAgent } from "./Conversation";
+import { plural } from "./ItemType";
+import { useAddTyped } from "./QuickAdd";
 import { IconClose, IconImage, IconMic, IconSend } from "./icons";
 
-/** What the shell's keys reach in the capture box: C focuses it, R starts a voice memo. */
+/** What the shell's keys reach in the agent's box: Ctrl J focuses it, R starts a voice memo. */
 export const composer = {
-  /** A capture box is on screen. On a phone a list covers it; by hand it is hidden. */
+  /** A box is on screen: in the agent column, or docked on a phone's list. */
   mounted: false,
   focus: () => {},
   record: () => {},
@@ -30,9 +31,8 @@ export const composer = {
 };
 
 /**
- * Hand the agent a request from elsewhere in the app, such as Inbox's Triage. Goes to
- * the capture box wherever it is, and to Settings when the agent cannot answer yet:
- * with the agent off, Enter would file the request itself as a task.
+ * Hand the agent a request from elsewhere in the app, such as Inbox's Triage: the agent
+ * opens with the words in its box. Goes to Settings when the agent cannot answer yet.
  */
 export function useAskAgent() {
   const go = useGo();
@@ -48,15 +48,26 @@ export function useAskAgent() {
       });
       return;
     }
-    if (composer.mounted) {
+    if (agentShowing() && composer.mounted) {
       composer.fill(text);
       return;
     }
-    // No box on screen: open the agent with the words already in it.
+    // The box that opens with the agent starts with the words in it.
     useDesk.setState({ composerSeed: { text } });
-    useDesk.getState().setByHand(false);
-    if (isPhone()) go("/");
+    showAgent();
   };
+}
+
+/** Where Add files a line: the list on screen, when it is one that holds new items. */
+export function useWhere(): string {
+  const page = useUI((s) => s.page);
+  const lookups = useLookups();
+  const types = useItemTypes().data;
+  if (page.projectId) return lookups.projects.get(page.projectId)?.name ?? "this project";
+  if (page.areaId) return lookups.areas.get(page.areaId)?.name ?? "this area";
+  const type = page.kind ? types?.find((t) => t.key === page.kind) : undefined;
+  if (type) return plural(type);
+  return page.dueToday ? "Today" : "Inbox";
 }
 
 const WAVE = [5, 9, 14, 8, 17, 11, 6, 13, 18, 10, 7, 15, 12, 6, 16, 9, 13, 7, 11, 17, 8, 14, 6, 10];
@@ -70,20 +81,22 @@ function clock(seconds: number) {
 }
 
 function screenName(path: string): string {
-  if (path === "/") return "Home";
+  if (path === "/") return "Today";
   if (path.startsWith("/projects/")) return "a project";
   if (path.startsWith("/notes/")) return "a note";
   const name = path.replace(/^\//, "").split("/")[0];
-  return name ? name[0].toUpperCase() + name.slice(1) : "Home";
+  return name ? name[0].toUpperCase() + name.slice(1) : "Today";
 }
 
-function SlateKeys({ keys }: { keys: string }) {
+function SlateKeys({ keys, dark }: { keys: string; dark?: boolean }) {
   return (
-    <span className="inline-flex gap-0.5">
+    <span className="hidden gap-0.5 desk:inline-flex">
       {keyLabels(keys).map((k) => (
         <kbd
           key={k}
-          className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded bg-chalk/10 px-1 font-sans text-micro font-medium text-chalk2"
+          className={`inline-flex h-[18px] min-w-[18px] items-center justify-center rounded px-1 font-sans text-micro font-medium ${
+            dark ? "bg-on-accent/15 text-on-accent" : "bg-chalk/10 text-chalk2"
+          }`}
         >
           {k}
         </kbd>
@@ -166,18 +179,33 @@ function useRecorder(onMemo: (audio: Blob) => void) {
 }
 
 /**
- * The slate: one box to capture or ask. It is dark in both themes and written on in chalk.
- * Words the parser understands turn marigold as you type, before anything is sent.
- * Enter asks Slate; Ctrl Enter files the line as typed, which is also what Enter does
- * while the agent is off.
+ * The slate: the agent's box, dark in both themes and written on in chalk. It always
+ * offers two actions. Ask sends the words to the agent. Add files them at once as typed,
+ * with no model, and works while a reply is streaming. Enter asks and Ctrl Enter adds;
+ * while the agent is off or has no key, Enter adds. Words the parser understands turn
+ * marigold as you type.
+ *
+ * `column` is the agent column and a phone's sheet. `dock` sits above a phone's tabs on
+ * every list: one line until there is something to send.
  */
-export function Composer({ autoFocus }: { autoFocus?: boolean }) {
+export function Composer({
+  variant = "column",
+  autoFocus,
+  onOpen,
+}: {
+  variant?: "column" | "dock";
+  autoFocus?: boolean;
+  /** dock: show the conversation. Asking does it too. */
+  onOpen?: () => void;
+}) {
   const qc = useQueryClient();
   const seed = useDesk((s) => s.composerSeed);
   const busy = useDesk((s) => (s.live ?? []).some((x) => x.streaming));
   const settings = useAgentSettings().data;
   const go = useGo();
   const path = usePath();
+  const where = useWhere();
+  const typed = useAddTyped();
   const [text, setText] = useState(seed?.text ?? "");
   // A seed is for the box that mounts with it; the next box starts empty.
   useEffect(() => {
@@ -190,17 +218,18 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const lookups = useLookups();
   const today = useToday();
-  const quickAdd = useQuickAdd();
   const parsed = useParse(text).data;
   const data = text.trim() ? parsed : undefined;
   const spans = buildSpans(text, data?.tokens ?? []);
   const needsKey = useNeedsKey();
-  // Off, or on without an AI key: Enter files what you typed, as written.
+  // Off, or on without an AI key: there is no one to ask, so Enter adds.
   const agentOn = settings?.enabled !== false && !needsKey;
+  const has = text.trim() !== "";
+  const dock = variant === "dock";
 
-  const askForKey = () =>
+  const askForKey = (what: string) =>
     useUI.getState().toast({
-      message: "Add your AI key to use voice memos.",
+      message: needsKey ? `Add your AI key to ${what}.` : `Turn the agent on to ${what}.`,
       action: { label: "Settings", run: () => go("/settings/agents") },
     });
 
@@ -213,7 +242,7 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
       input.current?.focus();
     } catch (err) {
       if (err instanceof ApiError && err.code === "model_key_required") {
-        askForKey();
+        askForKey("use voice memos");
         return;
       }
       useUI.getState().toast({
@@ -226,17 +255,20 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
     }
   });
   const recording = recorder.recording || Boolean(seed?.recording && !recorder.seconds);
+  const record = () => (needsKey ? askForKey("use voice memos") : void recorder.start());
+  // One line until there is something to send or hear.
+  const slim = dock && !has && images.length === 0 && !recording && !transcribing;
 
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(220, Math.max(52, el.scrollHeight))}px`;
+    el.style.height = `${Math.min(220, Math.max(dock ? 24 : 52, el.scrollHeight))}px`;
   });
 
   useEffect(() => {
     composer.focus = () => input.current?.focus();
-    composer.record = () => (needsKey ? askForKey() : void recorder.start());
+    composer.record = record;
     composer.fill = (value) => {
       setText(value);
       input.current?.focus();
@@ -250,39 +282,28 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
     };
   }, []);
 
-  /** Skip the model: file the line exactly as the parser read it. */
-  const addAsTyped = () => {
-    if (!text.trim()) return;
-    if (data && !data.title.trim()) {
-      useUI.getState().toast({ tone: "error", message: "Add a title as well." });
-      return;
-    }
-    const typed = text;
-    quickAdd.mutate(
-      {
-        text,
-        create_missing: Boolean(data?.unknown_project || data?.unknown_labels.length),
-      },
-      {
-        onSuccess: (task) => useUI.getState().toast({ message: `Added ${task.key}` }),
-        // Not saved: put the words back, unless something newer is being typed.
-        onError: () => setText((now) => (now.trim() ? now : typed)),
-      },
-    );
+  /** Skip the model: file the line as the parser read it, into the list on screen. */
+  const add = () => {
+    if (!has) return;
+    const value = text;
+    void typed.add(value, {
+      where,
+      // Not saved: put the words back, unless something newer is being typed.
+      onFailed: () => setText((now) => (now.trim() ? now : value)),
+    });
     setText("");
     setVoice(false);
   };
 
-  const send = () => {
-    const value = text.trim();
-    if (!value && images.length === 0) return;
+  const ask = () => {
+    if (!has && images.length === 0) return;
     if (!agentOn) {
-      addAsTyped();
+      askForKey("ask Slate");
       return;
     }
     if (busy) return;
     void sendToAgent(qc, {
-      content: value,
+      content: text.trim(),
       images: images.map((i) => i.file),
       voice,
       screen: screenName(path),
@@ -290,17 +311,14 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
     setText("");
     setImages([]);
     setVoice(false);
+    onOpen?.();
   };
+  const [enter, modEnter] = agentOn ? [ask, add] : [add, add];
 
   const addFiles = (files: FileList | File[]) => {
     if (!agentOn) {
       // Only the agent reads images; without it an attached image would go nowhere.
-      useUI.getState().toast({
-        message: needsKey
-          ? "Add your AI key to send images to the agent."
-          : "Turn the agent on to send it images.",
-        action: { label: "Settings", run: () => go("/settings/agents") },
-      });
+      askForKey("send images to the agent");
       return;
     }
     const next = [...files]
@@ -321,22 +339,29 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
         data.priority ? `P${data.priority}` : null,
       ].filter((c): c is string => Boolean(c))
     : [];
-  const modeLabel = needsKey
-    ? "No AI key"
-    : !agentOn
-      ? "Agent off"
-      : settings?.mode === "apply"
-        ? "Apply"
-        : "Propose";
-  const field = "px-4 pb-1 pt-3.5 text-title whitespace-pre-wrap break-words";
+  const field = `whitespace-pre-wrap break-words ${dock ? "text-[16px] leading-6" : "text-title"}`;
+  const tool =
+    "flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md text-chalk2 hover:bg-chalk/10 hover:text-chalk desk:h-8 desk:w-8";
+  const micButton = (
+    <button
+      type="button"
+      aria-label="Record a voice memo"
+      title="Record a voice memo (R)"
+      disabled={transcribing}
+      onClick={record}
+      className={tool}
+    >
+      <IconMic size={17} />
+    </button>
+  );
 
   return (
     <form
-      aria-label="Capture or ask"
+      aria-label="Ask Slate or add an item"
       className="rounded-2xl bg-slate shadow-float ring-1 ring-slate-line focus-within:ring-chalk2/60"
       onSubmit={(e) => {
         e.preventDefault();
-        send();
+        enter();
       }}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("Files")) e.preventDefault();
@@ -379,163 +404,175 @@ export function Composer({ autoFocus }: { autoFocus?: boolean }) {
           </span>
         </div>
       ) : (
-        <div className="relative">
-          <div aria-hidden className={`pointer-events-none absolute inset-0 text-chalk ${field}`}>
-            {spans.map((s) =>
-              s.kind ? (
-                <span
-                  key={s.start}
-                  className="text-accent"
-                  style={{ boxShadow: "inset 0 -1.5px 0 rgb(var(--accent) / 0.6)" }}
-                >
-                  {s.text}
-                </span>
-              ) : (
-                <span key={s.start}>{s.text}</span>
-              ),
-            )}
+        <div className={`flex items-center ${slim ? "py-1 pl-1 pr-1" : ""}`}>
+          {slim && (
+            <button
+              type="button"
+              aria-label="Open the conversation with Slate"
+              onClick={onOpen}
+              className="flex h-11 w-10 shrink-0 items-center justify-center"
+            >
+              <span className="caret text-[16px]" />
+            </button>
+          )}
+          <div className={`relative min-w-0 flex-1 ${slim ? "" : "px-4 pb-1 pt-3.5"}`}>
+            <div className="relative">
+              <div
+                aria-hidden
+                className={`pointer-events-none absolute inset-0 text-chalk ${field}`}
+              >
+                {spans.map((s) =>
+                  s.kind ? (
+                    <span
+                      key={s.start}
+                      className="text-accent"
+                      style={{ boxShadow: "inset 0 -1.5px 0 rgb(var(--accent) / 0.6)" }}
+                    >
+                      {s.text}
+                    </span>
+                  ) : (
+                    <span key={s.start}>{s.text}</span>
+                  ),
+                )}
+              </div>
+              <textarea
+                ref={input}
+                value={text}
+                rows={dock ? 1 : 2}
+                // biome-ignore lint/a11y/noAutofocus: the agent opens ready to type (Ctrl J)
+                autoFocus={autoFocus}
+                aria-label="Ask Slate, or add an item"
+                placeholder={
+                  agentOn ? "Ask Slate, or add a thought" : `Add to ${where}: Call Sam fri`
+                }
+                spellCheck={false}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  if (!e.target.value.trim()) setVoice(false);
+                }}
+                onPaste={(e) => {
+                  if (e.clipboardData.files.length) {
+                    e.preventDefault();
+                    addFiles(e.clipboardData.files);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  // Ctrl or Cmd Enter is the other action; otherwise the shared composer keys.
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    modEnter();
+                  } else if (e.key === "Escape") {
+                    e.currentTarget.blur();
+                  } else {
+                    sendOnEnter(e, enter);
+                  }
+                }}
+                className={`relative block w-full resize-none bg-transparent text-transparent caret-[rgb(var(--accent))] outline-none placeholder:text-chalk2 ${field}`}
+              />
+            </div>
           </div>
-          <textarea
-            ref={input}
-            value={text}
-            rows={2}
-            // biome-ignore lint/a11y/noAutofocus: the home screen opens ready to type (desktop)
-            autoFocus={autoFocus}
-            aria-label="Capture a thought or ask Slate"
-            placeholder={
-              agentOn
-                ? "Capture a thought, or ask about your day"
-                : "Capture a thought: Call Sam fri"
-            }
-            spellCheck={false}
-            onChange={(e) => {
-              setText(e.target.value);
-              if (!e.target.value.trim()) setVoice(false);
-            }}
-            onPaste={(e) => {
-              if (e.clipboardData.files.length) {
-                e.preventDefault();
-                addFiles(e.clipboardData.files);
-              }
-            }}
-            onKeyDown={(e) => {
-              // Cmd/Ctrl+Enter files the line as typed; otherwise the shared composer keys.
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                addAsTyped();
-              } else if (e.key === "Escape") {
-                e.currentTarget.blur();
-              } else {
-                sendOnEnter(e, send);
-              }
-            }}
-            className={`relative block w-full resize-none bg-transparent text-transparent caret-[rgb(var(--accent))] outline-none placeholder:text-chalk2 ${field}`}
-          />
+          {slim && micButton}
         </div>
       )}
 
-      <div className="flex h-12 items-center gap-1 pl-1.5 pr-1.5 desk:pl-2.5 desk:pr-2">
-        {recording ? (
-          <>
-            <button
-              type="button"
-              onClick={() => {
-                recorder.stop(false);
-                useDesk.setState({ composerSeed: null });
-              }}
-              className="h-10 rounded-md px-2.5 text-ui text-chalk2 hover:bg-chalk/10 hover:text-chalk desk:h-8"
-            >
-              Discard
-            </button>
-            <span className="flex-1" />
-            <button
-              type="button"
-              onClick={() => {
-                recorder.stop(true);
-                useDesk.setState({ composerSeed: null });
-              }}
-              className="flex h-10 items-center gap-2 rounded-lg bg-accent px-3 text-ui font-semibold text-on-accent desk:h-8"
-            >
-              <span className="h-2.5 w-2.5 rounded-[2px] bg-on-accent" />
-              Stop
-            </button>
-          </>
-        ) : (
-          <>
-            <label
-              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-md text-chalk2 hover:bg-chalk/10 hover:text-chalk desk:h-8 desk:w-8"
-              title="Attach an image, or paste one"
-            >
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif"
-                multiple
-                className="sr-only"
-                aria-label="Attach images"
-                onChange={(e) => {
-                  if (e.target.files) addFiles(e.target.files);
-                  e.target.value = "";
+      {!slim && (
+        <div className="flex min-h-[48px] items-center gap-1 px-1.5 py-1.5 desk:px-2">
+          {recording ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  recorder.stop(false);
+                  useDesk.setState({ composerSeed: null });
                 }}
-              />
-              <IconImage size={17} />
-            </label>
-            <button
-              type="button"
-              aria-label="Record a voice memo"
-              title="Record a voice memo (R)"
-              disabled={transcribing}
-              onClick={() => (needsKey ? askForKey() : void recorder.start())}
-              className="flex h-11 w-11 items-center justify-center rounded-md text-chalk2 hover:bg-chalk/10 hover:text-chalk desk:h-8 desk:w-8"
-            >
-              <IconMic size={17} />
-            </button>
-            <span className="ml-1 flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-              {chips.map((c) => (
-                <span
-                  key={c}
-                  className="whitespace-nowrap rounded border border-slate-line px-1.5 text-meta leading-5 text-chalk"
-                >
-                  {c}
-                </span>
-              ))}
-            </span>
-            {chips.length > 0 && agentOn && (
-              <span className="hidden items-center gap-1.5 whitespace-nowrap pr-2 text-meta text-chalk2 wide:flex">
-                <SlateKeys keys="mod+enter" /> add as typed
+                className="h-10 rounded-md px-2.5 text-ui text-chalk2 hover:bg-chalk/10 hover:text-chalk desk:h-8"
+              >
+                Discard
+              </button>
+              <span className="flex-1" />
+              <button
+                type="button"
+                onClick={() => {
+                  recorder.stop(true);
+                  useDesk.setState({ composerSeed: null });
+                }}
+                className="flex h-10 items-center gap-2 rounded-lg bg-accent px-3 text-ui font-semibold text-on-accent desk:h-8"
+              >
+                <span className="h-2.5 w-2.5 rounded-[2px] bg-on-accent" />
+                Stop
+              </button>
+            </>
+          ) : (
+            <>
+              <label className={tool} title="Attach an image, or paste one">
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  multiple
+                  className="sr-only"
+                  aria-label="Attach images"
+                  onChange={(e) => {
+                    if (e.target.files) addFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+                <IconImage size={17} />
+              </label>
+              {micButton}
+              <span className="ml-1 flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                {chips.map((c) => (
+                  <span
+                    key={c}
+                    className="whitespace-nowrap rounded border border-slate-line px-1.5 text-meta leading-5 text-chalk"
+                  >
+                    {c}
+                  </span>
+                ))}
               </span>
-            )}
-            <button
-              type="button"
-              onClick={() => go("/settings/agents")}
-              title={
-                needsKey
-                  ? "Add your AI key in Settings to talk to the agent. Until then Enter adds what you typed."
-                  : !agentOn
-                    ? "The agent is off: Enter adds what you typed. Turn it on in Settings."
-                    : settings?.mode === "apply"
-                      ? "Slate applies changes at once. Deletes still wait for you."
-                      : "Slate proposes changes and waits for you."
-              }
-              className="hidden h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-meta text-chalk2 hover:bg-chalk/10 hover:text-chalk desk:flex"
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  !agentOn ? "bg-chalk2" : settings?.mode === "apply" ? "bg-done" : "bg-accent"
+              <button
+                type="button"
+                onClick={add}
+                disabled={!has}
+                title={`Add to ${where} as typed, without asking Slate`}
+                className={`flex h-10 min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-ui font-medium disabled:border-transparent disabled:bg-chalk/10 disabled:text-chalk2 desk:h-8 ${
+                  agentOn ? "border border-slate-line text-chalk" : "bg-chalk text-slate"
                 }`}
-              />
-              {modeLabel}
-            </button>
-            <button
-              type="submit"
-              aria-label={agentOn ? "Send" : "Add"}
-              disabled={(!text.trim() && images.length === 0) || (agentOn && busy)}
-              className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent text-on-accent disabled:bg-chalk/10 disabled:text-chalk2 desk:h-8 desk:w-8"
-            >
-              <IconSend size={16} />
-            </button>
-          </>
-        )}
-      </div>
+              >
+                <span className="truncate">
+                  Add<span className="hidden min-[420px]:inline"> to {where}</span>
+                </span>
+                {has && agentOn && <SlateKeys keys="mod+enter" />}
+              </button>
+              <button
+                type="submit"
+                disabled={(!has && images.length === 0) || (agentOn && busy)}
+                title={
+                  !agentOn
+                    ? needsKey
+                      ? "Add your AI key in Settings to ask Slate"
+                      : "The agent is off. Turn it on in Settings to ask Slate"
+                    : busy
+                      ? "Slate is still answering"
+                      : "Ask Slate"
+                }
+                onClick={(e) => {
+                  // The form's Enter is Add while there is no one to ask; this button still asks.
+                  if (agentOn) return;
+                  e.preventDefault();
+                  ask();
+                }}
+                className={`flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-ui font-semibold disabled:bg-chalk/10 disabled:text-chalk2 desk:h-8 ${
+                  agentOn ? "bg-accent text-on-accent" : "bg-chalk/10 text-chalk2"
+                }`}
+              >
+                <IconSend size={15} />
+                Ask
+                {has && agentOn && !busy && <SlateKeys keys="enter" dark />}
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </form>
   );
 }

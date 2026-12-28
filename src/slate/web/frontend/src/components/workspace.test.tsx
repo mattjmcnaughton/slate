@@ -14,7 +14,7 @@ import type { Task } from "../lib/api";
 import { qk, useDeleteTasks, usePatchTask } from "../lib/queries";
 import { useUI } from "../stores/ui";
 import { StoryApp } from "../stories/StoryApp";
-import { installMockApi } from "../stories/mockApi";
+import { cid, installMockApi, pid } from "../stories/mockApi";
 
 let phone = false;
 
@@ -22,6 +22,7 @@ beforeAll(() => {
   window.matchMedia = (query: string) =>
     ({ matches: phone, media: query, addEventListener() {}, removeEventListener() {} }) as never;
   Element.prototype.scrollIntoView = () => {};
+  Element.prototype.scrollTo = () => {};
   window.scrollTo = () => {};
   installMockApi();
 });
@@ -88,22 +89,153 @@ describe("optimistic writes", () => {
   });
 });
 
+/** The conversation_id each message to the agent was sent with, in order. */
+function watchSends(): string[] {
+  const sent: string[] = [];
+  const real = window.fetch;
+  vi.spyOn(window, "fetch").mockImplementation((input, init) => {
+    if (String(input).includes("/api/agent/messages") && init?.body instanceof FormData) {
+      sent.push(String(init.body.get("conversation_id")));
+    }
+    return real(input, init);
+  });
+  return sent;
+}
+
+const slateBox = () => screen.getByRole("textbox", { name: "Ask Slate, or add an item" });
+
+describe("the agent beside the lists", () => {
+  afterEach(cleanup);
+
+  it("lands on Today with Slate beside it, and Ctrl J hides and shows the column", async () => {
+    render(<StoryApp params={{ route: "/" }}>{null}</StoryApp>);
+    const today = await screen.findByRole("region", { name: "Today" });
+    expect(await within(today).findByText("Call the dentist to reschedule")).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(
+      within(nav)
+        .getByRole("button", { name: /^Today/ })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    expect(screen.getByRole("region", { name: "Slate" })).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+    expect(screen.queryByRole("region", { name: "Slate" })).toBeNull();
+    // The list is still there, and so is a way back to the agent.
+    expect(screen.getByRole("region", { name: "Today" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show Slate" }));
+    expect(screen.getByRole("region", { name: "Slate" })).toBeTruthy();
+  });
+
+  it("Escape closes an open item and never leaves the list", async () => {
+    render(
+      <StoryApp params={{ route: "/inbox", desk: { conversation: "none" } }}>{null}</StoryApp>,
+    );
+    await screen.findByRole("region", { name: "Inbox" });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("region", { name: "Inbox" })).toBeTruthy();
+  });
+
+  it("Add saves at once while a reply is streaming; Ask waits for it", async () => {
+    render(
+      <StoryApp params={{ route: "/today", desk: { conversation: "streaming" } }}>{null}</StoryApp>,
+    );
+    await screen.findByRole("region", { name: "Today" });
+    fireEvent.change(slateBox(), { target: { value: "Buy stamps" } });
+    expect((screen.getByRole("button", { name: /^Ask/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /^Add to Today/ }));
+    await waitFor(() =>
+      expect(useUI.getState().toasts.some((t) => /^Added SLT-\d+ to Today/.test(t.message))).toBe(
+        true,
+      ),
+    );
+    expect((slateBox() as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("a message continues the conversation that resumes; New conversation starts another", async () => {
+    const sent = watchSends();
+    render(<StoryApp params={{ route: "/today" }}>{null}</StoryApp>);
+    // The demo conversation is an hour old, so it is the one that resumes.
+    expect(await screen.findByText(/Two things are overdue/)).toBeTruthy();
+    fireEvent.change(slateBox(), { target: { value: "And tomorrow?" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Ask/ }));
+    await waitFor(() => expect(sent).toEqual([cid(1)]));
+    expect(screen.getByText(/Two things are overdue/)).toBeTruthy();
+    // The reply has to end first: conversations cannot be switched while one streams.
+    await waitFor(
+      () =>
+        expect(
+          (screen.getByRole("button", { name: "New conversation" }) as HTMLButtonElement).disabled,
+        ).toBe(false),
+      { timeout: 4000 },
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    expect(screen.queryByText(/Two things are overdue/)).toBeNull();
+    fireEvent.change(slateBox(), { target: { value: "Plan Saturday" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Ask/ }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).not.toBe(cid(1));
+    expect(sent[1]).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it("applying what Slate drafted marks the changed row until you open it", async () => {
+    render(<StoryApp params={{ route: `/projects/${pid(1)}` }}>{null}</StoryApp>);
+    const list = await screen.findByRole("region", { name: "Project" });
+    const MARK = "Changed by an agent";
+    const mark = () => within(list).queryAllByRole("img", { name: MARK });
+    await within(list).findByText("Paint the walls");
+    expect(mark()).toHaveLength(0);
+
+    const card = (await screen.findByText(/^New task: Pick up tile/)).closest(
+      "article",
+    ) as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: "Apply" }));
+    const row = () =>
+      within(list).getByRole("button", { name: /^SLT-\d+ .*Pick up tile at the hardware/ });
+    await waitFor(() => expect(within(row()).getByRole("img", { name: MARK })).toBeTruthy());
+    expect(mark()).toHaveLength(1);
+
+    fireEvent.click(row());
+    await waitFor(() => expect(mark()).toHaveLength(0));
+  });
+
+  it("history lists earlier conversations, and opening one shows its messages", async () => {
+    render(<StoryApp params={{ route: "/today" }}>{null}</StoryApp>);
+    await screen.findByText(/Two things are overdue/);
+    fireEvent.click(screen.getByRole("button", { name: "Conversations" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Triage my Inbox by my rules/ }));
+    expect(await screen.findByText(/Filed 6 items by your rules/)).toBeTruthy();
+    expect(screen.queryByText(/Two things are overdue/)).toBeNull();
+  });
+});
+
 describe("phone layout", () => {
-  it("home is the agent with the slate; a tab opens a list full screen, still with the tabs", async () => {
+  afterEach(cleanup);
+
+  it("every list has the slate docked above the tabs, and asking opens the conversation over it", async () => {
     phone = true;
     try {
+      const sent = watchSends();
       render(<StoryApp params={{ route: "/" }}>{null}</StoryApp>);
       const tabs = await screen.findByRole("navigation", { name: "Main" });
-      expect(screen.getByRole("form", { name: "Capture or ask" })).toBeTruthy();
-
-      fireEvent.click(within(tabs).getByRole("button", { name: /Today/ }));
       await screen.findByRole("region", { name: "Today" });
-      // The agent column makes way for the list; the tab bar stays.
-      expect(screen.queryByRole("form", { name: "Capture or ask" })).toBeNull();
-      expect(within(tabs).getByRole("button", { name: /Today/ }).getAttribute("aria-current")).toBe(
+      // The agent is not a tab: it is the box on every list.
+      expect(within(tabs).queryByRole("button", { name: /Ask/ })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Slate" })).toBeNull();
+
+      fireEvent.click(within(tabs).getByRole("button", { name: /Inbox/ }));
+      await screen.findByRole("region", { name: "Inbox" });
+      fireEvent.change(slateBox(), { target: { value: "What is overdue?" } });
+      fireEvent.click(screen.getByRole("button", { name: /^Ask/ }));
+      const sheet = await screen.findByRole("region", { name: "Slate" });
+      expect(within(sheet).getByText("What is overdue?")).toBeTruthy();
+      await waitFor(() => expect(sent).toHaveLength(1));
+      // The list is still under the sheet, and the tabs are still there.
+      expect(screen.getByRole("region", { name: "Inbox" })).toBeTruthy();
+      expect(within(tabs).getByRole("button", { name: /Inbox/ }).getAttribute("aria-current")).toBe(
         "page",
       );
-      expect(await screen.findByText("Call the dentist to reschedule")).toBeTruthy();
     } finally {
       phone = false;
     }
@@ -114,7 +246,7 @@ describe("first run", () => {
   // Each of these leaves a whole app mounted; clear it so later tests find one of each.
   afterEach(cleanup);
 
-  it("home lists what is left to set up, and a failed capture puts the words back", async () => {
+  it("Slate's column lists what is left to set up, and a failed add puts the words back", async () => {
     render(
       <StoryApp
         params={{
@@ -133,18 +265,17 @@ describe("first run", () => {
     fireEvent.click(within(steps).getByRole("button", { name: "Hide" }));
     expect(screen.queryByRole("region", { name: /Set up Slate/ })).toBeNull();
 
-    // The server refuses the save: the capture must still be in the box to send again.
+    // The server refuses the save: the words must still be in the box to send again.
     const real = window.fetch;
     vi.spyOn(window, "fetch").mockImplementation((input, init) =>
       String(input).includes("/api/tasks/quick-add")
         ? Promise.resolve(new Response(JSON.stringify({ detail: "down" }), { status: 503 }))
         : real(input, init),
     );
-    const box = screen.getByRole("textbox", { name: "Capture a thought or ask Slate" });
-    fireEvent.change(box, { target: { value: "Call Sam fri" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.change(slateBox(), { target: { value: "Call Sam fri" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Add to Today/ }));
     await waitFor(() => expect(useUI.getState().toasts.some((t) => t.tone === "error")).toBe(true));
-    expect((box as HTMLTextAreaElement).value).toBe("Call Sam fri");
+    await waitFor(() => expect((slateBox() as HTMLTextAreaElement).value).toBe("Call Sam fri"));
   });
 
   it("an empty workspace can make its first project and area by hand", async () => {
@@ -169,19 +300,22 @@ describe("first run", () => {
 });
 
 describe("bring your own key", () => {
-  it("with the agent on but no AI key, home points to Settings and Enter files as typed", async () => {
+  afterEach(cleanup);
+
+  it("with the agent on but no AI key, Slate points to Settings and Enter adds as typed", async () => {
+    const sent = watchSends();
     render(
       <StoryApp params={{ route: "/", desk: { conversation: "none", modelKey: "none" } }}>
         {null}
       </StoryApp>,
     );
-    expect(await screen.findByText(/Add your AI key to talk to the agent/)).toBeTruthy();
-    const box = screen.getByRole("textbox", { name: "Capture a thought or ask Slate" });
-    fireEvent.change(box, { target: { value: "Buy stamps" } });
-    // Send becomes Add: nothing goes to the agent, which would answer 409 model_key_required.
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByText(/Add your AI key to ask Slate/)).toBeTruthy();
+    fireEvent.change(slateBox(), { target: { value: "Buy stamps" } });
+    // There is no one to ask, so Enter adds: nothing goes to the agent, which would answer 409.
+    fireEvent.keyDown(slateBox(), { key: "Enter" });
     await waitFor(() =>
       expect(useUI.getState().toasts.some((t) => /^Added SLT-/.test(t.message))).toBe(true),
     );
+    expect(sent).toEqual([]);
   });
 });

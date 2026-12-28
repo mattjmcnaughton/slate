@@ -18,3 +18,16 @@ export function useIsPhone(): boolean {
 }
 
 export const isPhone = () => window.matchMedia(PHONE).matches;
+
+/** Whether a media query matches, kept current as the window changes. */
+export function useMedia(query: string): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      const mq = window.matchMedia(query);
+      mq.addEventListener("change", cb);
+      return () => mq.removeEventListener("change", cb);
+    },
+    () => window.matchMedia(query).matches,
+    () => false,
+  );
+}

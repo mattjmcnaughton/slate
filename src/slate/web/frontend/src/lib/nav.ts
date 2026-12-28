@@ -4,7 +4,7 @@ import { useCallback } from "react";
 import { api } from "./api";
 import { LISTS, agendaQuery, qk, tasksQuery } from "./queries";
 
-/** Where the workspace is: "/" is the agent alone, "/today" has Today open beside it. */
+/** Where the workspace is: "/today" is Today, which "/" and unknown paths also show. */
 export function usePath(): string {
   return useRouterState({ select: (s) => s.location.pathname });
 }

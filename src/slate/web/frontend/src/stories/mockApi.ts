@@ -12,6 +12,7 @@ import type {
   Area,
   BackgroundAgent,
   CalendarAccount,
+  ConversationSummary,
   Comment,
   ExternalEvent,
   FieldChange,
@@ -43,7 +44,10 @@ interface Db {
   comments: Comment[];
   activity: Activity[];
   pending: PendingChange[];
+  /** The open conversation's messages: cid(1), an hour old, so it resumes. */
   conversation: AgentMessage[];
+  /** Conversations in the list, the open one included once it has messages. */
+  chats: (ConversationSummary & { messages: AgentMessage[] })[];
   itemTypes: ItemTypeOut[];
   agents: BackgroundAgent[];
   mcpAgents: McpAgent[];
@@ -59,6 +63,8 @@ export const pid = (n: number) => uuid(2, n);
 export const aid = (n: number) => uuid(3, n);
 export const lid = (n: number) => uuid(4, n);
 const oid = (n: number) => uuid(5, n);
+/** Conversations with the assistant: cid(1) is the one that resumes. */
+export const cid = (n: number) => uuid(11, n);
 /** Named MCP agents: mid(1) is Claude Code. */
 export const mid = (n: number) => uuid(10, n);
 /** The signed-in person's id (GET /api/me). */
@@ -822,7 +828,36 @@ function assistantData() {
       created_at: ago(0.2),
     }),
   ];
-  return { pending: [...pending, ...background], conversation, apiKeys };
+  const earlier = (n: number, hours: number, title: string, reply: string) => ({
+    id: cid(n),
+    title,
+    created_at: ago(hours + 0.2),
+    last_message_at: ago(hours),
+    message_count: 2,
+    archived: false,
+    messages: [msg(n * 10, "owner", title), msg(n * 10 + 1, "agent", reply)],
+  });
+  const chats = [
+    earlier(
+      2,
+      5,
+      "Turn this screenshot into tasks",
+      "I read four action items in the screenshot and drafted a task for each in **Q1 planning**.",
+    ),
+    earlier(
+      3,
+      26,
+      "Triage my Inbox by my rules",
+      "Filed 6 items by your rules. Two had no clear home, so I left them in the Inbox.",
+    ),
+    earlier(
+      4,
+      24 * 4,
+      "Plan the half marathon training block around the offsite week",
+      "The offsite week has three free mornings. I moved the long run to Sunday and kept the two short runs.",
+    ),
+  ];
+  return { pending: [...pending, ...background], conversation, chats, apiKeys };
 }
 
 const emptyDb = (): Db => ({
@@ -835,6 +870,7 @@ const emptyDb = (): Db => ({
   activity: [],
   pending: [],
   conversation: [],
+  chats: [],
   apiKeys: [],
   mcpAgents: [],
   itemTypes: ITEM_TYPES.slice(0, 2).map((t) => ({ ...t })),
@@ -1326,10 +1362,53 @@ function calendarRoute(
   return undefined;
 }
 
+const titleOf = (text: string) => {
+  const words = text.split(/\s+/).filter(Boolean).join(" ");
+  return words.length <= 60 ? words || "New conversation" : `${words.slice(0, 59).trimEnd()}…`;
+};
+
+/** Every conversation, the open one first when it has messages, newest first. */
+function allChats(): Db["chats"] {
+  const open = db.conversation.length
+    ? [
+        {
+          id: cid(1),
+          title: titleOf(db.conversation[0].content),
+          created_at: ago(1.1),
+          last_message_at: ago(1),
+          message_count: db.conversation.length,
+          archived: false,
+          messages: db.conversation,
+        },
+      ]
+    : [];
+  return [...open, ...db.chats].sort((a, b) => b.last_message_at.localeCompare(a.last_message_at));
+}
+
+function conversationsRoute(method: string, id: string | undefined, body: Record<string, unknown>) {
+  const summary = ({ messages: _, ...c }: Db["chats"][number]) => c;
+  if (!id) {
+    const shown = allChats().filter((c) => !c.archived);
+    const newest = shown[0];
+    const fresh = newest && Date.now() - new Date(newest.last_message_at).getTime() < 2 * 3_600_000;
+    return { conversations: shown.map(summary), resume: fresh ? newest.id : null };
+  }
+  const chat = allChats().find((c) => c.id === id);
+  if (!chat) throw new Reply(404, { detail: "Conversation not found" });
+  if (method === "PATCH") {
+    if (id === cid(1) && body.archived) db.conversation = [];
+    const stored = db.chats.find((c) => c.id === id);
+    if (stored) Object.assign(stored, body);
+    return { ...summary(chat), ...body };
+  }
+  return { id: chat.id, title: chat.title, archived: chat.archived, messages: chat.messages };
+}
+
 function route(method: string, path: string, q: URLSearchParams, body: Record<string, unknown>) {
   const parts = path.split("/").filter(Boolean).slice(1); // drop "api"
   if (parts[0] === "calendar") return calendarRoute(method, parts, q, body);
   const [head, ref, sub] = parts;
+  if (head === "agent" && ref === "conversations") return conversationsRoute(method, sub, body);
   // /api/agent/* paths are fixed names, not ids.
   const id = head === "agent" ? `/${ref}` : ref ? "/:ref" : "";
   const at = `${method} ${head}${id}${sub ? `/${sub}` : ""}`;
@@ -1490,11 +1569,6 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
       return agentSettings;
     case "PATCH agent/settings":
       return Object.assign(agentSettings, body);
-    case "GET agent/conversation":
-      return db.conversation;
-    case "DELETE agent/conversation":
-      db.conversation = [];
-      return undefined;
     case "GET pending-changes": {
       const status = q.get("status") ?? "pending";
       return db.pending.filter((p) => status === "all" || p.status === status);
@@ -1509,6 +1583,13 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
       } else if (sub === "apply" && change.task_id && change.input.ref) {
         const { ref: _r, ...fields } = change.input;
         save(findTask(change.task_id), fields as Partial<Task>);
+      } else if (sub === "apply" && change.tool === "save_tasks") {
+        // As the server does: save each drafted task and report which items changed.
+        const drafts = (change.input.tasks ?? []) as (Partial<Task> & { ref?: string })[];
+        const saved = drafts.map(({ ref: r, ...fields }) =>
+          r ? save(findTask(r), fields) : create(fields as Partial<Task> & { title: string }),
+        );
+        change.result = { tasks: saved.map((t) => ({ id: t.id, key: t.key })) };
       }
       Object.assign(change, {
         status: sub === "apply" ? "applied" : sub === "undo" ? "undone" : "dismissed",
@@ -1666,7 +1747,10 @@ export function installMockApi() {
     if (method === "POST" && url.pathname === "/api/agent/messages") {
       if (!modelKey.provider) return json(409, keyRequired().body);
       const form = init?.body instanceof FormData ? init.body : null;
-      return agentStream(String(form?.get("content") ?? ""));
+      return agentStream(
+        String(form?.get("content") ?? ""),
+        String(form?.get("conversation_id") ?? cid(1)),
+      );
     }
     // A short delay, like a fast network, so loading states flash as they do in the app.
     await new Promise((r) => setTimeout(r, 60));
@@ -1860,7 +1944,20 @@ export function tuneMockApi(opts: {
 }
 
 /** A canned agent reply as server-sent events, so the home screen streams in stories. */
-function agentStream(content: string): Response {
+function agentStream(content: string, conversationId: string): Response {
+  // A conversation exists once its first message is sent, titled from its words.
+  if (!allChats().some((c) => c.id === conversationId)) {
+    const now = new Date().toISOString();
+    db.chats.push({
+      id: conversationId,
+      title: titleOf(content),
+      created_at: now,
+      last_message_at: now,
+      message_count: 2,
+      archived: false,
+      messages: [],
+    });
+  }
   const words =
     `This is Storybook, so no model read “${content.slice(0, 40)}”. In the app the reply streams here, and you can keep editing by hand while it does.`.split(
       " ",
@@ -1877,7 +1974,13 @@ function agentStream(content: string): Response {
         await new Promise((r) => setTimeout(r, 60));
         c.enqueue(frame("delta", { text: `${words.slice(i, i + 2).join(" ")} ` }));
       }
-      c.enqueue(frame("done", { message_id: "m", pending_change_ids: [] }));
+      c.enqueue(
+        frame("done", {
+          message_id: "m",
+          pending_change_ids: [],
+          conversation_id: conversationId,
+        }),
+      );
       c.close();
     },
   });
