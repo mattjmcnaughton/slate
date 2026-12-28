@@ -39,6 +39,7 @@ import {
   IconAssign,
   IconBack,
   IconBoard,
+  IconCheck,
   IconList,
   IconPlus,
   IconRepeat,
@@ -151,12 +152,27 @@ export function TodayPanel() {
   const { data } = useAgenda();
   const compact = useCompact();
   const phone = useIsPhone();
+  const showDone = useDesk((s) => s.todayDone);
   usePageContext({ dueToday: true }, []);
-  const todayTasks = data?.days.find((d) => d.date === data.today)?.tasks ?? [];
+  const day = data?.days.find((d) => d.date === data.today);
+  const todayTasks = day?.tasks ?? [];
   const open = todayTasks.filter(isOpen);
-  const done = todayTasks.filter((t) => t.status === "done");
+  // Completed on screen and not read back yet: these show whether or not done is on.
+  const justDone = todayTasks.filter((t) => t.status === "done");
+  // Everything finished today, from the activity log, so runs of habits and repeating
+  // items count. A run's item is open again at its next date; a reopened item drops out.
+  const listed = new Set([...(data?.overdue ?? []), ...open].map((t) => t.id));
+  const finished = (day?.done ?? [])
+    .map((f) => f.task)
+    .filter((t) => !listed.has(t.id) && (t.status === "done" || (isOpen(t) && t.recurrence)));
+  const allDone = [...finished, ...justDone.filter((t) => !finished.some((f) => f.id === t.id))];
+  const runs = new Set(finished.filter(isOpen).map((t) => t.id));
   return (
-    <PanelFrame title="Today" sub={data ? formatLong(data.today) : undefined}>
+    <PanelFrame
+      title="Today"
+      sub={data ? formatLong(data.today) : undefined}
+      actions={<DoneToggle count={allDone.length} />}
+    >
       <AddLine />
       {/* A phone has no column for Slate beside the list, so the morning's plan leads Today
           until it is answered. */}
@@ -171,7 +187,13 @@ export function TodayPanel() {
           groups={[
             { key: "overdue", title: "Overdue", tasks: data.overdue, tone: "red" },
             { key: "today", title: "To do", tasks: open, hideDue: true },
-            { key: "done", title: "Done today", tasks: done, hideDue: true },
+            {
+              key: "done",
+              title: "Done today",
+              tasks: showDone ? allDone : justDone,
+              hideDue: true,
+              ran: (t) => runs.has(t.id),
+            },
           ]}
           empty={
             <Empty
@@ -184,6 +206,26 @@ export function TodayPanel() {
         <RowsSkeleton />
       )}
     </PanelFrame>
+  );
+}
+
+/** Show or hide what got done today under Today's open items. */
+function DoneToggle({ count }: { count: number }) {
+  const on = useDesk((s) => s.todayDone);
+  return (
+    <div className="seg">
+      <button
+        type="button"
+        aria-pressed={on}
+        aria-label="Show done today"
+        title={on ? "Hide what you finished today" : "Show what you finished today"}
+        onClick={() => useDesk.getState().setTodayDone(!on)}
+      >
+        <IconCheck size={14} />
+        <span className="hidden min-[420px]:inline">Done</span>
+        {count > 0 && <span className="tabular-nums text-ink3">{count}</span>}
+      </button>
+    </div>
   );
 }
 

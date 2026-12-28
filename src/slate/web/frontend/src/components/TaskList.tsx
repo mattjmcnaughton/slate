@@ -24,6 +24,8 @@ export interface Group {
   fixed?: boolean;
   /** An action at the end of each row. */
   trailing?: (task: Task) => React.ReactNode;
+  /** Rows that are a run of a repeating item finished today (see TaskRow's `ran`). */
+  ran?: (task: Task) => boolean;
 }
 
 type RowProps = React.ComponentProps<typeof TaskRow>;
@@ -120,7 +122,8 @@ export function TaskGroups({
   const marks = useAgentMarks();
   const sensors = useRankSensors();
   const rankTask = useRankTask();
-  useVisibleIds(groups.flatMap((g) => g.tasks.map((t) => t.id)));
+  // A finished run is left off the cursor: E on it would finish the item's next run.
+  useVisibleIds(groups.flatMap((g) => g.tasks.filter((t) => !g.ran?.(t)).map((t) => t.id)));
   useRankGroups(rank, groups);
   const nonEmpty = groups.filter((g) => g.tasks.length || g.extra);
   if (!nonEmpty.length && empty) return <>{empty}</>;
@@ -182,6 +185,7 @@ export function TaskGroups({
       trailing: g.trailing?.(t),
       compact,
       agentMark: marks.has(t.id),
+      ran: g.ran?.(t),
     };
   }
   if (!rank) return list;

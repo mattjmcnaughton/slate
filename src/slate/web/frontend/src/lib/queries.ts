@@ -257,7 +257,8 @@ export function findTask(qc: QueryClient, id: string): Task | undefined {
   for (const [, data] of qc.getQueriesData<Agenda>({ queryKey: ["agenda"] })) {
     const t =
       data?.overdue.find((x) => x.id === id) ??
-      data?.days.flatMap((d) => d.tasks).find((x) => x.id === id);
+      data?.days.flatMap((d) => d.tasks).find((x) => x.id === id) ??
+      data?.days.flatMap((d) => d.done.map((f) => f.task)).find((x) => x.id === id);
     if (t) return t;
   }
   return undefined;
@@ -277,7 +278,15 @@ export function updateTaskInCache(qc: QueryClient, id: string, fn: (t: Task) => 
       ? {
           ...old,
           overdue: map(old.overdue),
-          days: old.days.map((d) => ({ ...d, tasks: map(d.tasks) })),
+          days: old.days.map((d) => ({
+            ...d,
+            tasks: map(d.tasks),
+            done: d.done.flatMap((f) => {
+              if (f.task.id !== id) return [f];
+              const task = fn(f.task);
+              return task ? [{ ...f, task }] : [];
+            }),
+          })),
         }
       : old,
   );
