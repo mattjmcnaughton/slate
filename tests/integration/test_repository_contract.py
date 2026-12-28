@@ -1027,7 +1027,7 @@ async def test_completions_by_time_and_tasks_by_id(uow_factory):
 
 @pytest.mark.parametrize("backend", [b for b in BACKENDS if b != "memory"])
 async def test_conversations_migration_keeps_each_users_messages(backend, tmp_path):
-    """0020 makes each user's message list one conversation, titled from the first owner
+    """0021 makes each user's message list one conversation, titled from the first owner
     message, and downgrading puts the messages back in one list."""
     from uuid import UUID
 
@@ -1229,3 +1229,76 @@ async def test_closed_after_adds_recently_closed_tasks(uow_factory):
         recent = TaskFilter(closed_after=NOW - timedelta(days=7), sort="rank")
         assert [t.title for t in await uow.tasks.list(recent)] == ["open", "last week"]
         assert [t.title for t in await uow.tasks.list(TaskFilter(sort="rank"))] == ["open"]
+
+
+@pytest.mark.parametrize("backend", [b for b in BACKENDS if b != "memory"])
+async def test_agents_start_off_migration_keeps_what_existing_workspaces_run(backend, tmp_path):
+    """0023: an existing workspace's agents stay on unless it had switched them off, with
+    their modes kept."""
+    from alembic import command
+    from alembic.config import Config
+
+    from slate.db import MIGRATIONS_DIR
+    from slate.services import background
+
+    url = (
+        f"sqlite+aiosqlite:///{tmp_path / 'agents.db'}"
+        if backend == "sqlite"
+        else os.environ["TEST_POSTGRES_URL"]
+    )
+    engine = make_engine(url)
+
+    def migrate(conn, target: str) -> None:
+        cfg = Config()
+        cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, target)
+
+    untouched, tuned = new_id(), new_id()
+    stored = {"triage": {"enabled": False, "mode": "auto"}, "cleanup": {"mode": "autonomous"}}
+    insert_user = sa.text(
+        "INSERT INTO users (id, issuer, subject, name, created_at, last_login_at) "
+        "VALUES (:id, 'i', :subject, 'U', :now, :now)"
+    ).bindparams(sa.bindparam("id", type_=sa.Uuid()), sa.bindparam("now", type_=UTCDateTime()))
+    insert_workspace = sa.text(
+        "INSERT INTO workspaces (id, owner_id, name, timezone, next_task_number, agent_enabled, "
+        "agent_mode, agent_instructions, background_agents, created_at) "
+        "VALUES (:id, :owner, 'P', 'UTC', 1, :off, 'suggest', '', :agents, :now)"
+    ).bindparams(
+        sa.bindparam("id", type_=sa.Uuid()),
+        sa.bindparam("owner", type_=sa.Uuid()),
+        sa.bindparam("agents", type_=sa.JSON()),
+        sa.bindparam("now", type_=UTCDateTime()),
+    )
+    try:
+        if backend == "postgres":
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.drop_all)
+                await conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
+        async with engine.begin() as conn:
+            await conn.run_sync(migrate, "0022_ranks")
+            for ws, agents in ((untouched, None), (tuned, stored)):
+                owner = new_id()
+                await conn.execute(insert_user, {"id": owner, "subject": str(owner), "now": NOW})
+                await conn.execute(
+                    insert_workspace,
+                    {"id": ws, "owner": owner, "off": False, "agents": agents, "now": NOW},
+                )
+        await run_migrations(engine)
+
+        factory = SqlUnitOfWorkFactory(make_sessionmaker(engine), FixedClock(NOW))
+
+        async def running(ws) -> dict[str, tuple[bool, str]]:
+            async with factory(ws) as uow:
+                rows = background.rows(await uow.settings.get())
+            return {r["key"]: (r["enabled"], r["mode"]) for r in rows}
+
+        assert await running(untouched) == dict.fromkeys(background.AGENTS, (True, "propose"))
+        assert await running(tuned) == {
+            "duplicates": (True, "propose"),
+            "triage": (False, "auto"),
+            "categorize": (True, "propose"),
+            "cleanup": (True, "autonomous"),
+        }
+    finally:
+        await engine.dispose()
