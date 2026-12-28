@@ -124,6 +124,11 @@ def test_apply_mode_runs_writes_but_deletes_still_pend(client):
     assert call(client, key, "complete_task", {"ref": ref})["tasks"][0]["status"] == "done"
     assert call(client, key, "delete_task", {"ref": ref})["outcome"] == "pending"
     assert "Call Sam" in _tasks(client)
+    # Approved, the delete puts the item in the Trash, where the owner can still get it back.
+    pending = client.get("/api/pending-changes").json()[-1]
+    assert client.post(f"/api/pending-changes/{pending['id']}/apply", json={}).status_code == 200
+    assert "Call Sam" not in _tasks(client)
+    assert [x["title"] for x in client.get("/api/trash").json()] == ["Call Sam"]
     # An agent cannot change the mode: there is no tool, and keys get 403.
     assert (
         client.patch(

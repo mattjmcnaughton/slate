@@ -22,10 +22,12 @@ if TYPE_CHECKING:
 
 
 def matches(task: Task, f: TaskFilter, projects: dict[UUID, Project]) -> bool:
+    if (task.deleted_at is not None) != f.trashed:
+        return False
     if f.statuses:
         if task.status not in f.statuses:
             return False
-    elif not f.include_closed and task.status in CLOSED_STATUSES:
+    elif not f.include_closed and not f.trashed and task.status in CLOSED_STATUSES:
         return False
     if f.ids is not None and task.id not in f.ids:
         return False

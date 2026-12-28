@@ -113,6 +113,9 @@ class AgentRepository(Protocol):
 
 
 class TaskRepository(EntityRepository["Task"], Protocol):
+    """``get``, ``get_by_number``, and ``update`` see only tasks outside the Trash;
+    ``list`` reaches the Trash with ``TaskFilter(trashed=True)``."""
+
     async def list(self, f: TaskFilter) -> builtins.list[Task]: ...
 
     async def get_by_number(self, number: int) -> Task | None:
@@ -123,8 +126,17 @@ class TaskRepository(EntityRepository["Task"], Protocol):
         """Insert, assigning the workspace's next task number."""
         ...
 
+    async def trash(self, id: UUID) -> None:
+        """Move the task and its subtasks to the Trash, stamped with the same instant."""
+        ...
+
+    async def restore(self, id: UUID) -> Task:
+        """Take a task out of the Trash, with the subtasks that went in with it."""
+        ...
+
     async def delete(self, id: UUID) -> None:
-        """Delete the task, its subtasks, comments, and activity."""
+        """Delete the task for good, in the Trash or not, with its subtasks, comments,
+        and activity."""
         ...
 
 
@@ -134,6 +146,10 @@ class CommentRepository(EntityRepository["Comment"], Protocol):
         ...
 
     async def count_by_task(self, task_ids: list[UUID]) -> dict[UUID, int]: ...
+
+    async def list_all(self) -> list[Comment]:
+        """Every comment in the workspace, oldest first."""
+        ...
 
 
 class CalendarAccountRepository(Protocol):
@@ -159,6 +175,10 @@ class ActivityRepository(Protocol):
         self, kinds: tuple[str, ...], start: datetime, end: datetime
     ) -> list[Activity]:
         """Entries of these kinds made in [start, end), across the workspace, oldest first."""
+        ...
+
+    async def list_all(self) -> list[Activity]:
+        """Every entry in the workspace, oldest first."""
         ...
 
 

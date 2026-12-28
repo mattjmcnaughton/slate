@@ -337,6 +337,8 @@ class TaskRow(OwnedMixin, Base):
     assignee_agent_id: Mapped[UUID | None] = mapped_column(Uuid)
     position: Mapped[int] = mapped_column(Integer, default=0)
     source_note_id: Mapped[UUID | None] = mapped_column(Uuid)
+    # In the Trash since then; every read leaves these rows out unless it asks for them.
+    deleted_at: Mapped[datetime | None] = mapped_column(TS)
     created_at: Mapped[datetime] = mapped_column(TS)
     updated_at: Mapped[datetime] = mapped_column(TS)
 

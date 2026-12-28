@@ -30,6 +30,8 @@ import {
   useRenameMcpAgent,
   useRunAgent,
   useSettings,
+  useTrash,
+  useTrashMutations,
 } from "../lib/queries";
 import { useDesk } from "../stores/desk";
 import { useTheme } from "../stores/theme";
@@ -58,6 +60,7 @@ const TABS = [
   { to: "/settings/agents", label: "Agents" },
   { to: "/settings/calendars", label: "Calendars" },
   { to: "/settings/general", label: "General" },
+  { to: "/settings/data", label: "Data" },
 ];
 
 function Switch({
@@ -941,10 +944,21 @@ function zones(current: string | undefined): string[] {
 function Row({
   label,
   hint,
+  top,
   children,
-}: { label: string; hint?: string; children: React.ReactNode }) {
+}: {
+  label: string;
+  hint?: string;
+  /** Keep the label at the top: the content is a list that can grow long. */
+  top?: boolean;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="flex flex-col gap-2 border-b border-line py-4 desk:flex-row desk:items-center desk:gap-6">
+    <div
+      className={`flex flex-col gap-2 border-b border-line py-4 desk:flex-row desk:gap-6 ${
+        top ? "desk:items-start" : "desk:items-center"
+      }`}
+    >
       <div className="desk:w-60">
         <div className="text-ui font-semibold">{label}</div>
         {hint && <div className="mt-0.5 text-meta text-ink3">{hint}</div>}
@@ -1218,7 +1232,89 @@ function AddCalDav({
   );
 }
 
-/** Settings takes the whole workspace: Types, How I work, Agents, Calendars, and General. */
+/** How long the server keeps a deleted item. */
+const TRASH_DAYS = 30;
+
+function daysLeft(deletedAt: string): string {
+  const gone = new Date(deletedAt).getTime() + TRASH_DAYS * 86_400_000;
+  const days = Math.ceil((gone - Date.now()) / 86_400_000);
+  return days <= 1 ? "last day" : `${days} days left`;
+}
+
+/** Deleted items: put one back where it was, or delete it for good now. */
+function Trash() {
+  const { data } = useTrash();
+  const { restore, deleteForever } = useTrashMutations();
+  if (!data) return <div className="skel h-10 w-full" />;
+  if (data.length === 0) return <p className="text-ui text-ink3">Nothing in the Trash.</p>;
+  return (
+    <ul className="divide-y divide-line rounded-md border border-line">
+      {data.map((t) => (
+        <li key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-ui">
+          <span className="min-w-0 flex-1 basis-48">
+            <span className="block truncate">{t.title}</span>
+            <span className="block text-meta text-ink3">
+              {t.key}
+              {t.deleted_at &&
+                ` · deleted ${formatRelative(t.deleted_at)} · ${daysLeft(t.deleted_at)}`}
+            </span>
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={restore.isPending}
+            onClick={() => restore.mutate(t.id)}
+          >
+            Restore
+          </button>
+          <button
+            type="button"
+            className="text-meta text-ink3 hover:text-red"
+            onClick={() =>
+              useUI.getState().setConfirm({
+                title: `Delete ${t.key} for good?`,
+                body: "It cannot be restored after this, and its subtasks, comments, and history go with it.",
+                confirmLabel: "Delete forever",
+                onConfirm: () => deleteForever.mutate(t.id),
+              })
+            }
+          >
+            Delete forever
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function DataTab() {
+  return (
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-panel">
+      <div className="mx-auto max-w-[760px] px-5 pb-16 pt-6 desk:px-8 desk:pt-7">
+        <h2 className="text-heading font-semibold tracking-[-0.01em]">Data</h2>
+        <div className="mt-3">
+          <Row
+            label="Export"
+            hint="Everything you wrote, as one JSON file: items, notes, projects, comments, history, and How I work. Keys and passwords are left out."
+          >
+            <a href="/api/export" download className="btn inline-flex items-center">
+              Download export
+            </a>
+          </Row>
+          <Row
+            top
+            label="Trash"
+            hint={`Deleted items wait here for ${TRASH_DAYS} days, then they are gone for good.`}
+          >
+            <Trash />
+          </Row>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Settings takes the whole workspace: Types, How I work, Agents, Calendars, General, and Data. */
 export default function SettingsScreen({ path }: { path: string }) {
   const go = useGo();
   const [, , tab = "types", id] = path.split("/");
@@ -1237,6 +1333,8 @@ export default function SettingsScreen({ path }: { path: string }) {
             <button
               key={t.to}
               type="button"
+              // On a phone the tabs scroll sideways: keep the open one in view.
+              ref={current === t.to ? (el) => el?.scrollIntoView({ inline: "nearest" }) : undefined}
               aria-current={current === t.to ? "page" : undefined}
               onClick={() => go(t.to)}
               className={`h-10 shrink-0 whitespace-nowrap rounded-md px-2.5 text-ui desk:h-8 ${
@@ -1258,6 +1356,8 @@ export default function SettingsScreen({ path }: { path: string }) {
         <AgentsTab />
       ) : tab === "calendars" ? (
         <CalendarsTab />
+      ) : tab === "data" ? (
+        <DataTab />
       ) : (
         <GeneralTab />
       )}

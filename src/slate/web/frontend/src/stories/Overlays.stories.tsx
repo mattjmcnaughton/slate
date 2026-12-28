@@ -44,7 +44,7 @@ export const ConfirmDelete = overlay({
   ui: {
     confirm: {
       title: "Delete SLT-1?",
-      body: "“Call the dentist to reschedule” and its comments and activity will be removed. This cannot be undone.",
+      body: "“Call the dentist to reschedule” moves to the Trash with its comments and activity, and stays there for 30 days.",
       confirmLabel: "Delete",
       onConfirm: () => {},
     },

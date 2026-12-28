@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
@@ -71,6 +72,7 @@ from slate.repositories.base import NotFoundError
 from slate.services import agents as agent_service
 from slate.services.accounts import issue_key, rename_key, revoke_key
 from slate.services.agenda import build_agenda, finished_by_day, project_progress
+from slate.services.export import export_workspace
 from slate.services.tasks import TaskService, ValidationError
 
 ERRORS: dict[int | str, dict] = {
@@ -146,9 +148,12 @@ async def present_tasks(
                 "tasks_from_note": [_link(c) for c in children if c.source_note_id == t.id],
                 "streak": StreakOut(current=streak[0], best=streak[1]) if streak else None,
             }
+        fields = {k: v for k, v in asdict(t).items() if k != "recurrence"}
+        if t.source_note_id not in by_id:
+            fields["source_note_id"] = None  # the note is in the Trash; restoring it relinks
         out.append(
             TaskOut(
-                **{k: v for k, v in asdict(t).items() if k not in ("recurrence",)},
+                **fields,
                 **extra,
                 key=task_key(t.number or 0),
                 parent_key=task_key(numbers[t.parent_id])
@@ -723,8 +728,59 @@ async def patch_task(ref: str, body: TaskPatch, svc: ServiceDep) -> TaskOut:
     responses={404: {"description": "Not found in your workspace"}},
 )
 async def delete_task(ref: str, svc: ServiceDep) -> Response:
+    """Moves the task and its subtasks to the Trash, where they stay for 30 days."""
     await _not_found(svc.delete, ref)
     return Response(status_code=204)
+
+
+@router.get("/trash", response_model=list[TaskOut], tags=["trash"])
+async def list_trash(svc: ServiceDep) -> list[TaskOut]:
+    """Deleted tasks, newest first. Each is deleted for good 30 days after ``deleted_at``.
+    Subtasks deleted with their parent are restored with it and not listed."""
+    return await present_tasks(svc, await svc.trash())
+
+
+@router.post(
+    "/trash/{ref}/restore",
+    response_model=TaskOut,
+    tags=["trash"],
+    responses={
+        404: {"description": "Not in your Trash"},
+        422: {"description": "A subtask whose parent is still in the Trash"},
+    },
+)
+async def restore_task(ref: str, svc: ServiceDep) -> TaskOut:
+    """Puts a task back where it was, with the subtasks deleted along with it."""
+    return await present_task(svc, await _not_found(svc.restore, ref))
+
+
+@router.delete(
+    "/trash/{ref}",
+    status_code=204,
+    tags=["trash"],
+    responses={404: {"description": "Not in your Trash"}},
+)
+async def delete_forever(ref: str, svc: ServiceDep) -> Response:
+    """Deletes a task in the Trash for good, with its subtasks, comments, and history."""
+    await _not_found(svc.delete_forever, ref)
+    return Response(status_code=204)
+
+
+@router.get("/export", tags=["account"])
+async def export(svc: ServiceDep) -> Response:
+    """Everything you wrote, as one JSON file: areas, projects, labels, item types, tasks
+    (open, closed, and in the Trash), comments, history, named agents, and settings with
+    How I work. Keys, calendar passwords, and the assistant conversation are left out."""
+    data = await export_workspace(svc.uow, svc.clock)
+    day = (await svc.today()).isoformat()
+    return Response(
+        json.dumps(data, indent=1, ensure_ascii=False),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="slate-export-{day}.json"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.post(

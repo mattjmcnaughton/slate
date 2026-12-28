@@ -38,6 +38,8 @@ interface Db {
   projects: Project[];
   labels: Label[];
   tasks: Task[];
+  /** Deleted items, newest first, each with deleted_at. */
+  trash: Task[];
   comments: Comment[];
   activity: Activity[];
   pending: PendingChange[];
@@ -516,6 +518,11 @@ function demo(): Db {
       }),
     ],
     tasks,
+    trash: [
+      task(61, "Replace cabinet handles", { project_id: pid(1), deleted_at: ago(2) }),
+      task(62, "Ideas for the garden path", { kind: "note", deleted_at: ago(24 * 6) }),
+      task(63, "Renew the parking permit", { deleted_at: ago(24 * 29 + 3) }),
+    ],
     comments,
     activity,
     ...assistantData(),
@@ -823,6 +830,7 @@ const emptyDb = (): Db => ({
   projects: [],
   labels: [],
   tasks: [],
+  trash: [],
   comments: [],
   activity: [],
   pending: [],
@@ -1428,9 +1436,22 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
     case "DELETE tasks/:ref": {
       const gone = findTask(ref);
       db.tasks = db.tasks.filter((t) => t !== gone);
-      for (const t of db.tasks) if (t.source_note_id === gone.id) t.source_note_id = null;
+      db.trash.unshift({ ...gone, deleted_at: new Date().toISOString() });
       return undefined;
     }
+    case "GET trash":
+      return db.trash;
+    case "POST trash/:ref/restore": {
+      const back = db.trash.find((t) => t.id === ref || t.key === ref);
+      if (!back) throw new Reply(404, { detail: "Task not found" });
+      db.trash = db.trash.filter((t) => t !== back);
+      back.deleted_at = null;
+      db.tasks.push(back);
+      return back;
+    }
+    case "DELETE trash/:ref":
+      db.trash = db.trash.filter((t) => t.id !== ref);
+      return undefined;
     case "POST tasks/:ref/complete": {
       const t = findTask(ref);
       const s = t.recurrence ? (step(t.recurrence) ?? 30) : null;

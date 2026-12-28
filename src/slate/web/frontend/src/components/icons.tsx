@@ -229,6 +229,10 @@ export const IconTag = (p: IconProps) => (
 export const IconTrash = (p: IconProps) => (
   <Icon {...p} d="M3 4.5h10M6.5 4.5V3h3v1.5M4.3 4.5l.6 8.5h6.2l.6-8.5" />
 );
+/** Download: export. */
+export const IconExport = (p: IconProps) => (
+  <Icon {...p} d="M8 2.5V10M4.8 7L8 10.2 11.2 7M3 13h10" />
+);
 export const IconSignOut = (p: IconProps) => (
   <Icon {...p} d="M6.5 3H3v10h3.5M10 5l3 3-3 3M13 8H6.5" />
 );

@@ -213,6 +213,57 @@ async def test_delete_cascades(uow_factory):
         assert (await uow.tasks.get(t["e"].id)).project_id is None
 
 
+async def test_trash_hides_a_task_until_it_is_restored_or_deleted_for_good(uow_factory):
+    async with uow_factory() as uow:
+        home, work, kitchen, errand, t = await _seed(uow)
+        early = await uow.tasks.add(Task(title="Order grout", parent_id=t["a"].id))
+        await uow.comments.add(Comment(task_id=t["a"].id, body="hi"))
+        await uow.tasks.trash(early.id)  # a subtask deleted on its own, a minute earlier
+        uow.tasks.clock.advance(minutes=1)
+        await uow.tasks.trash(t["a"].id)  # takes its other subtask, f, with it
+        await uow.tasks.trash(t["e"].id)  # a done task
+        await uow.commit()
+    async with uow_factory() as uow:
+        assert await uow.tasks.get(t["a"].id) is None
+        assert await uow.tasks.get_by_number(t["a"].number) is None
+        live = await uow.tasks.list(TaskFilter(include_closed=True))
+        assert sorted(titles(live)) == ["Inbox idea", "Water plants", "Write report"]
+        binned = await uow.tasks.list(TaskFilter(trashed=True))
+        assert {x.title: x.deleted_at for x in binned} == {
+            "Order grout": NOW,
+            "Buy tiles": NOW + timedelta(minutes=1),
+            "Measure wall": NOW + timedelta(minutes=1),
+            "Old thing": NOW + timedelta(minutes=1),
+        }
+        with pytest.raises(NotFoundError):
+            await uow.tasks.update(t["a"])
+        with pytest.raises(NotFoundError):
+            await uow.tasks.trash(t["a"].id)
+        with pytest.raises(NotFoundError):
+            await uow.tasks.restore(t["c"].id)  # never deleted
+
+        back = await uow.tasks.restore(t["a"].id)
+        assert (back.deleted_at, back.label_ids, back.number) == (
+            None,
+            [errand.id],
+            t["a"].number,
+        )
+        await uow.commit()
+    async with uow_factory() as uow:
+        # What went in with it comes back with it; what was deleted before it does not.
+        assert (await uow.tasks.get(t["f"].id)).parent_id == t["a"].id
+        assert await uow.tasks.get(early.id) is None
+        assert [c.body for c in await uow.comments.list_for_task(t["a"].id)] == ["hi"]
+        assert [c.body for c in await uow.comments.list_all()] == ["hi"]
+        await uow.tasks.delete(early.id)
+        await uow.tasks.delete(t["e"].id)
+        await uow.commit()
+    async with uow_factory() as uow:
+        assert await uow.tasks.list(TaskFilter(trashed=True)) == []
+        with pytest.raises(NotFoundError):
+            await uow.tasks.restore(early.id)
+
+
 async def test_settings(uow_factory):
     async with uow_factory() as uow:
         s = await uow.settings.get()

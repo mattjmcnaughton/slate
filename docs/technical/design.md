@@ -34,6 +34,25 @@ quick add). Product scope: https://ampcode.com/artifacts/personal-task-manager-v
 - **Settings**: per workspace; `timezone` (default `America/New_York`). All dates are
   local to this zone. Timestamps (`created_at`, etc.) are stored in UTC.
 
+## Trash and export
+
+Deleting a task is a soft delete: `tasks.deleted_at` is stamped on the task and its
+subtasks, and every read (lists, the agenda, reminders, calendar sync,
+the agents) leaves stamped rows out. `TaskFilter(trashed=True)` is the one way in.
+
+- The Trash keeps an item `TRASH_DAYS` (30). Comments, history, labels, and the link
+  from tasks made from a trashed note stay, so a restore puts everything back. Calendar
+  sync removes a trashed block from the Slate calendar and puts it back after a restore.
+- Restoring a task restores the subtasks stamped with the same instant. A subtask
+  deleted on its own is listed on its own, and can be restored once its parent is live.
+- Nothing wakes the database to empty the Trash: expired rows are deleted for good when
+  another task is deleted or the Trash is read.
+- An item type used only by items in the Trash still counts as in use.
+- `GET /api/export` (`services/export.py`) returns everything the owner wrote as one
+  JSON document, including closed and trashed tasks. It leaves out keys, calendar
+  passwords, push devices, the assistant conversation, and Pending changes. A REST key
+  can call it, so a script can keep backups.
+
 ## Repeating tasks
 
 A repeating task is one row that rolls forward; it never reaches `done` until
@@ -125,7 +144,9 @@ id in a path or body is a UUID; another workspace's id answers 404 like a missin
 | `GET /api/tasks` | Filter: `project_id`, `area_id`, `inbox`, `top_level`, `parent_id`, `status` (repeatable), `priority`, `label_id`, `due_before`, `due_after`, `q`, `include_closed`; sort: `sort=due\|priority\|created\|updated`, `order=asc\|desc` |
 | `POST /api/tasks` | Create from fields; `due_string` and `repeat_string` are parsed server-side |
 | `POST /api/tasks/quick-add` | Create from one natural-language line |
-| `GET/PATCH/DELETE /api/tasks/{ref}` | `ref` is the task's UUID or its key, such as `SLT-42` |
+| `GET/PATCH/DELETE /api/tasks/{ref}` | `ref` is the task's UUID or its key, such as `SLT-42`. DELETE moves it to the Trash |
+| `GET /api/trash`, `POST /api/trash/{ref}/restore`, `DELETE /api/trash/{ref}` | Deleted tasks, kept 30 days: list, restore, delete for good |
+| `GET /api/export` | Everything the owner wrote, as one JSON download |
 | `POST /api/tasks/{ref}/complete`, `POST /api/tasks/{ref}/reopen` | Completion rolls repeating tasks forward |
 | `GET/POST /api/tasks/{ref}/comments`, `PATCH/DELETE /api/comments/{id}` | Comments |
 | `GET /api/tasks/{ref}/activity` | Activity log |

@@ -30,6 +30,7 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | GET | `/api/me` | Me |
 | GET | `/api/settings` | Get Settings |
 | PATCH | `/api/settings` | Patch Settings |
+| GET | `/api/export` | Export: Everything you wrote, as one JSON file: areas, projects, labels, item types, tasks (open, closed, and in the Trash), comments, history, named agents, and settings with How I work. Keys, calendar passwords, and the assistant conversation are left out. |
 
 ## Agenda
 
@@ -183,10 +184,18 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | POST | `/api/tasks/quick-add` | Quick Add |
 | GET | `/api/tasks/{ref}` | Get Task |
 | PATCH | `/api/tasks/{ref}` | Patch Task |
-| DELETE | `/api/tasks/{ref}` | Delete Task |
+| DELETE | `/api/tasks/{ref}` | Delete Task: Moves the task and its subtasks to the Trash, where they stay for 30 days. |
 | POST | `/api/tasks/{ref}/complete` | Complete Task |
 | POST | `/api/tasks/{ref}/reopen` | Reopen Task |
 | GET | `/api/tasks/{ref}/comments` | List Comments |
 | POST | `/api/tasks/{ref}/comments` | Add Comment |
 | GET | `/api/tasks/{ref}/activity` | List Activity |
 | POST | `/api/parse` | Parse |
+
+## Trash
+
+| Method | Path | Summary |
+| --- | --- | --- |
+| GET | `/api/trash` | List Trash: Deleted tasks, newest first. Each is deleted for good 30 days after ``deleted_at``. Subtasks deleted with their parent are restored with it and not listed. |
+| POST | `/api/trash/{ref}/restore` | Restore Task: Puts a task back where it was, with the subtasks deleted along with it. |
+| DELETE | `/api/trash/{ref}` | Delete Forever: Deletes a task in the Trash for good, with its subtasks, comments, and history. |

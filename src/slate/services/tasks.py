@@ -44,6 +44,9 @@ class ValidationError(ValueError):
 
 TaskRef = UUID | str
 
+# How long a deleted item stays in the Trash before it is deleted for good.
+TRASH_DAYS = 30
+
 
 def parse_task_ref(ref: TaskRef) -> UUID | int:
     """A task's id (UUID) or its per-workspace number from a key such as "SLT-12"."""
@@ -447,7 +450,53 @@ class TaskService:
         return len(await self.uow.tasks.list(TaskFilter(parent_id=task_id)))
 
     async def delete(self, ref: TaskRef) -> None:
-        await self.uow.tasks.delete((await self.get(ref)).id)
+        """Move the item and its subtasks to the Trash, where they wait ``TRASH_DAYS``."""
+        await self.uow.tasks.trash((await self.get(ref)).id)
+        await self.purge_trash()
+
+    # --- trash --------------------------------------------------------------
+
+    async def purge_trash(self) -> None:
+        """Delete for good what has been in the Trash for ``TRASH_DAYS``.
+
+        Runs when something is deleted or the Trash is read, so the database is never
+        woken for it.
+        """
+        cutoff = self.clock.now() - timedelta(days=TRASH_DAYS)
+        old = [
+            t
+            for t in await self.uow.tasks.list(TaskFilter(trashed=True))
+            if t.deleted_at is not None and t.deleted_at <= cutoff
+        ]
+        gone = {t.id for t in old}
+        for t in old:
+            if t.parent_id not in gone:  # a subtask goes with its parent
+                await self.uow.tasks.delete(t.id)
+
+    async def trash(self) -> builtins.list[Task]:
+        """What is in the Trash, newest first. Subtasks that went in with their
+        parent come back with it, so they are not listed on their own."""
+        await self.purge_trash()
+        rows = await self.uow.tasks.list(TaskFilter(trashed=True))
+        at = {t.id: t.deleted_at for t in rows}
+        tops = [t for t in rows if t.parent_id is None or at.get(t.parent_id) != t.deleted_at]
+        return sorted(tops, key=lambda t: (t.deleted_at, t.id), reverse=True)
+
+    async def _trashed(self, ref: TaskRef) -> Task:
+        key = parse_task_ref(ref)
+        for t in await self.uow.tasks.list(TaskFilter(trashed=True)):
+            if key in (t.id, t.number):
+                return t
+        raise NotFoundError(f"task {ref}")
+
+    async def restore(self, ref: TaskRef) -> Task:
+        task = await self._trashed(ref)
+        if task.parent_id is not None and await self.uow.tasks.get(task.parent_id) is None:
+            raise ValidationError("Restore the item this is a subtask of first")
+        return await self.uow.tasks.restore(task.id)
+
+    async def delete_forever(self, ref: TaskRef) -> None:
+        await self.uow.tasks.delete((await self._trashed(ref)).id)
 
     # --- comments -----------------------------------------------------------
 

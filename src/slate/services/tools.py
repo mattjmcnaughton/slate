@@ -469,7 +469,9 @@ async def reopen_task(svc: TaskService, a: t.TaskRef) -> t.WriteResult:
 async def delete_task(svc: TaskService, a: t.TaskRef) -> t.WriteResult:
     task = await svc.get(a.ref)
     await svc.delete(task.id)
-    return t.WriteResult(outcome="applied", summary=f"Deleted {task_key(task.number or 0)}")
+    return t.WriteResult(
+        outcome="applied", summary=f"Moved {task_key(task.number or 0)} to the Trash"
+    )
 
 
 async def _drafts_delete(svc: TaskService, a: t.TaskRef) -> list[Draft]:
@@ -478,7 +480,7 @@ async def _drafts_delete(svc: TaskService, a: t.TaskRef) -> list[Draft]:
     comments = (await svc.uow.comments.count_by_task([task.id])).get(task.id, 0)
     summary = f"Delete {task_key(task.number or 0)}: {task.title}"
     if subs or comments:
-        summary += f" (also deletes {len(subs)} subtask(s) and {comments} comment(s))"
+        summary += f" (with {len(subs)} subtask(s) and {comments} comment(s))"
     return [(summary, a)]
 
 
@@ -718,7 +720,8 @@ CATALOG: tuple[CatalogTool, ...] = (
     CatalogTool(
         "delete_task",
         "delete",
-        "Delete a task with its subtasks and comments. Always waits for the owner's approval.",
+        "Move a task with its subtasks and comments to the Trash, where the owner can restore "
+        "it for 30 days. Always waits for the owner's approval.",
         t.TaskRef,
         delete_task,
         _prepare_ref,

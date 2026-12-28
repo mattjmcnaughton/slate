@@ -388,6 +388,9 @@ class TaskOut(Model):
         default=None,
         description="For a repeating item of a lapse type (a habit). Single-task responses only.",
     )
+    deleted_at: datetime | None = Field(
+        default=None, description="When it went to the Trash. Set only in Trash responses."
+    )
     created_at: datetime
     updated_at: datetime
 

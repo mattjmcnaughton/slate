@@ -18,6 +18,7 @@ import {
   IconCalendar,
   IconCheck,
   IconColumns,
+  IconExport,
   IconInbox,
   IconMoon,
   IconNote,
@@ -337,6 +338,20 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
                 message: e instanceof Error ? e.message : "The calendar did not answer",
               }),
           ),
+      },
+      {
+        id: "trash",
+        group: "Commands",
+        label: "Trash",
+        icon: <IconTrash size={14} />,
+        run: () => navigate("/settings/data"),
+      },
+      {
+        id: "export",
+        group: "Commands",
+        label: "Export my data",
+        icon: <IconExport size={14} />,
+        run: () => window.location.assign("/api/export"),
       },
       {
         id: "keys",

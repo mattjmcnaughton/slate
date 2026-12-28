@@ -55,6 +55,7 @@ export const qk = {
   mcpAgents: ["mcp-agents"] as const,
   agentSettings: ["agent-settings"] as const,
   pending: ["pending-changes"] as const,
+  trash: ["trash"] as const,
   conversation: ["conversation"] as const,
   calendarAccounts: ["calendar-accounts"] as const,
   calendarSync: ["calendar-sync"] as const,
@@ -663,6 +664,32 @@ export function usePatchSettings() {
       useUI.getState().toast({ message: `Time zone set to ${s.timezone}` });
     },
   });
+}
+
+/** Deleted items, kept 30 days. Read fresh each time: deletes elsewhere do not refresh it. */
+export const useTrash = () => useQuery({ queryKey: qk.trash, queryFn: api.trash, staleTime: 0 });
+
+export function useTrashMutations() {
+  const qc = useQueryClient();
+  const drop = (id: string) =>
+    qc.setQueryData<Task[]>(qk.trash, (old) => old?.filter((t) => t.id !== id));
+  return {
+    restore: useMutation({
+      mutationFn: api.restoreTask,
+      onSuccess: (task) => {
+        drop(task.id);
+        invalidateTasks(qc, task.id);
+        useUI.getState().toast({ message: `Restored ${task.key}` });
+      },
+      onError: errorToast,
+    }),
+    deleteForever: useMutation({
+      mutationFn: api.deleteForever,
+      onSuccess: (_, id) => drop(id),
+      onError: errorToast,
+      onSettled: () => qc.invalidateQueries({ queryKey: qk.trash }),
+    }),
+  };
 }
 
 export const useApiKeys = () => useQuery({ queryKey: qk.apiKeys, queryFn: api.apiKeys });

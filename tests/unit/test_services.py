@@ -8,6 +8,7 @@ import pytest
 
 from slate.clock import FixedClock
 from slate.domain import Area, Project, Task, TaskFilter, TaskStatus, Workspace, new_id
+from slate.repositories.base import NotFoundError
 from slate.repositories.memory import MemoryUnitOfWorkFactory
 from slate.scheduling import Recurrence, RecurrenceMode
 from slate.services.agenda import build_agenda, project_progress
@@ -297,9 +298,45 @@ async def test_task_made_from_a_note_links_both_ways(svc):
     kinds = {a.kind: a.data for a in await svc.uow.activity.list_for_task(note.id)}
     assert kinds["made_task"] == {"task_id": str(task.id), "key": f"SLT-{task.number}"}
 
+    # In the Trash the note keeps its tasks' links, so restoring it brings them back.
     await svc.delete(note.id)
+    assert (await svc.get(task.id)).source_note_id == note.id
+    await svc.restore(note.id)
+    assert (await svc.get(note.id)).title == "Stoic ideas"
+    await svc.delete(note.id)
+    await svc.delete_forever(note.id)
     kept = await svc.get(task.id)
     assert kept.title == "Read Seneca" and kept.source_note_id is None
+
+
+async def test_the_trash_keeps_an_item_thirty_days(svc, clock):
+    old = await svc.create(Task(title="Old"))
+    await svc.delete(old.id)
+    clock.advance(days=29, hours=23)
+    newer = await svc.create(Task(title="Newer"))
+    await svc.delete(newer.id)  # a delete also clears out what is past its time
+    assert [t.title for t in await svc.trash()] == ["Newer", "Old"]
+    clock.advance(hours=2)
+    assert [t.title for t in await svc.trash()] == ["Newer"]
+    with pytest.raises(NotFoundError):
+        await svc.restore(old.id)
+    assert (await svc.restore(f"SLT-{newer.number}")).deleted_at is None
+    assert await svc.trash() == []
+
+
+async def test_the_trash_lists_a_parent_once_and_restores_it_before_its_subtask(svc, clock):
+    parent = await svc.create(Task(title="Paint the hall"))
+    first = await svc.create(Task(title="Buy paint", parent_id=parent.id))
+    await svc.create(Task(title="Tape edges", parent_id=parent.id))
+    await svc.delete(first.id)
+    clock.advance(minutes=5)
+    await svc.delete(parent.id)
+    assert [t.title for t in await svc.trash()] == ["Paint the hall", "Buy paint"]
+    with pytest.raises(ValidationError):
+        await svc.restore(first.id)
+    await svc.restore(parent.id)
+    assert [t.title for t in await svc.list(TaskFilter(parent_id=parent.id))] == ["Tape edges"]
+    assert (await svc.restore(first.id)).parent_id == parent.id
 
 
 async def test_only_a_note_in_this_workspace_can_be_a_source(clock):

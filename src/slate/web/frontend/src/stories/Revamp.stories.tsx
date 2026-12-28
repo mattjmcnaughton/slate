@@ -130,6 +130,11 @@ export const SettingsAgentsSavedKeyPhone = phone(SettingsAgentsSavedKey);
 /** The server has no encryption key, so keys cannot be stored. */
 export const SettingsAgentsKeysUnavailable = view("/settings/agents", { modelKey: "unavailable" });
 export const SettingsGeneral = view("/settings/general");
+/** Export everything, and the Trash: deleted items wait 30 days. */
+export const SettingsData = view("/settings/data");
+export const SettingsDataDark = dark(SettingsData);
+export const SettingsDataPhone = phone(SettingsData);
+export const SettingsDataEmpty = view("/settings/data", {}, { scenario: "empty" });
 
 // --- Layers over the workspace -----------------------------------------------------------------
 

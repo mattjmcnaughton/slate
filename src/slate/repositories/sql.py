@@ -165,6 +165,7 @@ def _task_to_entity(row: TaskRow, label_ids: list[UUID]) -> Task:
         assignee_agent_id=row.assignee_agent_id,
         position=row.position,
         source_note_id=row.source_note_id,
+        deleted_at=row.deleted_at,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -362,6 +363,11 @@ class SqlCommentRepository(_SqlRepo):
         )
         return {tid: n for tid, n in (await self.s.execute(q)).all()}
 
+    async def list_all(self) -> list[Comment]:
+        q = select(CommentRow).where(CommentRow.workspace_id == self.ws)
+        rows = (await self.s.execute(q.order_by(CommentRow.created_at, CommentRow.id))).scalars()
+        return [_to_entity(self.name, r) for r in rows]
+
 
 class SqlAgentRepository(_SqlRepo):
     name = "agents"
@@ -411,8 +417,13 @@ class SqlTaskRepository(_Owned):
     async def _entity(self, row: TaskRow) -> Task:
         return _task_to_entity(row, (await self._labels([row.id]))[row.id])
 
-    async def _one(self, *where: Any) -> TaskRow | None:
+    async def _one(self, *where: Any, trashed: bool | None = False) -> TaskRow | None:
+        """One task outside the Trash, in it (``trashed``), or either (None)."""
         q = select(TaskRow).where(TaskRow.workspace_id == self.ws, *where)
+        if trashed is not None:
+            q = q.where(
+                TaskRow.deleted_at.is_not(None) if trashed else TaskRow.deleted_at.is_(None)
+            )
         return (await self.s.execute(q)).scalar_one_or_none()
 
     async def get(self, id: UUID) -> Task | None:
@@ -456,8 +467,42 @@ class SqlTaskRepository(_Owned):
         await self.s.flush()
         return await self._entity(row)
 
-    async def delete(self, id: UUID) -> None:
+    async def trash(self, id: UUID) -> None:
         if await self._one(TaskRow.id == id) is None:
+            raise NotFoundError(f"tasks {id}")
+        await self.s.execute(
+            update(TaskRow)
+            .where(
+                TaskRow.workspace_id == self.ws,
+                or_(TaskRow.id == id, TaskRow.parent_id == id),
+                TaskRow.deleted_at.is_(None),
+            )
+            .values(deleted_at=self.clock.now())
+        )
+        await self.s.flush()
+        self.s.expunge_all()
+
+    async def restore(self, id: UUID) -> Task:
+        row = await self._one(TaskRow.id == id, trashed=True)
+        if row is None:
+            raise NotFoundError(f"tasks {id}")
+        await self.s.execute(
+            update(TaskRow)
+            .where(
+                TaskRow.workspace_id == self.ws,
+                or_(TaskRow.id == id, TaskRow.parent_id == id),
+                TaskRow.deleted_at == row.deleted_at,
+            )
+            .values(deleted_at=None)
+        )
+        await self.s.flush()
+        self.s.expunge_all()
+        restored = await self.get(id)
+        assert restored is not None
+        return restored
+
+    async def delete(self, id: UUID) -> None:
+        if await self._one(TaskRow.id == id, trashed=None) is None:
             raise NotFoundError(f"tasks {id}")
         child_ids = (
             await self.s.execute(
@@ -487,9 +532,10 @@ class SqlTaskRepository(_Owned):
 
     async def list(self, f: TaskFilter) -> builtins.list[Task]:
         q = select(TaskRow).where(TaskRow.workspace_id == self.ws)
+        q = q.where(TaskRow.deleted_at.is_not(None) if f.trashed else TaskRow.deleted_at.is_(None))
         if f.statuses:
             q = q.where(TaskRow.status.in_([str(s) for s in f.statuses]))
-        elif not f.include_closed:
+        elif not f.include_closed and not f.trashed:
             q = q.where(TaskRow.status.not_in([str(s) for s in CLOSED_STATUSES]))
         if f.project_id is not None:
             q = q.where(TaskRow.project_id == f.project_id)
@@ -613,6 +659,11 @@ class SqlActivityRepository(_Owned):
             .order_by(ActivityRow.created_at, ActivityRow.id)
         )
         return [self._entity(r) for r in (await self.s.execute(q)).scalars()]
+
+    async def list_all(self) -> list[Activity]:
+        q = select(ActivityRow).where(ActivityRow.workspace_id == self.ws)
+        rows = (await self.s.execute(q.order_by(ActivityRow.created_at, ActivityRow.id))).scalars()
+        return [self._entity(r) for r in rows]
 
 
 class SqlSettingsRepository(_Owned):

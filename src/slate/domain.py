@@ -193,6 +193,8 @@ class Task:
     assignee_agent_id: UUID | None = None
     position: int = 0
     source_note_id: UUID | None = None  # the note this was made from
+    # In the Trash since then. Only the repositories' trash and restore set it.
+    deleted_at: datetime | None = None
     number: int | None = None  # per workspace; the key is SLT-<number>
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
@@ -485,7 +487,8 @@ class TaskFilter:
     ``top_level`` selects tasks without a parent. Closed tasks (done,
     canceled) are excluded unless ``include_closed`` or ``statuses`` names them.
     ``assignee_user_id``/``assignee_agent_id`` select one assignee's tasks;
-    ``unassigned`` selects tasks with neither.
+    ``unassigned`` selects tasks with neither. Tasks in the Trash are left out
+    unless ``trashed``, which selects only those, whatever their status.
     """
 
     project_id: UUID | None = None
@@ -507,6 +510,7 @@ class TaskFilter:
     unassigned: bool = False
     q: str | None = None
     include_closed: bool = False
+    trashed: bool = False
     sort: str = "due"  # due | priority | created | updated | position
     order: str = "asc"
     limit: int | None = None

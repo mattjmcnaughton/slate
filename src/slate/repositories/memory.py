@@ -222,9 +222,13 @@ class MemoryTaskRepository(_Repo[Task]):
         e.number = ws.next_task_number
         ws.next_task_number += 1
 
+    def _row(self, id: UUID) -> Any:
+        row = super()._row(id)
+        return row if row is not None and row.deleted_at is None else None
+
     async def get_by_number(self, number: int) -> Task | None:
         for row in self.mine(self.name):
-            if row.number == number:
+            if row.number == number and row.deleted_at is None:
                 return copy.deepcopy(row)
         return None
 
@@ -235,13 +239,34 @@ class MemoryTaskRepository(_Repo[Task]):
             entity.number = old.number  # numbers never change
         return await super().update(entity)
 
+    async def trash(self, id: UUID) -> None:
+        if self._row(id) is None:
+            raise NotFoundError(f"{self.name} {id}")
+        now = self.clock.now()
+        for row in self.mine(self.name):
+            if (row.id == id or row.parent_id == id) and row.deleted_at is None:
+                row.deleted_at = now
+
+    async def restore(self, id: UUID) -> Task:
+        row = self.rows.get(id)
+        if row is None or row.workspace_id != self.ws or row.deleted_at is None:
+            raise NotFoundError(f"{self.name} {id}")
+        at = row.deleted_at
+        for other in self.mine(self.name):
+            if (other.id == id or other.parent_id == id) and other.deleted_at == at:
+                other.deleted_at = None
+        return copy.deepcopy(row)
+
     async def list(self, f: TaskFilter) -> builtins.list[Task]:
         projects = {p.id: p for p in self.mine("projects")}
         rows = [t for t in self._all() if matches(t, f, projects)]
         return sort_tasks(rows, f)
 
     async def delete(self, id: UUID) -> None:
-        await super().delete(id)
+        row = self.rows.get(id)
+        if row is None or row.workspace_id != self.ws:
+            raise NotFoundError(f"{self.name} {id}")
+        del self.rows[id]
         for row in self.mine(self.name):
             if row.source_note_id == id:
                 row.source_note_id = None
@@ -259,6 +284,9 @@ class MemoryCommentRepository(_Repo[Comment]):
     async def list_for_task(self, task_id: UUID) -> list[Comment]:
         rows = [c for c in self._all() if c.task_id == task_id]
         return sorted(rows, key=lambda c: (c.created_at, c.id))
+
+    async def list_all(self) -> list[Comment]:
+        return sorted(self._all(), key=lambda c: (c.created_at, c.id))
 
     async def count_by_task(self, task_ids: list[UUID]) -> dict[UUID, int]:
         wanted = set(task_ids)
@@ -285,6 +313,9 @@ class MemoryActivityRepository(_Repo[Activity]):
             if a.kind in kinds and a.created_at is not None and start <= a.created_at < end
         ]
         return sorted(rows, key=lambda a: (a.created_at, a.id))
+
+    async def list_all(self) -> list[Activity]:
+        return sorted(self._all(), key=lambda a: (a.created_at, a.id))
 
 
 class MemorySettingsRepository(_Owned):

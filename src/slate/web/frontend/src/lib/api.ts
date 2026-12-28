@@ -161,6 +161,8 @@ export interface Task {
   tasks_from_note?: TaskLink[];
   /** Runs done in a row, for a repeating item whose missed days lapse (a habit). */
   streak?: { current: number; best: number } | null;
+  /** When it went to the Trash. Set only on items read from the Trash. */
+  deleted_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -741,6 +743,9 @@ export const api = {
   quickAdd: (body: QuickAddIn) => post<Task>("/api/tasks/quick-add", body),
   patchTask: (r: string, body: TaskPatch) => patch<Task>(`/api/tasks/${ref(r)}`, body),
   deleteTask: (r: string) => del(`/api/tasks/${ref(r)}`),
+  trash: () => get<Task[]>("/api/trash"),
+  restoreTask: (r: string) => post<Task>(`/api/trash/${ref(r)}/restore`),
+  deleteForever: (r: string) => del(`/api/trash/${ref(r)}`),
   complete: (r: string) => post<CompleteResult>(`/api/tasks/${ref(r)}/complete`),
   reopen: (r: string) => post<Task>(`/api/tasks/${ref(r)}/reopen`),
 

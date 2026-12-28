@@ -227,6 +227,79 @@ def test_task_lifecycle_by_key(client):
     assert client.get("/api/tasks/SLT-999", headers=agent).status_code == 404
 
 
+def test_a_deleted_task_waits_in_the_trash_and_can_be_restored(client):
+    _sign_in(client)
+    t = client.post("/api/tasks", json={"title": "Paint the hall", "due_string": "today"}).json()
+    client.post("/api/tasks", json={"title": "Buy paint", "parent_id": t["id"]})
+    client.post(f"/api/tasks/{t['id']}/comments", json={"body": "eggshell"})
+    assert client.delete(f"/api/trash/{t['id']}").status_code == 404  # not in the Trash yet
+
+    assert client.delete(f"/api/tasks/{t['key']}").status_code == 204
+    assert client.get(f"/api/tasks/{t['id']}").status_code == 404
+    assert client.patch(f"/api/tasks/{t['id']}", json={"title": "x"}).status_code == 404
+    assert client.get("/api/tasks", params={"include_closed": True}).json() == []
+    agenda = client.get("/api/agenda").json()
+    assert [x for d in agenda["days"] for x in d["tasks"]] == []
+    binned = client.get("/api/trash").json()
+    assert [(x["title"], x["deleted_at"]) for x in binned] == [
+        ("Paint the hall", "2026-11-21T14:00:00Z")
+    ]
+
+    back = client.post(f"/api/trash/{t['key']}/restore").json()
+    assert (back["id"], back["deleted_at"], back["comment_count"], back["subtask_count"]) == (
+        t["id"],
+        None,
+        1,
+        1,
+    )
+    assert client.get("/api/trash").json() == []
+    assert client.post(f"/api/trash/{t['id']}/restore").status_code == 404
+
+    client.delete(f"/api/tasks/{t['id']}")
+    assert client.delete(f"/api/trash/{t['id']}").status_code == 204
+    assert client.post(f"/api/trash/{t['id']}/restore").status_code == 404
+    assert client.get("/api/trash").json() == []
+
+
+def test_export_holds_everything_you_wrote_and_no_one_elses():
+    container = _container()
+    with _client(container) as c:
+        _sign_in(c)
+        c.patch("/api/agent/settings", json={"instructions": "Batch calls on weekday afternoons."})
+        area = c.post("/api/areas", json={"name": "Home"}).json()
+        kept = c.post("/api/tasks", json={"title": "Call Sam", "area_id": area["id"]}).json()
+        c.post(f"/api/tasks/{kept['id']}/comments", json={"body": "after 3pm"})
+        c.post(f"/api/tasks/{kept['id']}/complete")
+        binned = c.post("/api/tasks", json={"title": "Old idea", "kind": "note"}).json()
+        c.delete(f"/api/tasks/{binned['id']}")
+        c.post("/auth/signout")
+        container.oauth = FakeOAuthProvider(YOU)
+        _sign_in(c)
+        c.post("/api/tasks", json={"title": "Someone else's"})
+        c.post("/auth/signout")
+        container.oauth = FakeOAuthProvider(ME)
+        _sign_in(c)
+
+        r = c.get("/api/export")
+        assert r.status_code == 200
+        assert r.headers["content-disposition"] == (
+            'attachment; filename="slate-export-2026-11-21.json"'
+        )
+        data = r.json()
+        assert (data["format"], data["version"]) == ("slate-export", 1)
+        assert data["settings"]["how_i_work"] == "Batch calls on weekday afternoons."
+        assert [a["name"] for a in data["areas"]] == ["Home"]
+        assert [(t["key"], t["title"], t["status"], t["deleted_at"]) for t in data["tasks"]] == [
+            (kept["key"], "Call Sam", "done", None),
+            (binned["key"], "Old idea", "todo", "2026-11-21T14:00:00+00:00"),
+        ]
+        assert [x["body"] for x in data["comments"]] == ["after 3pm"]
+        assert {a["kind"] for a in data["activity"]} >= {"created", "commented", "completed"}
+        assert "workspace_id" not in data["tasks"][0]
+        # A REST key can take the backup too, for a script.
+        assert c.get("/api/export", headers=_key(c)).status_code == 200
+
+
 def test_demo_seed_gives_a_full_today():
     container = _container()
     with _client(container) as client:
