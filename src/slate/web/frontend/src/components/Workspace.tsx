@@ -600,7 +600,14 @@ function Agent({ form }: { form: AgentForm }) {
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <AgentHeader form={form} id={exchanges.length ? id : null} />
       {list ? (
-        <ConversationList current={id} />
+        <>
+          <ConversationList current={id} />
+          {form === "sheet" && (
+            <div className="relative shrink-0">
+              <Toasts above />
+            </div>
+          )}
+        </>
       ) : (
         <>
           {exchanges.length ? (
@@ -615,10 +622,12 @@ function Agent({ form }: { form: AgentForm }) {
             />
           )}
           <div
-            className={`mx-auto w-full max-w-[680px] shrink-0 px-2.5 pb-2.5 desk:px-3 desk:pb-3 ${
+            className={`relative mx-auto w-full max-w-[680px] shrink-0 px-2.5 pb-2.5 desk:px-3 desk:pb-3 ${
               form === "full" ? "desk:px-6 desk:pb-5" : ""
             }`}
           >
+            {/* On a phone the sheet covers the header, so its messages sit above the box. */}
+            {form === "sheet" && <Toasts above />}
             {needsKey && exchanges.length > 0 && <KeyPrompt docked />}
             <Composer autoFocus={form === "sheet"} />
           </div>
@@ -1101,7 +1110,7 @@ export function Workspace() {
       <MenuHost />
       <ShortcutSheet />
       <ConfirmDialog />
-      <Toasts />
+      {!(phone && agentSheet) && <Toasts />}
     </div>
   );
 }

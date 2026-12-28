@@ -16,15 +16,23 @@ export function Keys({ keys }: { keys: string }) {
   );
 }
 
-export function Toasts() {
+/**
+ * Short messages such as "Added" and "Applied · Undo". They stay clear of the composer
+ * in every layout: under the header on a phone, and at the foot of the list (never over
+ * Slate's column) on a desk. `above` is for a phone with the conversation open: they sit
+ * just above the box they are placed over, so they cover neither it nor the header.
+ */
+export function Toasts({ above }: { above?: boolean }) {
   const toasts = useUI((s) => s.toasts);
   const dismiss = useUI((s) => s.dismissToast);
   return (
     <div
       aria-live="polite"
-      // Clear of the composer in every layout: under the header on a phone, and at the
-      // foot of the list (never over Slate's column) on a desk.
-      className="pointer-events-none fixed inset-x-0 top-[calc(56px+env(safe-area-inset-top))] z-[60] flex flex-col items-center gap-2 px-3 desk:bottom-10 desk:left-nav desk:top-auto desk:items-start desk:px-5"
+      className={`pointer-events-none z-[60] flex flex-col items-center gap-2 px-3 ${
+        above
+          ? "absolute inset-x-0 bottom-full pb-2"
+          : "fixed inset-x-0 top-[calc(56px+env(safe-area-inset-top))] desk:bottom-10 desk:left-nav desk:top-auto desk:items-start desk:px-5"
+      }`}
     >
       {toasts.map((t) => (
         <div
