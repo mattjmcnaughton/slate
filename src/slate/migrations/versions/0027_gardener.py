@@ -8,7 +8,7 @@ ran stops. Its moves and labels apply at once as categorize's did in ``auto`` or
 ``autonomous``, since categorize never renamed anything. The stored categorize settings
 stay, unused, so a downgrade finds them.
 
-Revision ID: 0027_gardener_takes_over_categorize
+Revision ID: 0027_gardener
 Revises: 0026_projects_by_area
 Create Date: 2026-12-28
 """
@@ -18,7 +18,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0027_gardener_takes_over_categorize"
+revision: str = "0027_gardener"
 down_revision: str | None = "0026_projects_by_area"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

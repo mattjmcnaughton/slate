@@ -282,7 +282,7 @@ The agents:
   and labels apply in auto mode; a rename waits. While 10 of its proposals wait in
   Review it skips its run with no model call (`skipped: "review_full"`), and what
   changed stays marked. It replaced `categorize`: migration
-  `0027_gardener_takes_over_categorize` turns it on wherever categorize was on, in
+  `0027_gardener` turns it on wherever categorize was on, in
   `auto` where categorize was `auto` or `autonomous`.
 - `cleanup`: one model call per run for items whose title and description run to
   at least 15 words, worked through in the order they were last saved. Rewrites
