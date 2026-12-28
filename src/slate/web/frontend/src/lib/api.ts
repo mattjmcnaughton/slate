@@ -147,7 +147,6 @@ export interface Task {
 export interface TaskIn {
   title: string;
   description?: string;
-  needs_triage?: boolean;
   habit?: boolean;
   status?: TaskStatus;
   priority?: Priority;
@@ -256,8 +255,6 @@ export interface QuickAddIn {
   project_id?: string | null;
   area_id?: string | null;
   parent_id?: string | null;
-  /** Capture it into the Triage queue. */
-  needs_triage?: boolean;
   /** Text with no date or repeat is due today. */
   due_today?: boolean;
   /** The item's id, chosen here so a line sent twice is saved once. */
@@ -536,7 +533,7 @@ export interface ModelKeyIn {
 export type PendingStatus = "pending" | "applied" | "dismissed" | "failed" | "undone";
 
 /** Background agents; "agent" is the chat agent and "mcp" an MCP client. */
-export type BackgroundAgentKey = "duplicates" | "triage" | "categorize" | "cleanup" | "plan";
+export type BackgroundAgentKey = "duplicates" | "triage" | "cleanup" | "plan";
 export type PendingOrigin = "agent" | "mcp" | BackgroundAgentKey;
 
 /** One field a change sets, as before and after. */

@@ -92,7 +92,7 @@ settings (`amp.mcpServers`):
 
 | Tool | Kind |
 | --- | --- |
-| `get_overview` | read: today, time zone, Agent mode, How I work, ids of areas/projects/labels, agents and your own, background agents and their settings, overdue, due today, Inbox |
+| `get_overview` | read: today, time zone, Agent mode, How I work, ids of areas/projects/labels, agents and your own, background agents and their settings, overdue, due today, the Triage queue |
 | `find_tasks` | read: filters, including `needs_triage` for the Triage queue, `trashed` for the Trash, and `updated_before` with `sort: updated` for stale work |
 | `get_task` | read: description, subtasks, comments, history, the stored repeat rule with its next dates (`recurrence`), a habit's streak |
 | `my_queue` | read: open items assigned to your agent |

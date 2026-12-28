@@ -21,8 +21,8 @@ export const TodayEmpty = screen({ route: "/today", scenario: "empty" });
 export const TodayLoading = screen({ route: "/today", scenario: "loading" });
 export const Upcoming = screen({ route: "/upcoming" });
 export const UpcomingDark = screen({ route: "/upcoming" }, true);
-export const Inbox = screen({ route: "/inbox" });
-export const InboxEmpty = screen({ route: "/inbox", scenario: "empty" });
+export const Triage = screen({ route: "/triage" });
+export const TriageEmpty = screen({ route: "/triage", scenario: "empty" });
 export const AllTasks = screen({ route: "/all" });
 /** Every item by status, in the overall order; Done holds the last week. */
 export const AllTasksBoard = screen({ route: "/all", desk: { board: true } });

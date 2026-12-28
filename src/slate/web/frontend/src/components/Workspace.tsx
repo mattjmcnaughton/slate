@@ -33,13 +33,12 @@ import { ConfirmDialog, Keys, ShortcutSheet, Toasts } from "./Overlays";
 import { Palette } from "./Palette";
 import {
   AllPanel,
-  InboxPanel,
   ProjectPanel,
   ProjectsPanel,
+  SUGGEST,
   TodayPanel,
   TriagePanel,
   UpcomingPanel,
-  useInbox,
   useTriage,
 } from "./Panels";
 import { PlanCard, useProposalActions } from "./Proposals";
@@ -57,7 +56,6 @@ import {
   IconColumns,
   IconExpand,
   IconHistory,
-  IconInbox,
   IconMoon,
   IconPlus,
   IconProjects,
@@ -85,8 +83,6 @@ export function panelOf(path: string): { title: string; node: React.ReactNode } 
       return { title: "Upcoming", node: <UpcomingPanel /> };
     case "calendar":
       return { title: "Calendar", node: <CalendarPanel /> };
-    case "inbox":
-      return { title: "Inbox", node: <InboxPanel /> };
     case "all":
       return { title: "All items", node: <AllPanel /> };
     case "projects":
@@ -96,7 +92,6 @@ export function panelOf(path: string): { title: string; node: React.ReactNode } 
     case "areas":
       return { title: "Projects", node: <ProjectsPanel /> };
     case "triage":
-    case "notes": // Notes became captures in Triage; old links land there.
       return { title: "Triage", node: <TriagePanel /> };
     case "review":
     case "pending":
@@ -197,7 +192,6 @@ function useSidebarProjects() {
 
 function Rail({ inert }: { inert: boolean }) {
   const sidebar = useSidebarProjects();
-  const inbox = useInbox();
   const triage = useTriage();
   const waiting = useWaiting();
   const todayCount = useTodayCount();
@@ -230,13 +224,6 @@ function Rail({ inert }: { inert: boolean }) {
           <RailItem to="/today" icon={<IconToday />} label="Today" count={todayCount} keys="g t" />
           <RailItem to="/upcoming" icon={<IconUpcoming />} label="Upcoming" keys="g u" />
           <RailItem to="/calendar" icon={<IconCalendar />} label="Calendar" keys="g c" />
-          <RailItem
-            to="/inbox"
-            icon={<IconInbox />}
-            label="Inbox"
-            count={inbox?.length}
-            keys="g i"
-          />
           <RailItem
             to="/triage"
             icon={<IconTriage />}
@@ -316,7 +303,7 @@ function Rail({ inert }: { inert: boolean }) {
 
 const SUGGESTIONS = [
   "What should I push to the weekend?",
-  "Triage my Inbox by my rules",
+  SUGGEST,
   "Turn this screenshot into tasks",
 ];
 
@@ -828,7 +815,6 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
       >
         <div className="mx-auto mb-1 h-1 w-9 rounded-full bg-line2" />
         {item("/calendar", <IconCalendar size={18} />, "Calendar")}
-        {item("/triage", <IconTriage size={18} />, "Triage")}
         {item("/all", <IconAll size={18} />, "All items")}
         {item("/projects", <IconProjects size={18} />, "Projects")}
         {sidebar.groups.map(({ area, projects }) => (
@@ -882,7 +868,7 @@ function TabBar() {
   const tabs: { to: string; label: string; icon: React.ReactNode; count?: number }[] = [
     { to: "/today", label: "Today", icon: <IconToday size={20} /> },
     { to: "/upcoming", label: "Upcoming", icon: <IconUpcoming size={20} /> },
-    { to: "/inbox", label: "Inbox", icon: <IconInbox size={20} /> },
+    { to: "/triage", label: "Triage", icon: <IconTriage size={20} /> },
     { to: "/review", label: "Review", icon: <IconReview size={20} />, count: waiting },
   ];
   const onTab = tabs.some((t) => isAt(path, t.to));

@@ -221,10 +221,10 @@ class Overview(Out):
     )
     overdue: list[TaskRow]
     due_today: list[TaskRow]
-    inbox: list[TaskRow]
     needs_triage: list[TaskRow] = Field(
         default=[],
-        description="The Triage queue: raw captures to turn into real tasks.",
+        description="The Triage queue: new items with no project or area, to shape into "
+        "clear tasks.",
     )
     open_task_count: int
     pending_change_count: int
@@ -372,7 +372,11 @@ class FindTasks(In):
         default=None, description="true for only the Triage queue, false to leave it out."
     )
     habit: bool | None = None
-    inbox: bool = Field(default=False, description="Only tasks with no project and no area.")
+    inbox: bool = Field(
+        default=False,
+        description="Only tasks with no project and no area. Having no home is fine "
+        "for a triaged task; new ones wait in Triage (needs_triage).",
+    )
     status: list[TaskStatus] = []
     due_before: date | None = None
     due_after: date | None = None
@@ -443,8 +447,9 @@ class TaskFields(In):
     description: str | None = None
     needs_triage: bool | None = Field(
         default=None,
-        description="true for a raw capture that still needs shaping into a real task (it waits "
-        "in the Triage queue); false once it is a clear, actionable task.",
+        description="Set on create: a new item with no project or area waits in the Triage "
+        "queue, and one made with a home does not. Send false once it is a clear task (it "
+        "leaves Triage); true sends it back.",
     )
     habit: bool | None = Field(
         default=None,

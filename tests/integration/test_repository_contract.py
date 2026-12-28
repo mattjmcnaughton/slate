@@ -1377,12 +1377,11 @@ async def test_agents_start_off_migration_keeps_what_existing_workspaces_run(bac
 
         # The morning plan came after that migration, so it starts off for everyone.
         assert await running(untouched) == dict.fromkeys(
-            ("duplicates", "triage", "categorize", "cleanup"), (True, "propose")
+            ("duplicates", "triage", "cleanup"), (True, "propose")
         ) | {"plan": (False, "propose")}
         assert await running(tuned) == {
             "duplicates": (True, "propose"),
             "triage": (False, "auto"),
-            "categorize": (True, "propose"),
             "cleanup": (True, "autonomous"),
             "plan": (False, "propose"),
         }

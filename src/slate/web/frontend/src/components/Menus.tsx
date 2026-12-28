@@ -460,10 +460,10 @@ function ProjectMenu({ ids }: { ids: string[] }) {
   const q = filter.trim().toLowerCase();
   const match = (name: string) => name.toLowerCase().includes(q);
   const items: Item[] = [];
-  if (match("inbox")) {
+  if (match("no project")) {
     items.push({
-      key: "inbox",
-      label: "Inbox",
+      key: "none",
+      label: "No project",
       icon: <IconInbox size={14} />,
       active: ids.length === 1 && !first?.project_id && !first?.area_id,
       onSelect: () => actions.patch(ids, { project_id: null, area_id: null }),

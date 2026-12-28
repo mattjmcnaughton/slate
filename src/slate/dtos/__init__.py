@@ -272,10 +272,6 @@ class AssigneeOut(AssigneeIn):
 class TaskIn(Model):
     title: str = Field(min_length=1, max_length=500)
     description: str = ""
-    needs_triage: bool = Field(
-        default=False,
-        description="A raw capture to turn into a real task: it waits in the Triage queue.",
-    )
     habit: bool = Field(
         default=False,
         description="A routine: a repeating habit's missed runs lapse instead of staying "
@@ -464,7 +460,6 @@ class QuickAddIn(Model):
     project_id: UUID | None = None
     area_id: UUID | None = None
     parent_id: UUID | None = None
-    needs_triage: bool = Field(default=False, description="Capture it into the Triage queue.")
     due_today: bool = Field(
         default=False, description="Text with no date or repeat is due today (the Today list)."
     )

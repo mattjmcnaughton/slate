@@ -71,7 +71,6 @@ export function useAddTyped() {
         parent_id: defaults?.parentId ?? null,
         // On Today, a line typed without a date belongs to today.
         due_today: Boolean(page.dueToday) && !sub,
-        needs_triage: Boolean(page.needsTriage) && !sub,
       },
     });
     return true;

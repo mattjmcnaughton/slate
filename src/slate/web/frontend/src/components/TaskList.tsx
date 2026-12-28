@@ -18,6 +18,8 @@ export interface Group {
   extra?: React.ReactNode;
   hideDue?: boolean;
   tone?: "red";
+  /** No count beside the title. */
+  hideCount?: boolean;
   /** Rows in this group cannot be reordered (closed items, repeating ones). */
   fixed?: boolean;
   /** An action at the end of each row. */
@@ -145,7 +147,7 @@ export function TaskGroups({
             >
               {g.title}
               <span className="text-meta font-normal tabular-nums text-ink3">
-                {g.tasks.length || ""}
+                {g.hideCount ? "" : g.tasks.length || ""}
               </span>
               <span className="flex-1" />
               {g.aside}

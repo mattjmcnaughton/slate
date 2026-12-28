@@ -256,14 +256,8 @@ export function UpcomingPanel() {
   );
 }
 
-/** Inbox items have no home yet; raw captures wait in Triage instead. */
-export function useInbox() {
-  const { data } = useTasks(LISTS.inbox);
-  if (!data) return undefined;
-  return data
-    .filter((t) => !t.needs_triage)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at));
-}
+/** What Suggest asks the agent: shape each Triage item, by the owner's rules. */
+export const SUGGEST = "Suggest how to shape each item in my Triage into a clear task, by my rules";
 
 /** The Triage queue: raw captures meant to become tasks, oldest first. */
 export function useTriage() {
@@ -271,48 +265,8 @@ export function useTriage() {
   return useTasks(LISTS.triage).data?.filter((t) => t.needs_triage);
 }
 
-export function InboxPanel() {
-  const data = useInbox();
-  const compact = useCompact();
-  const go = useGo();
-  const ask = useAskAgent();
-  const phone = useIsPhone();
-  usePageContext({ projectId: null, areaId: null }, []);
-  return (
-    <PanelFrame
-      title="Inbox"
-      sub={data ? `${data.length} to file` : undefined}
-      actions={
-        data && data.length > 0 ? (
-          <button
-            type="button"
-            className={phone ? "btn-ghost btn-sm mr-1.5 font-medium" : "btn btn-sm"}
-            title="Slate files these by the rules in How I work"
-            onClick={() => ask("File my Inbox by my rules")}
-          >
-            <span className="caret" />
-            File
-          </button>
-        ) : (
-          <button type="button" className="btn-ghost btn-sm" onClick={() => go("/review")}>
-            Review queue
-          </button>
-        )
-      }
-    >
-      <AddLine />
-      {data ? (
-        <TaskGroups
-          compact={compact}
-          groups={[{ key: "inbox", tasks: data }]}
-          empty={<Empty title="Inbox zero" body="New items without a project land here." />}
-        />
-      ) : (
-        <RowsSkeleton />
-      )}
-    </PanelFrame>
-  );
-}
+/** A subtask shows with its parent's group; anything else needs a project or area. */
+const hasHome = (t: Task) => Boolean(t.project_id || t.area_id || t.parent_id);
 
 /** Who to show in All items: anyone, nobody yet, you, or one agent. */
 function AssigneeFilter() {
@@ -394,8 +348,15 @@ export function AllPanel() {
             ...STATUSES.filter((s) => s.value !== "done" && s.value !== "canceled").map((s) => ({
               key: s.value,
               title: s.label,
-              tasks: data.filter((t) => t.status === s.value),
+              tasks: data.filter((t) => t.status === s.value && hasHome(t)),
             })),
+            // Having no home is fine for a finished task: they gather here, uncounted.
+            {
+              key: "none",
+              title: "No project",
+              hideCount: true,
+              tasks: data.filter((t) => !hasHome(t)),
+            },
           ]}
           empty={
             assignee ? (
@@ -865,16 +826,16 @@ export function TriagePanel() {
           <button
             type="button"
             className={phone ? "btn-ghost btn-sm mr-1.5 font-medium" : "btn btn-sm"}
-            title="Slate turns these into tasks by the rules in How I work"
-            onClick={() => ask("Turn my Triage queue into clear tasks by my rules")}
+            title="Slate suggests a clearer title, a project or area, labels, and a date for each, by the rules in How I work"
+            onClick={() => ask(SUGGEST)}
           >
             <span className="caret" />
-            Shape
+            Suggest
           </button>
         ) : undefined
       }
     >
-      <AddLine placeholder="Capture anything: it waits here until you make it a task" />
+      <AddLine placeholder="Capture anything: new items wait here until they are clear tasks" />
       {data ? (
         <TaskGroups
           compact={compact}
@@ -882,7 +843,7 @@ export function TriagePanel() {
           empty={
             <Empty
               title="Nothing to triage"
-              body="Quick captures land here until you turn them into tasks."
+              body="New items without a project or area land here until you shape them."
             />
           }
         />

@@ -262,7 +262,6 @@ async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
         labels=[t.LabelRow(id=lb.id, name=lb.name) for lb in await uow.labels.list()],
         overdue=[task_row(x) for x in open_tasks if x.due_date and x.due_date < today][:50],
         due_today=[task_row(x) for x in open_tasks if x.due_date == today][:50],
-        inbox=[task_row(x) for x in open_tasks if x.is_inbox and x.parent_id is None][:50],
         needs_triage=[task_row(x) for x in open_tasks if x.needs_triage][:50],
         open_task_count=len(open_tasks),
         pending_change_count=len(await uow.pending_changes.list(PendingStatus.PENDING)),
@@ -465,7 +464,6 @@ async def _save_one(svc: TaskService, f: t.TaskFields) -> Task:
             Task(
                 title=(f.title or "").strip(),
                 description=f.description or "",
-                needs_triage=bool(f.needs_triage),
                 habit=bool(f.habit),
                 status=f.status or TaskStatus.TODO,
                 priority=f.priority or 0,
@@ -1696,8 +1694,8 @@ CATALOG: tuple[CatalogTool, ...] = (
         "get_overview",
         "read",
         "Start here. Today's date and time zone, the Agent mode, How I work, every area and open "
-        "project with ids and the owner's descriptions, every label and item type, overdue "
-        "tasks, tasks due today, Inbox tasks, counts, named agents, and the background agents "
+        "project with ids and the owner's descriptions, every label, overdue "
+        "tasks, tasks due today, the Triage queue, counts, named agents, and the background agents "
         "with their settings.",
         t.Empty,
         get_overview,

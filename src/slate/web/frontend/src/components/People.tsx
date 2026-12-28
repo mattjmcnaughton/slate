@@ -17,7 +17,6 @@ const NAMES: Record<string, string> = {
   mcp: "An MCP client",
   duplicates: "Duplicate detection",
   triage: "Triage",
-  categorize: "Categorize",
   cleanup: "Clean up",
   calendar: "Your calendar",
 };

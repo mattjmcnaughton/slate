@@ -128,7 +128,7 @@ def fake_model(monkeypatch):
     return install
 
 
-def test_triage_files_inbox_items_by_how_i_work_and_undo_reverts(fake_model):
+def test_triage_suggests_shapes_for_triage_items_that_wait_and_mark_them_triaged(fake_model):
     c = _app()
     assert save_key(c).status_code == 200
     c.patch("/api/agent/settings", json={"instructions": "Kitchen ideas are low priority."})
@@ -136,31 +136,63 @@ def test_triage_files_inbox_items_by_how_i_work_and_undo_reverts(fake_model):
     project = c.post(
         "/api/projects", json={"name": "Kitchen", "area_id": home["id"], "description": "Remodel"}
     ).json()
-    idea = _add(c, "What if the kitchen had open shelves")
-    chore = _add(c, "Order tiles", priority=4)
+    filed = _add(c, "Grout the backsplash", project_id=project["id"])
+    idea = _add(c, "kitchen open shelves??")
+    chore = _add(c, "tiles", priority=4)
+    yard = _add(c, "hose leaks")
+    assert not filed["needs_triage"] and idea["needs_triage"] and chore["needs_triage"]
     calls = fake_model(
         lambda: [
-            Suggestion(ref=idea["key"], priority=4, reason="Your rules say ideas are low."),
+            Suggestion(ref=idea["key"], area_id=home["id"], reason="A house idea."),
             Suggestion(
-                ref=chore["key"], project_id=project["id"], priority=2, reason="Kitchen work."
+                ref=chore["key"],
+                title="Order the backsplash tiles",
+                project_id=project["id"],
+                priority=2,
+                reason="Kitchen work.",
             ),
+            # A project the model made up is dropped, and then nothing is left to suggest.
+            Suggestion(ref=yard["key"], project_id=filed["id"], reason="Made up."),
+            Suggestion(ref=filed["key"], priority=1, reason="Not in Triage."),
         ]
     )
-    c.patch("/api/agents/triage", json={"mode": "autonomous"})
-    assert c.post("/api/agents/triage/run").json() == {"proposed": 0, "applied": 2}
-    assert "Kitchen ideas are low priority." in calls[0]
-    assert "- Home: House and yard" in calls[0]
-    assert f"- {project['id']} — Kitchen (area Home): Remodel" in calls[0]
-    assert c.get(f"/api/tasks/{idea['id']}").json()["priority"] == 4
-    moved = c.get(f"/api/tasks/{chore['id']}").json()
-    assert (moved["project_id"], moved["priority"]) == (project["id"], 2)
-    filed = next(p for p in _changes(c, "applied") if p["task_id"] == chore["id"])
-    assert {ch["field"] for ch in filed["changes"]} == {"project_id", "priority"}
-    c.post(f"/api/pending-changes/{filed['id']}/undo")
-    back = c.get(f"/api/tasks/{chore['id']}").json()
-    assert (back["project_id"], back["priority"]) == (None, 4)
+    # Auto mode applies easy changes at once, but a suggestion marks the item triaged,
+    # so it waits for the owner.
+    c.patch("/api/agents/triage", json={"mode": "auto"})
+    assert c.post("/api/agents/triage/run").json() == {"proposed": 2, "applied": 0}
+    sent = calls[0]
+    assert "Kitchen ideas are low priority." in sent
+    assert f"- {home['id']} — Home: House and yard" in sent
+    assert f"- {project['id']} — Kitchen (area Home): Remodel" in sent
+    assert idea["key"] in sent and yard["key"] in sent and filed["key"] not in sent
+    shape = next(p for p in _changes(c, "pending") if p["task_id"] == chore["id"])
+    assert shape["changes"] == [
+        {"field": "title", "from": "tiles", "to": "Order the backsplash tiles"},
+        {"field": "project_id", "from": None, "to": "Kitchen"},
+        {"field": "priority", "from": "4", "to": "2"},
+        {"field": "triage", "from": "Needs triage", "to": "Triaged"},
+    ]
+    assert c.post(f"/api/pending-changes/{shape['id']}/apply", json={}).status_code == 200
+    done = c.get(f"/api/tasks/{chore['id']}").json()
+    assert (done["title"], done["project_id"], done["needs_triage"]) == (
+        "Order the backsplash tiles",
+        project["id"],
+        False,
+    )
+    area = next(p for p in _changes(c, "pending") if p["task_id"] == idea["id"])
+    c.post(f"/api/pending-changes/{area['id']}/apply", json={})
+    placed = c.get(f"/api/tasks/{idea['id']}").json()
+    assert (placed["area_id"], placed["needs_triage"]) == (home["id"], False)
 
-    # Nothing new in the Inbox: no model call.
+    c.post(f"/api/pending-changes/{shape['id']}/undo")
+    back = c.get(f"/api/tasks/{chore['id']}").json()
+    assert (back["title"], back["project_id"], back["priority"], back["needs_triage"]) == (
+        "tiles",
+        None,
+        4,
+        True,
+    )
+    # Nothing new in Triage: no model call.
     assert c.post("/api/agents/triage/run").json() == {"proposed": 0, "applied": 0}
     assert len(calls) == 1
 
@@ -172,21 +204,6 @@ def test_triage_waits_without_the_owners_key(fake_model):
     ran = c.post("/api/agents/triage/run").json()
     assert ran == {"proposed": 0, "applied": 0, "skipped": "no_key"}
     assert calls == []
-
-
-@pytest.fixture
-def fake_place(monkeypatch):
-    calls: list[str] = []
-
-    def install(make):
-        async def place(config, context):
-            calls.append(context)
-            return make()
-
-        monkeypatch.setattr(background, "place", place)
-        return calls
-
-    return install
 
 
 def test_undoing_a_proposal_returns_the_item_to_how_it_was_when_you_applied_it(fake_model):
@@ -210,86 +227,6 @@ def _app_with_clock():
     c = _app_from(container)
     assert save_key(c).status_code == 200
     return c, container.clock
-
-
-def test_categorize_proposes_moves_for_project_less_items_and_rechecks_on_a_new_project(
-    fake_model, fake_place
-):
-    c, clock = _app_with_clock()
-    home = c.post("/api/areas", json={"name": "Home", "description": "The house\n\nand *yard*"})
-    home = home.json()
-    kitchen = c.post(
-        "/api/projects",
-        json={"name": "Kitchen", "area_id": home["id"], "description": "The remodel"},
-    ).json()
-    c.post("/api/projects", json={"name": "Old", "status": "done"})
-    filed = _add(c, "Grout the backsplash", project_id=kitchen["id"])
-    tiles = _add(c, "Order tiles")
-    seeds = _add(c, "Order tomato seeds")
-    asked = _add(c, "Pick cabinet handles")
-    # Triage is still asking about this one, so categorize leaves it alone.
-    fake_model(lambda: [Suggestion(ref=asked["key"], priority=2, reason="Soon.")])
-    assert c.post("/api/agents/triage/run").json() == {"proposed": 1, "applied": 0}
-
-    calls = fake_place(
-        lambda: [
-            background.Placement(ref=tiles["key"], project_id=kitchen["id"], reason="Remodel."),
-            # A project the model made up is dropped.
-            background.Placement(ref=seeds["key"], project_id=filed["id"], reason="Made up."),
-        ]
-    )
-    assert c.post("/api/agents/categorize/run").json() == {"proposed": 1, "applied": 0}
-    sent = calls[0]
-    assert "Kitchen (area Home): The remodel" in sent and "Old" not in sent
-    # A multi-line description is folded onto its line.
-    assert "- Home: The house and *yard*" in sent
-    assert tiles["key"] in sent and seeds["key"] in sent
-    assert filed["key"] not in sent and asked["key"] not in sent
-    [p] = [p for p in _changes(c, "pending") if p["origin"] == "categorize"]
-    assert (p["task_id"], p["reason"]) == (tiles["id"], "Remodel.")
-    assert p["changes"] == [{"field": "project_id", "from": None, "to": "Kitchen"}]
-    c.post(f"/api/pending-changes/{p['id']}/apply", json={})
-    assert c.get(f"/api/tasks/{tiles['id']}").json()["project_id"] == kitchen["id"]
-
-    # Nothing changed: no model call.
-    assert c.post("/api/agents/categorize/run").json() == {"proposed": 0, "applied": 0}
-    assert len(calls) == 1
-    # A new project gives old items another look.
-    clock.advance(minutes=1)
-    c.post("/api/projects", json={"name": "Garden"})
-    c.post("/api/agents/categorize/run")
-    assert len(calls) == 2 and seeds["key"] in calls[1] and tiles["key"] not in calls[1]
-    # So does a changed area description.
-    c.post("/api/agents/categorize/run")
-    assert len(calls) == 2
-    clock.advance(minutes=1)
-    c.patch(f"/api/areas/{home['id']}", json={"description": "House, yard, and seeds"})
-    c.post("/api/agents/categorize/run")
-    assert len(calls) == 3 and "- Home: House, yard, and seeds" in calls[2]
-
-
-def test_categorize_works_through_a_backlog_in_batches_and_undo_restores(fake_place, monkeypatch):
-    c, clock = _app_with_clock()
-    monkeypatch.setattr(background, "CATEGORIZE_BATCH", 2)
-    garden = c.post("/api/projects", json={"name": "Garden"}).json()
-    items = []
-    for title in ("Turn the compost", "Order seeds", "Fix the hose"):
-        items.append(_add(c, title))
-        clock.advance(seconds=1)
-    hose = items[2]
-    calls = fake_place(lambda: [])
-    c.patch("/api/agents/categorize", json={"mode": "autonomous"})
-    c.post("/api/agents/categorize/run")
-    assert [x["key"] in calls[0] for x in items] == [True, True, False]
-    fake_place(
-        lambda: [background.Placement(ref=hose["key"], project_id=garden["id"], reason="Yard.")]
-    )
-    assert c.post("/api/agents/categorize/run").json() == {"proposed": 0, "applied": 1}
-    assert [x["key"] in calls[1] for x in items] == [False, False, True]
-    assert c.get(f"/api/tasks/{hose['id']}").json()["project_id"] == garden["id"]
-    [p] = _changes(c, "applied")
-    c.post(f"/api/pending-changes/{p['id']}/undo")
-    assert c.get(f"/api/tasks/{hose['id']}").json()["project_id"] is None
 
 
 def test_voice_memos_turn_into_text_and_empty_ones_are_refused():
@@ -413,9 +350,7 @@ def test_a_scheduled_agent_runs_at_its_hour_and_not_after_saves():
     assert c.patch("/api/agents/duplicates", json={"hour": 24}).status_code == 422
 
 
-def test_a_bulk_add_is_left_alone_and_later_items_are_still_triaged(
-    fake_model, fake_place, monkeypatch
-):
+def test_a_bulk_add_is_left_alone_and_later_items_are_still_triaged(fake_model, monkeypatch):
     c, clock = _app_with_clock()
     monkeypatch.setattr(background, "BULK_ITEMS", 3)
     c.post("/api/projects", json={"name": "Kitchen"})
@@ -423,23 +358,20 @@ def test_a_bulk_add_is_left_alone_and_later_items_are_still_triaged(
     for title in ("Order tiles", "Grout the backsplash", "Pick handles", "Paint the hallway"):
         _add(c, title)
     calls = fake_model(list)
-    places = fake_place(list)
     clock.advance(seconds=1)
-    for key in ("triage", "categorize", "cleanup", "duplicates"):
+    for key in ("triage", "cleanup", "duplicates"):
         ran = c.post(f"/api/agents/{key}/run").json()
         assert ran == {"proposed": 0, "applied": 0, "skipped": "bulk"}
-    assert calls == [] and places == [] and _changes(c) == []
+    assert calls == [] and _changes(c) == []
 
     clock.advance(seconds=1)
     new = _add(c, "Call the plumber")
     clock.advance(seconds=1)
     c.post("/api/agents/triage/run")
-    c.post("/api/agents/categorize/run")
     assert len(calls) == 1 and new["key"] in calls[0] and "Order tiles" not in calls[0]
-    assert len(places) == 1 and new["key"] in places[0] and "Order tiles" not in places[0]
 
 
-def test_triage_reads_every_new_inbox_item_in_one_run(fake_model):
+def test_triage_reads_every_new_triage_item_in_one_run(fake_model):
     c, clock = _app_with_clock()
     clock.advance(seconds=1)
     added = [_add(c, f"Errand number {n}") for n in range(17)]
@@ -494,7 +426,6 @@ def test_a_run_keeps_a_mode_the_owner_changed_while_the_model_was_thinking(monke
     # Settings tells the owner which agents send what they read to the AI provider.
     assert {k for k, a in agents.items() if a["uses_model"]} == {
         "triage",
-        "categorize",
         "cleanup",
         "plan",
     }
@@ -561,7 +492,7 @@ def test_an_agent_that_is_off_never_runs_and_keeps_its_mode_for_when_it_is_back_
     assert (off["enabled"], off["mode"]) == (False, "autonomous")
 
     # Not after a save, and not on Run now: nothing is sent to the model.
-    for key in ("duplicates", "categorize", "cleanup"):
+    for key in ("duplicates", "cleanup"):
         c.patch(f"/api/agents/{key}", json={"enabled": False})
     c.portal.call(runner.run_changed)
     ran = c.post("/api/agents/triage/run").json()

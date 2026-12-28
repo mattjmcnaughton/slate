@@ -298,6 +298,9 @@ class TaskService:
         await self.uow.activity.add(Activity(task_id=task_id, kind=kind, data=data, created_at=at))
 
     async def create(self, task: Task) -> Task:
+        # Triage is the one intake: a new item with no home waits there to be shaped.
+        # A subtask lives under its parent, so it never needs triage on its own.
+        task.needs_triage = task.project_id is None and task.area_id is None and not task.parent_id
         if task.recurrence is not None and task.due_date is None:
             task.due_date = first_on_or_after(task.recurrence, await self.today())
             if task.due_time is None:

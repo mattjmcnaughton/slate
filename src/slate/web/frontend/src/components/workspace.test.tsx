@@ -160,11 +160,11 @@ describe("the agent beside the lists", () => {
 
   it("Escape closes an open item and never leaves the list", async () => {
     render(
-      <StoryApp params={{ route: "/inbox", desk: { conversation: "none" } }}>{null}</StoryApp>,
+      <StoryApp params={{ route: "/triage", desk: { conversation: "none" } }}>{null}</StoryApp>,
     );
-    await screen.findByRole("region", { name: "Inbox" });
+    await screen.findByRole("region", { name: "Triage" });
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.getByRole("region", { name: "Inbox" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Triage" })).toBeTruthy();
   });
 
   it("Add saves at once while a reply is streaming; Ask waits for it", async () => {
@@ -250,8 +250,10 @@ describe("the agent beside the lists", () => {
     render(<StoryApp params={{ route: "/today" }}>{null}</StoryApp>);
     await screen.findByText(/Two things are overdue/);
     fireEvent.click(screen.getByRole("button", { name: "Conversations" }));
-    fireEvent.click(await screen.findByRole("button", { name: /^Triage my Inbox by my rules/ }));
-    expect(await screen.findByText(/Filed 6 items by your rules/)).toBeTruthy();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Suggest how to shape each item in my Triage/ }),
+    );
+    expect(await screen.findByText(/I suggested a shape for 6 items/)).toBeTruthy();
     expect(screen.queryByText(/Two things are overdue/)).toBeNull();
   });
 });
@@ -277,18 +279,20 @@ describe("phone layout", () => {
       expect(within(tabs).queryByRole("button", { name: /Ask/ })).toBeNull();
       expect(screen.queryByRole("region", { name: "Slate" })).toBeNull();
 
-      fireEvent.click(within(tabs).getByRole("button", { name: /Inbox/ }));
-      await screen.findByRole("region", { name: "Inbox" });
+      fireEvent.click(within(tabs).getByRole("button", { name: /Triage/ }));
+      await screen.findByRole("region", { name: "Triage" });
       fireEvent.change(slateBox(), { target: { value: "What is overdue?" } });
       fireEvent.click(screen.getByRole("button", { name: /^Ask/ }));
       const sheet = await screen.findByRole("region", { name: "Slate" });
       expect(within(sheet).getByText("What is overdue?")).toBeTruthy();
       await waitFor(() => expect(sent).toHaveLength(1));
       // The list is still under the sheet, and the tabs are still there.
-      expect(screen.getByRole("region", { name: "Inbox" })).toBeTruthy();
-      expect(within(tabs).getByRole("button", { name: /Inbox/ }).getAttribute("aria-current")).toBe(
-        "page",
-      );
+      expect(screen.getByRole("region", { name: "Triage" })).toBeTruthy();
+      expect(
+        within(tabs)
+          .getByRole("button", { name: /Triage/ })
+          .getAttribute("aria-current"),
+      ).toBe("page");
     } finally {
       phone = false;
     }
@@ -368,14 +372,14 @@ describe("first run", () => {
     expect(within(steps).getByText("Skipped")).toBeTruthy();
     expect(step(/Choose your background agents/).getAttribute("aria-expanded")).toBe("true");
     const switches = within(steps).getAllByRole("switch");
-    expect(switches.map((x) => x.getAttribute("aria-checked"))).toEqual(Array(5).fill("false"));
+    expect(switches.map((x) => x.getAttribute("aria-checked"))).toEqual(Array(4).fill("false"));
 
     fireEvent.click(within(steps).getByRole("switch", { name: "Turn on Duplicate detection" }));
     await waitFor(() =>
       expect(screen.getByRole("region", { name: /Set up Slate · 2 of 5 done/ })).toBeTruthy(),
     );
     // Choosing agents is several choices: the step stays open until Next.
-    expect(within(steps).getAllByRole("switch")).toHaveLength(5);
+    expect(within(steps).getAllByRole("switch")).toHaveLength(4);
     fireEvent.click(within(steps).getByRole("button", { name: "Next" }));
     expect(step(/Write how you work/).getAttribute("aria-expanded")).toBe("true");
     expect(within(steps).queryAllByRole("switch")).toHaveLength(0);

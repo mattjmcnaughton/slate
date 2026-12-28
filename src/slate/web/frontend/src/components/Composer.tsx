@@ -23,7 +23,7 @@ export const composer = {
 };
 
 /**
- * Hand the agent a request from elsewhere in the app, such as Inbox's Triage: the agent
+ * Hand the agent a request from elsewhere in the app, such as Triage's Suggest: the agent
  * opens with the words in its box. Goes to Settings when the agent cannot answer yet.
  */
 export function useAskAgent() {
@@ -56,8 +56,8 @@ export function useWhere(): string {
   const lookups = useLookups();
   if (page.projectId) return lookups.projects.get(page.projectId)?.name ?? "this project";
   if (page.areaId) return lookups.areas.get(page.areaId)?.name ?? "this area";
-  if (page.needsTriage) return "Triage";
-  return page.dueToday ? "Today" : "Inbox";
+  // Everything new without a home starts in Triage.
+  return page.dueToday ? "Today" : "Triage";
 }
 
 const WAVE = [5, 9, 14, 8, 17, 11, 6, 13, 18, 10, 7, 15, 12, 6, 16, 9, 13, 7, 11, 17, 8, 14, 6, 10];

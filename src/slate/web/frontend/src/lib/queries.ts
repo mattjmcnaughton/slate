@@ -102,7 +102,6 @@ export function agendaQuery(qc: QueryClient, days = 14) {
 
 /** The lists the side panels show. One key per list, so the rail's counts share the fetch. */
 export const LISTS = {
-  inbox: { inbox: true, top_level: true } satisfies TaskQuery,
   all: { top_level: true, sort: "rank" } satisfies TaskQuery,
   /** All items as a board: open ones and what closed since `since` (the Done column). */
   allBoard: (since: string): TaskQuery => ({ top_level: true, sort: "rank", closed_after: since }),
@@ -646,7 +645,7 @@ export function useCommentMutations(taskId: string) {
   };
 }
 
-/** Tasks in a deleted project are kept; the server moves them to the Inbox. */
+/** Tasks in a deleted project are kept; the server leaves them with no project. */
 export function useDeleteProject() {
   const qc = useQueryClient();
   return useMutation({

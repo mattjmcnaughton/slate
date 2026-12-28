@@ -380,17 +380,26 @@ def test_refused_account_can_switch_to_another():
         assert c.get("/api/me").json()["name"] == "Me"
 
 
-def test_the_triage_queue_holds_raw_captures_until_they_are_triaged(client):
+def test_new_items_without_a_home_wait_in_triage_until_they_are_triaged(client):
     _sign_in(client)
-    idea = client.post("/api/tasks", json={"title": "Podcast idea", "needs_triage": True}).json()
-    jotted = {"text": "garden path fri", "needs_triage": True}
-    jot = client.post("/api/tasks/quick-add", json=jotted).json()
+    home = client.post("/api/areas", json={"name": "Home"}).json()
+    garden = client.post("/api/projects", json={"name": "Garden"}).json()
+    idea = client.post("/api/tasks", json={"title": "Podcast idea"}).json()
+    jot = client.post("/api/tasks/quick-add", json={"text": "garden path fri"}).json()
     assert (jot["title"], jot["due_date"], jot["needs_triage"]) == (
         "garden path",
         "2026-11-27",
         True,
     )
-    client.post("/api/tasks", json={"title": "Pay rent", "due_string": "fri"})
+    # Made with a home, by field or by token, or under a parent: not triage.
+    housed = [
+        client.post("/api/tasks", json={"title": "Pay rent", "area_id": home["id"]}).json(),
+        client.post("/api/tasks/quick-add", json={"text": "Mulch #Garden"}).json(),
+        client.post("/api/tasks/quick-add", json={"text": "Weed", "project_id": garden["id"]}),
+        client.post("/api/tasks", json={"title": "Script it", "parent_id": idea["id"]}).json(),
+    ]
+    housed[2] = housed[2].json()
+    assert [t["needs_triage"] for t in housed] == [False] * 4
     assert (idea["needs_triage"], idea["habit"]) == (True, False)
 
     queue = client.get("/api/tasks", params={"needs_triage": True}).json()
@@ -404,6 +413,8 @@ def test_the_triage_queue_holds_raw_captures_until_they_are_triaged(client):
     assert {"field": "needs_triage", "from": True, "to": False}.items() <= history[-1][
         "data"
     ].items()
+    # Triaged with no home is a finished item: it stays out of Triage.
+    assert done["project_id"] is None and done["area_id"] is None
     assert client.get("/api/item-types").status_code == 404
 
 

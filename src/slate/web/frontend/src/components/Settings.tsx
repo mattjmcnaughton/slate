@@ -38,6 +38,7 @@ import { Markdown } from "./Markdown";
 import { ModelKeySection } from "./ModelKey";
 import { Notifications } from "./Notifications";
 import { signOut } from "./Palette";
+import { SUGGEST } from "./Panels";
 import { Avatar } from "./People";
 import { ModeSeg, modeDoes } from "./Review";
 import { Switch } from "./Switch";
@@ -148,14 +149,14 @@ function RulesTab() {
             type="button"
             className="btn mt-2 w-full"
             onClick={() => {
-              go("/inbox");
-              window.setTimeout(() => ask("Triage my Inbox by my rules"), 50);
+              go("/triage");
+              window.setTimeout(() => ask(SUGGEST), 50);
             }}
           >
-            Triage my Inbox
+            Suggest for my Triage
           </button>
           <p className="mt-2 text-meta text-ink3">
-            Slate proposes where each Inbox item goes, with the rule it used.
+            Slate suggests how to shape each Triage item, with the rule it used.
           </p>
         </aside>
       </div>
@@ -397,8 +398,8 @@ function AgentsTab() {
         )}
         {agents.data && agents.data.length === 0 && (
           <p className="py-5 text-ui text-ink3">
-            Background agents (duplicate detection, triage, categorize, clean up) are not available
-            on this server yet.
+            Background agents (duplicate detection, triage, clean up) are not available on this
+            server yet.
           </p>
         )}
         <McpAgents />

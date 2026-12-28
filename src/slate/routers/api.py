@@ -512,7 +512,7 @@ async def list_tasks(
     svc: ServiceDep,
     project_id: UUID | None = None,
     area_id: UUID | None = None,
-    inbox: bool = False,
+    inbox: Annotated[bool, Query(description="Only tasks with no project and no area")] = False,
     parent_id: UUID | None = None,
     top_level: Annotated[bool, Query(description="Only tasks without a parent")] = False,
     status: Annotated[list[TaskStatus] | None, Query()] = None,
@@ -643,7 +643,6 @@ async def quick_add(body: QuickAddIn, svc: ServiceDep) -> TaskOut:
     task = Task(
         title=title,
         description=description,
-        needs_triage=body.needs_triage,
         status=TaskStatus(r.status) if r.status else TaskStatus.TODO,
         priority=r.priority or 0,
         project_id=project_id,

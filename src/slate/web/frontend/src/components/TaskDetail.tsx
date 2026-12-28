@@ -28,7 +28,6 @@ import {
   IconCalendar,
   IconClose,
   IconFlame,
-  IconInbox,
   IconRepeat,
   IconTrash,
   IconTriage,
@@ -328,8 +327,7 @@ function Properties({ task }: { task: Task }) {
             </>
           ) : (
             <>
-              <IconInbox size={14} className="text-ink3" />
-              Inbox
+              <span className="text-ink3">No project</span>
             </>
           )}
         </PropButton>

@@ -57,7 +57,6 @@ export function useGlobalKeys(extra?: () => Binding[]) {
       { keys: "g t", when: free, run: go("/today") },
       { keys: "g u", when: free, run: go("/upcoming") },
       { keys: "g c", when: free, run: go("/calendar") },
-      { keys: "g i", when: free, run: go("/inbox") },
       { keys: "g a", when: free, run: go("/all") },
       { keys: "g p", when: free, run: go("/projects") },
       { keys: "g n", when: free, run: go("/triage") },

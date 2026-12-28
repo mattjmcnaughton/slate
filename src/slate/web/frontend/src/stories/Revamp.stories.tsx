@@ -78,7 +78,6 @@ export const AgentClosedDark = dark(AgentClosed);
 // --- Lists --------------------------------------------------------------------------
 
 export const Upcoming = view("/upcoming");
-export const Inbox = view("/inbox");
 export const Project = view(`/projects/${pid(1)}`);
 export const ProjectBoard = view(`/projects/${pid(1)}`, { agentClosed: true, board: true });
 export const ProjectBoardDark = dark(ProjectBoard);
@@ -118,7 +117,6 @@ export const PhoneTyping = phone(
 export const PhoneConversation = phone(view("/today", { agentSheet: true, touched }));
 export const PhoneConversationDark = dark(PhoneConversation);
 export const PhoneHistory = phone(view("/today", { agentSheet: true, agentList: true }));
-export const PhoneInbox = phone(view("/inbox"));
 /** A new account on a phone: Slate's sheet opens with the welcome and the setup steps. */
 export const PhoneFirstRun = phone(
   view(

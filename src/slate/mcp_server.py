@@ -46,8 +46,11 @@ and labels in the workspace of the person who connected you.
 - get_overview's how_i_work is the person's own description of how they triage, \
 label, and move items; and areas and projects carry the person's descriptions \
 of what belongs in them. Follow all of these when you add, file, or triage items.
-- Everything in Slate is meant to be done. Save a raw capture that is not yet a \
-clear task with needs_triage: true (the Triage queue); habit: true marks a routine.
+- Everything in Slate is meant to be done. Triage is the one intake: a new item \
+saved with no project and no area waits in the Triage queue (needs_triage: true) \
+until it is shaped. Suggest a clearer title, a project or area, labels, and a date, \
+and set needs_triage: false in the same save; never file Triage items otherwise. \
+habit: true marks a routine.
 - Use due_string and repeat_string for dates in words ("fri 5pm", "every weekday"); \
 never compute dates yourself. Leave a missing date empty. duration_minutes is how \
 long an item takes; a due date, due time, and duration make it a calendar block.

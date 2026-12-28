@@ -136,7 +136,6 @@ const SHEET: { title: string; rows: [string, string][] }[] = [
       ["g t", "Today"],
       ["g u", "Upcoming"],
       ["g c", "Calendar"],
-      ["g i", "Inbox"],
       ["g n", "Triage"],
       ["g a", "All items"],
       ["g r", "Review"],

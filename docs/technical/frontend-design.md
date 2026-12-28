@@ -4,7 +4,7 @@ One design system that merges two prototypes: **Ledger** (dense, dark,
 Linear-like) and **Daybook** (calm, light, serif planner).
 
 - **Structure is Ledger's everywhere on desktop:** a left sidebar (Today,
-  Upcoming, Inbox, All tasks, then areas with their projects nested), one-line
+  Upcoming, Triage, All tasks, then areas with their projects nested), one-line
   task rows, a detail pane that opens beside the list, and a slim bottom "mode
   line" that shows the keys for the selected task.
 - **Light theme (default) uses Daybook's palette.** Today and Upcoming use
@@ -13,7 +13,7 @@ Linear-like) and **Daybook** (calm, light, serif planner).
 - **Dark theme is Ledger's palette.** Toggle in the sidebar footer and the ⌘K
   palette; remember it in localStorage; default to the OS preference.
 - **Phone (≤ 640px):** Daybook's single column, a bottom tab bar (Today,
-  Upcoming, Inbox, Projects, All), a floating add button, the detail as a full
+  Upcoming, Triage, Projects, All), a floating add button, the detail as a full
   screen sheet, swipe right to complete, swipe left to open a date picker
   (Tomorrow, This weekend, Next week, plus a typed date).
 
@@ -46,7 +46,7 @@ Task keys like `SLT-42` in the dim color at the row start (desktop only).
 ## Keyboard
 
 Global: `⌘K`/`Ctrl+K` palette, `c` quick add, `/` search (palette in search
-mode), `?` shortcut sheet, `g t` Today, `g u` Upcoming, `g i` Inbox, `g a` All
+mode), `?` shortcut sheet, `g t` Today, `g u` Upcoming, `g n` Triage, `g a` All
 tasks, `g p` Projects, `Esc` closes the top layer.
 In lists: `j`/`k` move, `Enter` open, `x` select (multi), `e` complete,
 `s` status menu, `p` priority menu, `d` due (typed natural language),

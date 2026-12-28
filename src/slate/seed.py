@@ -147,12 +147,15 @@ async def seed_demo(svc: TaskService) -> None:
 
     async def add(**kw) -> Task:  # noqa: ANN003
         comments = kw.pop("comments", [])
+        triage = kw.pop("needs_triage", False)
         t = await svc.create(Task(**kw))
+        if t.needs_triage != triage:  # the demo's older items were triaged long ago
+            t = await svc.update(t.id, {"needs_triage": triage})
         for i, body in enumerate(comments):
             await svc.add_comment(t.id, body, created_at=ago(len(comments) - i))
         return t
 
-    # Inbox and daily life (Todoist side).
+    # Daily life (Todoist side): finished items need no project.
     await add(
         title="Call the dentist to reschedule", due_date=d(0), priority=2, label_ids=[calls.id]
     )
@@ -190,7 +193,7 @@ async def seed_demo(svc: TaskService) -> None:
         needs_triage=True,
         description="Small renovations, one room per episode? Or a newsletter. Priya would listen.",
     )
-    await add(title="Grout color: warm gray?", project_id=kitchen.id, needs_triage=True)
+    await add(title="Grout color: warm gray?", needs_triage=True)
     await add(title="Books people keep recommending", needs_triage=True)
 
     # Kitchen refresh.

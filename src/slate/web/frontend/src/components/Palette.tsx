@@ -22,7 +22,6 @@ import {
   IconCheck,
   IconColumns,
   IconExport,
-  IconInbox,
   IconMoon,
   IconPlus,
   IconProjects,
@@ -215,14 +214,6 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
         icon: <IconCalendar size={14} />,
         keys: "g c",
         run: go("/calendar"),
-      },
-      {
-        id: "inbox",
-        group: "Go to",
-        label: "Inbox",
-        icon: <IconInbox size={14} />,
-        keys: "g i",
-        run: go("/inbox"),
       },
       {
         id: "all",

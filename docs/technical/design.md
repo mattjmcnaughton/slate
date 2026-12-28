@@ -15,7 +15,7 @@ quick add). Product scope: https://ampcode.com/artifacts/personal-task-manager-v
 - **Workspace**: owns every area, project, label, and task. Each user has exactly
   one, created at first sign-in; nothing is shared across workspaces.
 - **Task**: also has a per-workspace `number`, shown as `SLT-<number>` (each
-  workspace starts at SLT-1); it never changes when the task moves. Belongs to a project, or directly to an area, or to neither (Inbox).
+  workspace starts at SLT-1); it never changes when the task moves. Belongs to a project, or directly to an area, or to neither (shown under No project in All items).
   Optional `parent_id` for subtasks, one level deep; subtasks cannot repeat.
   - `status`: `backlog | todo | in_progress | done | canceled`
   - `priority`: 0 none, 1 urgent, 2 high, 3 medium, 4 low (Linear's order)
@@ -24,8 +24,10 @@ quick add). Product scope: https://ampcode.com/artifacts/personal-task-manager-v
     (`fixed | after_completion`), `recurrence_dtstart`, `recurrence_text`,
     and `completed_runs`
   - labels, comments, an activity log
-  - `needs_triage`: a raw capture meant to become a task. It waits in the Triage
-    queue (`/triage`, and left out of the Inbox) until it is marked triaged.
+  - `needs_triage`: Triage is the one intake. `TaskService.create` sets it on every
+    new top-level item with no project and no area (quick add, capture, REST, MCP,
+    agents), and clears it otherwise. The item waits in the Triage queue (`/triage`;
+    `/inbox` and `/notes` land there) until it is marked triaged.
   - `habit`: a routine. A repeating habit's missed runs lapse instead of staying
     overdue, and done runs build a streak.
 - **Label**: name and color.
@@ -112,7 +114,7 @@ authenticator, or the real SQL repositories on a temp SQLite file.
 
 `just dev` runs the backend with `SLATE_STORAGE=memory`, `SLATE_AUTH=dev`, and
 `SLATE_SEED=demo`, which loads rich sample data (`seed.py`) relative to today:
-areas, projects with target dates, Inbox tasks, daily and weekly repeating
+areas, projects with target dates, items in Triage and items with no project, daily and weekly repeating
 tasks, overdue and upcoming tasks, subtasks, labels, comments, and activity.
 `just dev-sqlite` persists to `./data.db` instead.
 
@@ -259,12 +261,12 @@ The agents:
 - `duplicates`: no model call. Titles that say the same thing (case, punctuation,
   and filler words ignored) become a `merge_tasks` change: the newer item is
   canceled, its labels move to the older one, and both get a linking comment.
-- `triage`: one model call per run for every new Inbox item (a run never sees more
-  than a bulk add's 25), given the owner's AGENT.md ("How I work") and the area and
-  project descriptions. Changes project, labels, priority, or date. A call that fails
-  leaves the items for the next run.
-- `categorize`: one model call per run; moves project-less items, old ones too,
-  into the project they clearly belong in.
+- `triage`: one model call per run for every new item in Triage (a run never sees
+  more than a bulk add's 25), given the owner's AGENT.md ("How I work") and the area
+  and project descriptions. Suggests a clearer title, a project or area, labels,
+  priority, and a date; each suggestion also marks the item triaged, so it waits in
+  Review in auto mode too (only autonomous applies it). It never touches items that
+  are not in Triage. A call that fails leaves the items for the next run.
 - `cleanup`: one model call per run for items whose title and description run to
   at least 15 words, worked through in the order they were last saved. Rewrites
   unstructured free text as a clear task (a title that says what to do and a

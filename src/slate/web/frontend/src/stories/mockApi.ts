@@ -346,7 +346,7 @@ function demo(): Db {
     task(36, "Buy paint", { created_at: ago(0.4) }),
     task(37, "Dentist: move the appointment", { created_at: ago(3) }),
     task(38, "Renew passport", { created_at: ago(5) }),
-    task(39, "Ask Priya about the offsite budget", { created_at: ago(6) }),
+    task(39, "priya offsite budget?", { created_at: ago(6), needs_triage: true }),
     task(50, "Order compost for the raised beds", { created_at: ago(30 * 24) }),
     task(51, "podcast idea", { created_at: ago(2.5), description: PODCAST_DUMP }),
     task(40, "Piano: scales, then Clair de lune", {
@@ -807,33 +807,41 @@ function assistantData() {
       created_at: ago(3),
     }),
     bg(12, "triage", {
-      summary: "File “Ask Priya about the offsite budget”",
+      summary: "Shape SLT-39: priya offsite budget?",
       task_id: tid(39),
-      input: { ref: "SLT-39", project_id: pid(3), label_ids: [lid(2)], priority: 2 },
+      input: {
+        tasks: [
+          {
+            ref: "SLT-39",
+            title: "Ask Priya about the offsite budget",
+            project_id: pid(3),
+            label_ids: [lid(2)],
+            priority: 2,
+            needs_triage: false,
+          },
+        ],
+      },
       changes: [
-        fc("Project", "Inbox", "Q1 planning"),
+        fc("Title", "priya offsite budget?", "Ask Priya about the offsite budget"),
+        fc("Project", null, "Q1 planning"),
         fc("Label", null, "calls"),
         fc("Priority", null, "High"),
+        fc("Triage", "Needs triage", "Triaged"),
       ],
       undoable: false,
       reason:
         "The offsite agenda lives in Q1 planning and is due next week, so this needs an answer this week. Your rules batch calls on weekday afternoons.",
     }),
-    bg(13, "triage", {
-      summary: "Send “Look into a standing desk” to Triage",
-      task_id: tid(3),
-      input: { tasks: [{ ref: "SLT-3", needs_triage: true }] },
-      changes: [fc("Triage", null, "Needs triage")],
-      undoable: false,
-      reason:
-        "“Look into” has no end yet, and your rules say half-formed ideas wait in Triage until they are a clear task.",
-    }),
     bg(14, "triage", {
       status: "applied",
       auto_applied: true,
-      summary: "Filed “Pick up dry cleaning” under Home and labeled it errand",
+      summary: "Shaped “Pick up dry cleaning”: Home, errand, triaged",
       task_id: tid(41),
-      changes: [fc("Area", "Inbox", "Home"), fc("Label", null, "errand")],
+      changes: [
+        fc("Area", null, "Home"),
+        fc("Label", null, "errand"),
+        fc("Triage", "Needs triage", "Triaged"),
+      ],
       undoable: true,
       reason: "Your rules send anything about the house to Home, and errands get the errand label.",
       resolved_at: ago(1),
@@ -869,15 +877,6 @@ function assistantData() {
       undoable: false,
       reason: "A run-on brain dump with three separate ideas and an open question.",
       created_at: ago(2),
-    }),
-    bg(17, "categorize", {
-      summary: "Move SLT-50 to Garden beds: Order compost for the raised beds",
-      task_id: tid(50),
-      input: { tasks: [{ ref: "SLT-50", project_id: pid(5) }] },
-      changes: [fc("project_id", null, "Garden beds")],
-      undoable: false,
-      reason: "Compost for the raised beds is part of the Garden beds project.",
-      created_at: ago(0.2),
     }),
     // This morning's plan: times outside Work, and one errand moved to the weekend.
     planned(30, 1, "Call the dentist to reschedule", "08:00", 15, {
@@ -917,8 +916,8 @@ function assistantData() {
     earlier(
       3,
       26,
-      "Triage my Inbox by my rules",
-      "Filed 6 items by your rules. Two had no clear home, so I left them in the Inbox.",
+      "Suggest how to shape each item in my Triage",
+      "I suggested a shape for 6 items by your rules. They wait in Review; two had no clear home, so I suggested a title only.",
     ),
     earlier(
       4,
@@ -1339,6 +1338,8 @@ function save(t: Task, patch: Partial<Task>): Task {
 function create(fields: Partial<Task> & { title: string }): Task {
   const t = task(++db.seq, fields.title, { created_at: new Date().toISOString(), ...fields });
   if (t.project_id) t.area_id = null;
+  // As on the server: Triage is the one intake for anything new without a home.
+  t.needs_triage = !t.project_id && !t.area_id && !t.parent_id;
   if (t.parent_id) t.parent_key = db.tasks.find((x) => x.id === t.parent_id)?.key ?? null;
   db.tasks.push(t);
   const now = new Date().toISOString();
@@ -1948,26 +1949,14 @@ export const AGENTS: BackgroundAgent[] = [
   {
     key: "triage",
     name: "Triage",
-    does: "Files new Inbox items by the rules in How I work.",
-    runs: "After you add items to the Inbox",
+    does: "Suggests how to shape each new item in Triage: a clearer title, a project or area, labels, and a date, by your How I work and your area and project descriptions. Accepting a suggestion marks the item triaged.",
+    runs: "After you add items to Triage",
     enabled: true,
     mode: "auto",
     trigger: "save",
     hour: 8,
     uses_model: true,
     last_run_at: ago(1),
-  },
-  {
-    key: "categorize",
-    name: "Categorize",
-    does: "Moves items without a project into the project they clearly belong in, judged by the names and descriptions of your projects and areas.",
-    runs: "After you add items or change projects or areas",
-    enabled: true,
-    mode: "propose",
-    trigger: "save",
-    hour: 8,
-    uses_model: true,
-    last_run_at: ago(0.2),
   },
   {
     key: "cleanup",
