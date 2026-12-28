@@ -138,3 +138,11 @@ export function formatRelative(timestamp: string, now: Date = new Date()): strin
   if (secs < 7 * 86_400) return `${Math.floor(secs / 86_400)}d ago`;
   return then.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
+
+/** A board's Done column shows what closed in the last week. */
+export const DONE_DAYS = 7;
+
+/** The start of the Done column's week, as an ISO time (local midnight). */
+export function doneSince(today: string): string {
+  return new Date(`${addDays(today, -DONE_DAYS)}T00:00:00`).toISOString();
+}

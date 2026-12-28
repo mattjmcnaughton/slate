@@ -53,7 +53,8 @@ export interface Project {
   description: string;
   target_date: string | null;
   color: string | null;
-  position: number;
+  /** The owner's order of projects: sort ascending as plain strings. */
+  rank: string;
   progress_done: number;
   progress_total: number;
   open_count: number;
@@ -68,7 +69,6 @@ export interface ProjectIn {
   description?: string;
   target_date?: string | null;
   color?: string | null;
-  position?: number;
 }
 
 export type ProjectPatch = Partial<ProjectIn>;
@@ -149,6 +149,10 @@ export interface Task {
   /** Spike: how long it takes, in minutes. With a due time it is a block on the calendar. */
   duration_minutes?: number | null;
   recurrence: Recurrence | null;
+  /** The owner's order across every item: sort ascending as plain strings. */
+  rank: string;
+  /** The owner's order within its project; null outside one. */
+  project_rank: string | null;
   completed_runs: number;
   completed_at: string | null;
   assignee?: Assignee | null;
@@ -400,7 +404,27 @@ export interface Agenda {
   days: AgendaDay[];
 }
 
-export type TaskSort = "due" | "priority" | "created" | "updated" | "position";
+export type TaskSort = "due" | "priority" | "created" | "updated" | "rank" | "project_rank";
+
+/** Which order a move changes: across every item, or within the item's project. */
+export type RankOrder = "overall" | "project";
+
+/** Where an item or project moves: just before or after another, or to the top or bottom. */
+export interface Placement {
+  before?: string;
+  after?: string;
+  place?: "top" | "bottom";
+}
+
+export interface TaskRankIn extends Placement {
+  order?: RankOrder;
+  /** Also change the status (a drop on a board column). */
+  status?: TaskStatus;
+}
+
+export interface ProjectRankIn extends Placement {
+  status?: ProjectStatus;
+}
 
 export interface TaskQuery {
   /** Item type keys; any of them. */
@@ -422,6 +446,8 @@ export interface TaskQuery {
   assignee?: string;
   q?: string;
   include_closed?: boolean;
+  /** Also closed tasks completed at or after this ISO time. */
+  closed_after?: string;
   sort?: TaskSort;
   order?: "asc" | "desc";
   limit?: number;
@@ -756,6 +782,7 @@ export const api = {
   project: (id: string) => get<Project>(`/api/projects/${id}`),
   createProject: (body: ProjectIn) => post<Project>("/api/projects", body),
   patchProject: (id: string, body: ProjectPatch) => patch<Project>(`/api/projects/${id}`, body),
+  rankProject: (id: string, body: ProjectRankIn) => post<Project>(`/api/projects/${id}/rank`, body),
   deleteProject: (id: string) => del(`/api/projects/${id}`),
 
   labels: () => get<Label[]>("/api/labels"),
@@ -768,6 +795,7 @@ export const api = {
   createTask: (body: TaskIn) => post<Task>("/api/tasks", body),
   quickAdd: (body: QuickAddIn) => post<Task>("/api/tasks/quick-add", body),
   patchTask: (r: string, body: TaskPatch) => patch<Task>(`/api/tasks/${ref(r)}`, body),
+  rankTask: (r: string, body: TaskRankIn) => post<Task>(`/api/tasks/${ref(r)}/rank`, body),
   deleteTask: (r: string) => del(`/api/tasks/${ref(r)}`),
   trash: () => get<Task[]>("/api/trash"),
   restoreTask: (r: string) => post<Task>(`/api/trash/${ref(r)}/restore`),

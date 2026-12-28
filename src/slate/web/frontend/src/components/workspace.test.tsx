@@ -294,7 +294,7 @@ describe("first run", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Create project" }));
     const panel = screen.getByRole("region", { name: "Projects" });
-    expect(await within(panel).findByRole("button", { name: /Kitchen remodel/ })).toBeTruthy();
+    expect(await within(panel).findByRole("button", { name: /^Kitchen remodel/ })).toBeTruthy();
     expect(within(panel).getByRole("heading", { name: "Home" })).toBeTruthy();
   });
 });

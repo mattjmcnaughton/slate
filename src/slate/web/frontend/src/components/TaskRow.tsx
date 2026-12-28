@@ -21,6 +21,10 @@ interface Props {
   compact?: boolean;
   /** An agent changed this item and you have not opened it since. */
   agentMark?: boolean;
+  /** A handle to reorder the row, drawn at its start on hover (ranked lists). */
+  grip?: React.ReactNode;
+  /** No swiping while the row is being dragged. */
+  noSwipe?: boolean;
 }
 
 const SWIPE = 72;
@@ -34,6 +38,8 @@ export function TaskRow({
   type,
   compact,
   agentMark,
+  grip,
+  noSwipe,
 }: Props) {
   const selected = useUI((s) => s.selectedId === task.id);
   const checked = useUI((s) => s.checkedIds.includes(task.id));
@@ -63,6 +69,11 @@ export function TaskRow({
   const onTouchMove = (e: React.TouchEvent) => {
     const s = start.current;
     if (!s) return;
+    if (noSwipe) {
+      start.current = null;
+      setDx(0);
+      return;
+    }
     const t = e.touches[0];
     const mx = t.clientX - s.x;
     const my = t.clientY - s.y;
@@ -119,6 +130,11 @@ export function TaskRow({
       >
         {(selected || checked) && (
           <span className="absolute inset-y-0 left-0 w-[2px] bg-ink" aria-hidden />
+        )}
+        {grip && (
+          <span className="absolute inset-y-0 left-[3px] hidden w-[15px] items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 desk:flex">
+            {grip}
+          </span>
         )}
         {!compact && (
           <span className="hidden w-[52px] shrink-0 text-meta tabular-nums text-ink3 desk:block">

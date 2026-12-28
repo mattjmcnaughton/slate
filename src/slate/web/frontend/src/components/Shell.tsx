@@ -89,6 +89,22 @@ export function useGlobalKeys(extra?: () => Binding[]) {
         run: () => actionsRef.current.remove(targetIds()),
       },
       { keys: "delete", when: hasTarget, run: () => actionsRef.current.remove(targetIds()) },
+      ...(
+        [
+          ["alt+arrowup", "up"],
+          ["alt+arrowdown", "down"],
+          ["alt+shift+arrowup", "top"],
+          ["alt+shift+arrowdown", "bottom"],
+          ["alt+arrowleft", "left"],
+          ["alt+arrowright", "right"],
+        ] as const
+      ).map(
+        ([keys, step]): Binding => ({
+          keys,
+          when: () => free() && ui().selectedId !== null && ui().rankGroups !== null,
+          run: () => actionsRef.current.move(ui().selectedId as string, step),
+        }),
+      ),
       {
         keys: "v",
         when: () => free() && Boolean(ui().page.toggleView),
