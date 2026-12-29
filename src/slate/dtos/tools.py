@@ -118,6 +118,9 @@ class TaskRow(Out):
         default=None, description="Within its project; null outside one. " + RANK
     )
     updated_at: dt.datetime | None = Field(default=None, description="When it last changed.")
+    completed_at: dt.datetime | None = Field(
+        default=None, description="When it was done or canceled; null while open."
+    )
 
 
 class CommentRow(Out):
@@ -341,6 +344,10 @@ class EventRow(Out):
     task_key: str | None = Field(
         default=None, description="slate items: change these with save_tasks, not save_event."
     )
+    appointment: bool = Field(
+        default=False, description="slate items: an appointment, whose time never moves."
+    )
+    location: Untrusted | None = Field(default=None, description="slate items: where it is.")
 
 
 class EventList(Out):

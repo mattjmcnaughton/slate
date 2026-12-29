@@ -176,6 +176,7 @@ def task_row(task: Task, numbers: dict[UUID, int] | None = None) -> t.TaskRow:
         rank=task.rank,
         project_rank=task.project_rank,
         updated_at=task.updated_at,
+        completed_at=task.completed_at,
     )
 
 
@@ -1244,6 +1245,8 @@ async def find_events(svc: TaskService, a: t.DateRange) -> t.EventList:
             minutes=task.duration_minutes or 0,
             repeating=task.recurrence is not None,
             task_key=task_key(task.number or 0),
+            appointment=task.appointment,
+            location=task.location or None,
         )
         for task, day in await _slate_blocks(svc, a.start, a.end)
     ]
@@ -1721,8 +1724,8 @@ CATALOG: tuple[CatalogTool, ...] = (
         "find_events",
         "read",
         "What is on the calendar from start to end: events on the connected calendars, and "
-        "Slate items that have a time and a duration. Also lists the calendars save_event can "
-        "add to.",
+        "open Slate items that have a time and a duration. Done items are in find_finished. "
+        "Also lists the calendars save_event can add to.",
         t.DateRange,
         find_events,
     ),
@@ -1771,7 +1774,9 @@ CATALOG: tuple[CatalogTool, ...] = (
         "stays empty: never default it to today. deadline is the last day it can be done, set "
         "only when the person names a hard date ('by Friday'); the due date is the day "
         "planned to work on it. duration_minutes is how long it takes; with "
-        "a due time the item is a block on the calendar. assignee gives the item to 'me' (you), "
+        "a due time the item is a block on the calendar, and when the owner syncs a Slate "
+        "calendar it goes there too, with an appointment's location and people (nobody is "
+        "invited). assignee gives the item to 'me' (you), "
         "'owner' (the person), or an agent by id or name; 'none' unassigns. Each task is "
         "saved on its own: one that cannot be saved is listed in failed with its position "
         "and the reason, and the rest are saved. clear_repeat stops a repeat; leave "

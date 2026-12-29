@@ -1281,3 +1281,76 @@ def test_an_agent_reads_and_sets_a_deadline_and_undo_puts_it_back(client):
         out = mcp(client, key, "tools/call", {"name": "save_tasks", "arguments": args}).json()
         assert out["result"]["isError"] and "is not one date" in json.dumps(out), out
     assert client.get(f"/api/tasks/{ref}").json()["deadline"] == "2026-11-27"
+
+
+def test_an_agent_creates_reads_changes_and_deletes_an_appointment(client):
+    key, _ = _mcp_key(client)
+    _clients(client, "apply_everything")
+    u = lambda v: {"untrusted": v}  # noqa: E731
+    # Saturday 2026-11-21: "mon 3pm" is the 23rd. A time and no length gives an hour.
+    haircut = {
+        "title": "Haircut",
+        "appointment": True,
+        "due_string": "mon 3pm",
+        "location": "Supercuts, Main St",
+        "people": ["Sam", "Jo"],
+    }
+    [row] = call(client, key, "save_tasks", {"tasks": [haircut]})["tasks"]
+    ref = row["key"]
+    got = call(client, key, "get_task", {"ref": ref})
+    when = (got["due_date"], got["due_time"], got["duration_minutes"])
+    assert when == ("2026-11-23", "15:00:00", 60)
+    assert (got["appointment"], got["location"], got["people"]) == (
+        True,
+        u("Supercuts, Main St"),
+        [u("Sam"), u("Jo")],
+    )
+
+    # The calendar shows it as an appointment, with its place.
+    monday = {"start": "2026-11-23", "end": "2026-11-23"}
+    [event] = call(client, key, "find_events", monday)["events"]
+    assert (event["task_key"], event["appointment"], event["location"], event["minutes"]) == (
+        ref,
+        True,
+        u("Supercuts, Main St"),
+        60,
+    )
+
+    # A new length and people; then "" and [] clear the place and the people.
+    change = {"ref": ref, "duration_minutes": 45, "people": ["Sam"]}
+    [row] = call(client, key, "save_tasks", {"tasks": [change]})["tasks"]
+    assert (row["duration_minutes"], row["people"], row["location"]) == (
+        45,
+        [u("Sam")],
+        u("Supercuts, Main St"),
+    )
+    [row] = call(
+        client, key, "save_tasks", {"tasks": [{"ref": ref, "location": "", "people": []}]}
+    )["tasks"]
+    assert (row["appointment"], row["location"], row["people"]) == (True, None, [])
+    assert client.get(f"/api/tasks/{ref}").json()["location"] == ""
+
+    # Checked off afterward, it says when; reopened, that goes.
+    assert (
+        call(client, key, "find_tasks", {"appointment": True})["tasks"][0]["completed_at"] is None
+    )
+    call(client, key, "complete_task", {"ref": ref})
+    [done] = call(client, key, "find_tasks", {"appointment": True, "include_closed": True})["tasks"]
+    assert done["status"] == "done"
+    assert done["completed_at"].startswith(
+        client.get(f"/api/tasks/{ref}").json()["completed_at"][:19]
+    )
+    [row] = call(client, key, "reopen_task", {"ref": ref})["tasks"]
+    assert row["completed_at"] is None
+
+    # To the Trash and back, still an appointment at its time.
+    call(client, key, "save_tasks", {"tasks": [{"ref": ref, "location": "Elm St"}]})
+    call(client, key, "delete_task", {"ref": ref})
+    assert call(client, key, "find_tasks", {"appointment": True})["tasks"] == []
+    [row] = call(client, key, "restore_task", {"ref": ref})["tasks"]
+    assert (row["appointment"], row["location"], row["due_time"], row["duration_minutes"]) == (
+        True,
+        u("Elm St"),
+        "15:00:00",
+        45,
+    )

@@ -106,7 +106,7 @@ settings (`amp.mcpServers`):
 | `find_tasks` | read: filters, including `needs_triage` for the Triage queue, `trashed` for the Trash, and `updated_before` with `sort: updated` for stale work |
 | `get_task` | read: description, subtasks, comments, history, the stored repeat rule with its next dates (`recurrence`), a habit's streak |
 | `my_queue` | read: open items assigned to your agent |
-| `find_events` | read: what is on the calendar from `start` to `end` (at most 92 days): events on the connected calendars and Slate items with a time and duration; also the calendars `save_event` can add to |
+| `find_events` | read: what is on the calendar from `start` to `end` (at most 92 days): events on the connected calendars and open Slate items with a time and duration, each with whether it is an appointment and its place; also the calendars `save_event` can add to |
 | `get_free_busy` | read: busy and free spans per day, between `day_start` and `day_end` (9 to 6 unless sent); all-day events are listed and do not count as busy |
 | `find_finished` | read: what got done from `start` to `end`, including each run of a repeating item or habit |
 | `list_pending_changes` | read: the Review queue by status, newest first |
