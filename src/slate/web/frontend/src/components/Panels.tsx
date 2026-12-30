@@ -186,12 +186,21 @@ export function TodayPanel() {
           compact={compact}
           groups={[
             { key: "overdue", title: "Overdue", tasks: data.overdue, tone: "red" },
-            { key: "today", title: "To do", tasks: open, hideDue: true },
+            {
+              key: "today",
+              title: "To do",
+              tasks: open,
+              hideDue: true,
+              drop: { due_date: data.today },
+              dropWhenEmpty: true,
+            },
             {
               key: "done",
               title: "Done today",
               tasks: showDone ? allDone : justDone,
               hideDue: true,
+              drop: { status: "done" },
+              dropWhenEmpty: true,
               ran: (t) => runs.has(t.id),
             },
           ]}
@@ -277,6 +286,9 @@ export function UpcomingPanel() {
           title: dayTitle(d.date, data.today),
           tasks: d.tasks,
           hideDue: true,
+          drop: { due_date: d.date },
+          // An empty day this week is a place to drop; later ones would make the list jump.
+          dropWhenEmpty: diffDays(d.date, data.today) < 7,
           extra: d.ghosts.length ? (
             <>
               {d.ghosts.map((g) => (
@@ -293,7 +305,7 @@ export function UpcomingPanel() {
       sub={data && last ? `${formatShort(data.today)} to ${formatShort(last, data.today)}` : ""}
     >
       <AddLine placeholder="Add a task: Book flights fri #home" />
-      {data ? <TaskGroups groups={groups} compact={compact} /> : <RowsSkeleton />}
+      {data ? <TaskGroups groups={groups} compact={compact} statusTargets /> : <RowsSkeleton />}
     </PanelFrame>
   );
 }
@@ -391,6 +403,8 @@ export function AllPanel() {
               key: s.value,
               title: s.label,
               tasks: data.filter((t) => t.status === s.value && hasHome(t)),
+              drop: { status: s.value },
+              dropWhenEmpty: true,
             })),
             // Having no home is fine for a finished task: they gather here, uncounted.
             {
@@ -689,9 +703,17 @@ export function ProjectPanel({ id }: { id: string }) {
       key: s.value,
       title: s.label,
       tasks: open.filter((t) => t.status === s.value && !t.recurrence),
+      drop: { status: s.value },
+      dropWhenEmpty: true,
     })),
     { key: "recurring", title: "Recurring", tasks: open.filter((t) => t.recurrence) },
-    { key: "closed", title: "Done and canceled", tasks: closed, fixed: true },
+    {
+      key: "closed",
+      title: "Done and canceled",
+      tasks: closed,
+      fixed: true,
+      drop: { status: "done" },
+    },
   ];
   const days = project?.target_date && today ? diffDays(project.target_date, today) : null;
 

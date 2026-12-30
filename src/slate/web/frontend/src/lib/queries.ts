@@ -299,6 +299,26 @@ export function updateTaskInCache(qc: QueryClient, id: string, fn: (t: Task) => 
   }
 }
 
+/** Move a re-dated item to its new day in every agenda on hand (Overdue when it is past). */
+function regroupAgenda(qc: QueryClient, id: string) {
+  qc.setQueriesData<Agenda>({ queryKey: ["agenda"] }, (old) => {
+    if (!old) return old;
+    const task = [...old.overdue, ...old.days.flatMap((d) => d.tasks)].find((t) => t.id === id);
+    if (!task) return old;
+    const date = task.due_date;
+    const without = (list: Task[]) => list.filter((t) => t.id !== id);
+    const late = date !== null && date < old.today && (old.days[0]?.date ?? "") <= old.today;
+    return {
+      ...old,
+      overdue: late ? [...without(old.overdue), task] : without(old.overdue),
+      days: old.days.map((d) => ({
+        ...d,
+        tasks: d.date === date ? [...without(d.tasks), task] : without(d.tasks),
+      })),
+    };
+  });
+}
+
 type Snapshot = [QueryKey, unknown][];
 
 async function snapshot(qc: QueryClient): Promise<Snapshot> {
@@ -409,6 +429,7 @@ export function usePatchTask() {
         if (patch.clear_recurrence) next.recurrence = null;
         return next;
       });
+      if ("due_date" in patch) regroupAgenda(qc, id);
       return { snap, seq };
     },
     onError: (err, { id }, ctx) => {

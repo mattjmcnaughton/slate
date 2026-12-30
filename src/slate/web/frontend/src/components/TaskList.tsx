@@ -1,13 +1,36 @@
-import { DndContext, type DragEndEvent, useDndContext } from "@dnd-kit/core";
+import {
+  type Announcements,
+  type CollisionDetection,
+  DndContext,
+  type DragEndEvent,
+  DragOverlay,
+  type Modifier,
+  MeasuringStrategy,
+  type UniqueIdentifier,
+  closestCorners,
+  pointerWithin,
+  useDndContext,
+  useDraggable,
+  useDroppable,
+} from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
-import { useEffect } from "react";
-import type { RankOrder, Task } from "../lib/api";
+import { CSS, getEventCoordinates } from "@dnd-kit/utilities";
+import { useEffect, useRef, useState } from "react";
+import { useTaskActions } from "../lib/actions";
+import type { Placement, RankOrder, Task, TaskPatch, TaskStatus } from "../lib/api";
+import { formatDue } from "../lib/dates";
 import { useLookups, usePendingChanges, useRankTask, useToday } from "../lib/queries";
 import { useDesk } from "../stores/desk";
 import { type PageContext, useUI } from "../stores/ui";
 import { Grip, dropWithin, markDropped, swallowDropClick, useRankSensors } from "./Sortable";
 import { TaskRow, useVisibleIds } from "./TaskRow";
+import { STATUSES, StatusIcon, statusLabel } from "./icons";
+
+/** What a row dropped into a group takes on: the group's day, its status, or both. */
+export interface Drop {
+  due_date?: string;
+  status?: TaskStatus;
+}
 
 export interface Group {
   key: string;
@@ -20,8 +43,12 @@ export interface Group {
   tone?: "red";
   /** No count beside the title. */
   hideCount?: boolean;
-  /** Rows in this group cannot be reordered (closed items, repeating ones). */
+  /** Rows in this group cannot be reordered or dragged out (closed items). */
   fixed?: boolean;
+  /** Rows dragged here from another group take this. */
+  drop?: Drop;
+  /** While a row is dragged, show this group even when empty, as a place to drop it. */
+  dropWhenEmpty?: boolean;
   /** An action at the end of each row. */
   trailing?: (task: Task) => React.ReactNode;
   /** Rows that are a run of a repeating item finished today (see TaskRow's `ran`). */
@@ -30,34 +57,132 @@ export interface Group {
 
 type RowProps = React.ComponentProps<typeof TaskRow>;
 
-/** A row of a ranked list: drag it (long press on a phone), or focus its grip for keys. */
-function SortableRow(props: RowProps) {
+const GROUP = "group:";
+const STATUS = "status:";
+/** What the status strip offers while dragging; canceling stays a deliberate menu choice. */
+const STRIP = STATUSES.filter((s) => s.value !== "canceled");
+
+/** The pointer's target when there is a pointer; the nearest target for the keyboard. */
+const collide: CollisionDetection = (args) => {
+  const hits = pointerWithin(args);
+  return hits.length ? hits : closestCorners(args);
+};
+
+/**
+ * The dragged copy (at most 300px wide) rides beside the pointer, so the place under it
+ * stays visible: below and right of a mouse, kept on screen, and above a finger. Picked
+ * up with keys, it stays over the row.
+ */
+const besidePointer: Modifier = ({ transform, activatorEvent, draggingNodeRect, windowRect }) => {
+  const at = activatorEvent && getEventCoordinates(activatorEvent);
+  if (!at || !draggingNodeRect) return transform;
+  const x = at.x + transform.x;
+  const y = at.y + transform.y - draggingNodeRect.top;
+  const touch = "touches" in activatorEvent;
+  const right = windowRect ? windowRect.width - 308 : Number.POSITIVE_INFINITY;
+  const left = Math.max(8, Math.min(touch ? x - 100 : x + 14, right));
+  return { ...transform, x: left - draggingNodeRect.left, y: touch ? y - 64 : y + 14 };
+};
+
+/** A row picked up: the original fades while a copy follows the pointer. */
+function RowShell({
+  props,
+  label,
+  drag,
+}: {
+  props: RowProps;
+  label: string;
+  drag: Pick<
+    ReturnType<typeof useDraggable>,
+    "attributes" | "listeners" | "setNodeRef" | "setActivatorNodeRef"
+  > & { style?: React.CSSProperties };
+}) {
   const { active } = useDndContext();
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition } =
-    useSortable({ id: props.task.id });
-  const { onKeyDown, ...pointer } = listeners ?? {};
-  const dragging = active?.id === props.task.id;
+  const { onKeyDown, ...pointer } = drag.listeners ?? {};
   return (
     <div
-      ref={setNodeRef}
+      ref={drag.setNodeRef}
       {...pointer}
       onClickCapture={swallowDropClick}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={dragging ? "relative z-10 shadow-[var(--shadow)]" : undefined}
+      style={drag.style}
+      className={active?.id === props.task.id ? "opacity-40" : undefined}
     >
       <TaskRow
         {...props}
         noSwipe={active !== null}
         grip={
           <Grip
-            ref={setActivatorNodeRef}
-            {...attributes}
+            ref={drag.setActivatorNodeRef}
+            {...drag.attributes}
             onKeyDown={onKeyDown as React.KeyboardEventHandler<HTMLSpanElement>}
-            label={`Reorder ${props.task.title}`}
+            label={`${label} ${props.task.title}`}
+            hint={label === "Move" ? "Drag to another group" : undefined}
             className="h-6 w-[15px]"
           />
         }
       />
+    </div>
+  );
+}
+
+/** A row of a ranked list: drag it within its group or to another (long press on a phone). */
+function SortableRow(props: RowProps) {
+  const { transform, transition, ...drag } = useSortable({ id: props.task.id });
+  return (
+    <RowShell
+      props={props}
+      label="Reorder"
+      drag={{ ...drag, style: { transform: CSS.Translate.toString(transform), transition } }}
+    />
+  );
+}
+
+/** A row of a list in its own order (by date): it can only be dragged to another group. */
+function DraggableRow(props: RowProps) {
+  return <RowShell props={props} label="Move" drag={useDraggable({ id: props.task.id })} />;
+}
+
+/** A group as a place to drop: tinted while a row from elsewhere is over it. */
+function DropSection({
+  id,
+  lit,
+  className,
+  children,
+}: { id: string; lit: boolean; className: string; children: React.ReactNode }) {
+  const { setNodeRef } = useDroppable({ id: GROUP + id });
+  return (
+    <section
+      ref={setNodeRef}
+      className={`${className} transition-colors ${
+        lit
+          ? "relative bg-accent-soft after:pointer-events-none after:absolute after:inset-0 after:z-10 after:ring-2 after:ring-inset after:ring-accent after:content-['']"
+          : ""
+      }`}
+    >
+      {children}
+    </section>
+  );
+}
+
+function StatusTarget({
+  status,
+  lit,
+  current,
+}: { status: TaskStatus; lit: boolean; current: boolean }) {
+  const { setNodeRef } = useDroppable({ id: STATUS + status, disabled: current });
+  return (
+    <div
+      ref={setNodeRef}
+      className={`flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border px-2 text-ui transition-colors ${
+        lit
+          ? "border-accent bg-accent-soft text-ink"
+          : current
+            ? "border-line text-ink3 opacity-50"
+            : "border-line2 bg-panel text-ink2"
+      }`}
+    >
+      <StatusIcon status={status} />
+      <span className="truncate">{statusLabel(status)}</span>
     </div>
   );
 }
@@ -102,13 +227,25 @@ function useAgentMarks(): Set<string> {
   return new Set([...touched, ...recent].filter((id) => !seen.includes(id)));
 }
 
-/** Grouped one-line task rows; registers the rows for j/k in display order. */
+/** The nearest ancestor that scrolls vertically. */
+function scrollParent(el: HTMLElement | null): HTMLElement | null {
+  for (let n = el?.parentElement; n; n = n.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(n).overflowY)) return n;
+  }
+  return null;
+}
+
+/**
+ * Grouped one-line task rows; registers the rows for j/k in display order. Rows drag
+ * within a ranked group to reorder, and to a group with `drop` to take its day or status.
+ */
 export function TaskGroups({
   groups,
   hideWhere,
   empty,
   compact,
   rank,
+  statusTargets,
 }: {
   groups: Group[];
   hideWhere?: boolean;
@@ -116,49 +253,166 @@ export function TaskGroups({
   compact?: boolean;
   /** The owner's order these groups show: rows can be dragged within their group. */
   rank?: RankOrder;
+  /** While a row is dragged, offer a strip of statuses to drop it on (lists by date). */
+  statusTargets?: boolean;
 }) {
   const lookups = useLookups();
   const today = useToday();
   const marks = useAgentMarks();
   const sensors = useRankSensors();
   const rankTask = useRankTask();
+  const actions = useTaskActions();
+  const [dragged, setDragged] = useState<{ task: Task; from: string } | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  // The status strip covers the top of the scrolling list. It is fixed to the screen, not
+  // sticky in the list, so dnd-kit measures it where it is drawn while the list scrolls.
+  const listRef = useRef<HTMLDivElement>(null);
+  const [strip, setStrip] = useState<React.CSSProperties | null>(null);
   // A finished run is left off the cursor: E on it would finish the item's next run.
   useVisibleIds(groups.flatMap((g) => g.tasks.filter((t) => !g.ran?.(t)).map((t) => t.id)));
   useRankGroups(rank, groups);
-  const nonEmpty = groups.filter((g) => g.tasks.length || g.extra);
+  const movable = statusTargets || groups.some((g) => g.drop);
+  const nonEmpty = groups.filter(
+    (g) => g.tasks.length || g.extra || (dragged && g.drop && g.dropWhenEmpty),
+  );
   if (!nonEmpty.length && empty) return <>{empty}</>;
+
+  const groupOf = (id: UniqueIdentifier) => groups.find((g) => g.tasks.some((t) => t.id === id));
+  /** The group key or `status:x` a drag is over. */
+  const targetOf = (id: UniqueIdentifier | undefined): string | null => {
+    if (id === undefined) return null;
+    const s = String(id);
+    if (s.startsWith(STATUS)) return s;
+    if (s.startsWith(GROUP)) return s.slice(GROUP.length);
+    return groupOf(id)?.key ?? null;
+  };
+  const describe = (drop: Drop) =>
+    [
+      drop.due_date && today ? formatDue(drop.due_date, today) : "",
+      drop.status && statusLabel(drop.status),
+    ]
+      .filter(Boolean)
+      .join(", ");
+  /** A drop target in words: a status, or what its group's drop sets. */
+  const nameOf = (target: string) => {
+    if (target.startsWith(STATUS)) return statusLabel(target.slice(STATUS.length) as TaskStatus);
+    const drop = groups.find((g) => g.key === target)?.drop;
+    return (drop && describe(drop)) || target;
+  };
+  /** Whether the dragged row would change by dropping on `target`. */
+  const takes = (target: string | null) => {
+    if (!dragged || !target || target === dragged.from) return false;
+    if (target.startsWith(STATUS)) return target !== STATUS + dragged.task.status;
+    return Boolean(groups.find((g) => g.key === target)?.drop);
+  };
+  /** Give `task` what `drop` says, with Undo; closed items dropped among open ones reopen. */
+  const moveTo = (task: Task, drop: Drop, place: Placement) => {
+    const patch: TaskPatch = {};
+    if (drop.due_date && drop.due_date !== task.due_date) patch.due_date = drop.due_date;
+    const closed = task.status === "done" || task.status === "canceled";
+    const status = drop.status ?? (closed ? "todo" : undefined);
+    if (status && status !== task.status) patch.status = status;
+    if (!patch.due_date && !patch.status) return;
+    const toast = useUI.getState().toast;
+    if (patch.status === "done") {
+      if (task.recurrence) {
+        toast({
+          tone: "warn",
+          message: "Repeating items finish a run with E and move to their next date.",
+        });
+        return;
+      }
+      if (patch.due_date) actions.patch([task.id], { due_date: patch.due_date });
+      // Completing has its own toast with Undo.
+      actions.setStatus([task.id], "done");
+      return;
+    }
+    if (rank && patch.status && !patch.due_date) {
+      rankTask.mutate({ id: task.id, to: { ...place, order: rank, status: patch.status } });
+    } else {
+      actions.patch([task.id], patch);
+    }
+    toast({
+      message: `Moved ${task.key} to ${describe({ due_date: patch.due_date ?? undefined, status: patch.status })}`,
+      action: {
+        label: "Undo",
+        run: () => {
+          const back: TaskPatch = {};
+          if (patch.due_date) back.due_date = task.due_date;
+          if (patch.status && task.status !== "done") back.status = task.status;
+          if (back.due_date !== undefined || back.status) actions.patch([task.id], back);
+          if (patch.status && task.status === "done") actions.setStatus([task.id], "done");
+        },
+      },
+    });
+  };
+
   const onDragEnd = (e: DragEndEvent) => {
     markDropped();
-    const group = groups.find((g) => !g.fixed && g.tasks.some((t) => t.id === e.active.id));
-    const to =
-      group &&
-      dropWithin(
-        group.tasks.map((t) => t.id),
-        e,
-      );
-    if (to && rank) rankTask.mutate({ id: String(e.active.id), to: { ...to, order: rank } });
+    const from = dragged;
+    setDragged(null);
+    setOver(null);
+    const target = targetOf(e.over?.id);
+    if (!from || !target || !e.over) return;
+    if (target.startsWith(STATUS)) {
+      moveTo(from.task, { status: target.slice(STATUS.length) as TaskStatus }, {});
+      return;
+    }
+    const group = groups.find((g) => g.key === target);
+    if (!group) return;
+    if (group.key === from.from) {
+      const to =
+        rank && !group.fixed
+          ? dropWithin(
+              group.tasks.map((t) => t.id),
+              e,
+            )
+          : null;
+      if (to && rank) rankTask.mutate({ id: from.task.id, to: { ...to, order: rank } });
+      return;
+    }
+    if (!group.drop) return;
+    const onRow = !String(e.over.id).startsWith(GROUP);
+    moveTo(from.task, group.drop, onRow ? { before: String(e.over.id) } : {});
   };
+  const announcements: Announcements = {
+    onDragStart: ({ active }) =>
+      `Picked up ${groupOf(active.id)?.tasks.find((t) => t.id === active.id)?.title ?? "item"}.`,
+    onDragOver: ({ over: o }) => {
+      const t = targetOf(o?.id);
+      if (t && takes(t)) return `Over ${nameOf(t)}.`;
+      return t && t === dragged?.from ? "In its own group." : "Not over a place to drop.";
+    },
+    onDragEnd: ({ over: o }) => {
+      const t = targetOf(o?.id);
+      return t && takes(t) ? `Moved to ${nameOf(t)}.` : "Dropped.";
+    },
+    onDragCancel: () => "Put back where it was.",
+  };
+
   const list = (
-    <div className="pb-10">
-      {nonEmpty.map((g) => (
-        <section key={g.key} className="mt-5 first:mt-2">
-          {g.title && (
-            <h2
-              className={`flex items-baseline gap-2 border-b border-line px-4 pb-1.5 text-ui font-semibold desk:px-5 ${
-                g.tone === "red" ? "text-red" : "text-ink"
-              }`}
-            >
-              {g.title}
-              <span className="text-meta font-normal tabular-nums text-ink3">
-                {g.hideCount ? "" : g.tasks.length || ""}
-              </span>
-              <span className="flex-1" />
-              {g.aside}
-            </h2>
-          )}
-          <div>
+    <div ref={listRef} className="pb-10">
+      {strip && dragged && (
+        <div style={strip} className="fixed z-20">
+          <div className="flex gap-1.5 border-b border-line bg-panel/95 px-3 py-2 backdrop-blur desk:px-4">
+            {STRIP.map((s) => (
+              <StatusTarget
+                key={s.value}
+                status={s.value}
+                lit={over === STATUS + s.value}
+                current={dragged.task.status === s.value}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+      {nonEmpty.map((g) => {
+        const rows = (
+          <>
             {rank && !g.fixed ? (
               <SortableContext
+                key={g.key}
+                id={g.key}
                 items={g.tasks.map((t) => t.id)}
                 strategy={verticalListSortingStrategy}
               >
@@ -167,12 +421,50 @@ export function TaskGroups({
                 ))}
               </SortableContext>
             ) : (
-              g.tasks.map((t) => <TaskRow key={t.id} {...rowProps(t, g)} />)
+              g.tasks.map((t) =>
+                movable && !g.fixed && !g.ran?.(t) ? (
+                  <DraggableRow key={t.id} {...rowProps(t, g)} />
+                ) : (
+                  <TaskRow key={t.id} {...rowProps(t, g)} />
+                ),
+              )
             )}
             {g.extra}
-          </div>
-        </section>
-      ))}
+          </>
+        );
+        const head = g.title && (
+          <h2
+            className={`flex items-baseline gap-2 border-b border-line px-4 pb-1.5 text-ui font-semibold desk:px-5 ${
+              g.tone === "red" ? "text-red" : "text-ink"
+            }`}
+          >
+            {g.title}
+            <span className="text-meta font-normal tabular-nums text-ink3">
+              {g.hideCount ? "" : g.tasks.length || ""}
+            </span>
+            <span className="flex-1" />
+            {g.aside}
+          </h2>
+        );
+        // Empty groups shown only as drop targets sit close together.
+        const spacing = g.tasks.length || g.extra ? "mt-5 first:mt-2" : "mt-2 pt-1.5";
+        return g.drop && (rank || movable) ? (
+          <DropSection
+            key={g.key}
+            id={g.key}
+            lit={over === g.key && takes(g.key)}
+            className={spacing}
+          >
+            {head}
+            {rows}
+          </DropSection>
+        ) : (
+          <section key={g.key} className={spacing}>
+            {head}
+            {rows}
+          </section>
+        );
+      })}
     </div>
   );
   function rowProps(t: Task, g: Group): RowProps {
@@ -188,10 +480,40 @@ export function TaskGroups({
       ran: g.ran?.(t),
     };
   }
-  if (!rank) return list;
+  if (!rank && !movable) return list;
   return (
-    <DndContext sensors={sensors} onDragEnd={onDragEnd} onDragCancel={markDropped}>
+    <DndContext
+      sensors={sensors}
+      collisionDetection={collide}
+      measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+      accessibility={{ announcements }}
+      onDragStart={(e) => {
+        const g = groupOf(e.active.id);
+        const task = g?.tasks.find((t) => t.id === e.active.id);
+        if (g && task) setDragged({ task, from: g.key });
+        const box = statusTargets && scrollParent(listRef.current)?.getBoundingClientRect();
+        setStrip(box ? { top: box.top, left: box.left, width: box.width } : null);
+      }}
+      onDragOver={(e) => setOver(targetOf(e.over?.id))}
+      onDragEnd={onDragEnd}
+      onDragCancel={() => {
+        markDropped();
+        setDragged(null);
+        setOver(null);
+      }}
+    >
       {list}
+      <DragOverlay dropAnimation={null} modifiers={[besidePointer]}>
+        {dragged ? (
+          <div className="flex h-10 w-fit max-w-[300px] items-center gap-2 rounded-md border border-line2 bg-panel px-3 text-ui text-ink shadow-[var(--shadow)]">
+            <StatusIcon status={dragged.task.status} />
+            <span className="min-w-0 flex-1 truncate">{dragged.task.title}</span>
+            {takes(over) && over && (
+              <span className="shrink-0 text-meta text-ink3">to {nameOf(over)}</span>
+            )}
+          </div>
+        ) : null}
+      </DragOverlay>
     </DndContext>
   );
 }

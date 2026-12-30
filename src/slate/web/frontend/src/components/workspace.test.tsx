@@ -10,7 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Task } from "../lib/api";
+import type { Agenda, Task } from "../lib/api";
 import { qk, useDeleteTasks, usePatchTask } from "../lib/queries";
 import { useUI } from "../stores/ui";
 import { StoryApp } from "../stories/StoryApp";
@@ -94,6 +94,33 @@ describe("optimistic writes", () => {
     replies[0](reply({ location: "Supercuts", people: [] }));
     await new Promise((r) => setTimeout(r, 50));
     expect(shown()?.people).toEqual(["Sam"]);
+  });
+
+  it("a new date moves the item to that day of the agenda at once, or to Overdue", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const day = (date: string, tasks: Task[]) => ({ date, tasks, ghosts: [], done: [] });
+    const a = { ...task("a", "Measure"), due_date: "2026-12-31" };
+    qc.setQueryData(qk.agenda(3), {
+      today: "2026-12-30",
+      overdue: [],
+      days: [day("2026-12-30", []), day("2026-12-31", [a]), day("2027-01-01", [task("b", "Rent")])],
+    });
+    // The server never answers, so only the optimistic move can put it there.
+    vi.spyOn(window, "fetch").mockImplementation(() => new Promise<Response>(() => {}));
+    const { result } = renderHook(() => usePatchTask(), { wrapper: withClient(qc) });
+    const where = () => {
+      const agenda = qc.getQueryData<Agenda>(qk.agenda(3));
+      return [
+        agenda?.overdue.map((t) => t.id).join(""),
+        ...(agenda?.days.map((d) => d.tasks.map((t) => t.id).join("")) ?? []),
+      ];
+    };
+
+    act(() => result.current.mutate({ id: "a", patch: { due_date: "2027-01-01" } }));
+    await waitFor(() => expect(where()).toEqual(["", "", "", "ba"]));
+
+    act(() => result.current.mutate({ id: "a", patch: { due_date: "2026-12-28" } }));
+    await waitFor(() => expect(where()).toEqual(["a", "", "", "b"]));
   });
 
   it("a delete leaves at once, and Undo in time sends nothing", async () => {
