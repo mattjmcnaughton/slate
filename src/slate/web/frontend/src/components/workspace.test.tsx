@@ -605,10 +605,18 @@ describe("unavailable times", () => {
     expect(screen.queryByRole("button", { name: "Skip Work this week" })).toBeNull();
     cleanup();
 
+    // The skip covers this Monday to Sunday; the week view starts today, so its weekdays
+    // after Sunday stay shaded (none when today is Monday).
+    const now = new Date();
+    const sinceMonday = (now.getDay() + 6) % 7;
+    const afterSunday = [...Array(7).keys()].filter((i) => {
+      const day = (now.getDay() + i) % 7;
+      return i > 6 - sinceMonday && day >= 1 && day <= 5;
+    }).length;
     open("/calendar/week");
     await screen.findByRole("button", { name: "Next week" });
     await waitFor(() => expect(screen.queryAllByText("Team standup").length).toBeGreaterThan(0));
-    expect(shaded()).toHaveLength(0);
+    expect(shaded()).toHaveLength(afterSunday);
     fireEvent.click(screen.getByRole("button", { name: "Next week" }));
     await waitFor(() => expect(shaded()).toHaveLength(5));
     cleanup();
