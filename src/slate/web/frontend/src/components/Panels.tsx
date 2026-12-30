@@ -5,7 +5,17 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useIsPhone } from "../hooks/useMedia";
 import { type Ghost, type Project, type Task, api } from "../lib/api";
-import { diffDays, doneSince, formatLong, formatShort, monthName, weekdayName } from "../lib/dates";
+import {
+  addDays,
+  deadlineTone,
+  diffDays,
+  doneSince,
+  formatDeadline,
+  formatLong,
+  formatShort,
+  monthName,
+  weekdayName,
+} from "../lib/dates";
 import { keyLabels } from "../lib/keys";
 import { useGo } from "../lib/nav";
 import {
@@ -30,7 +40,7 @@ import { Markdown } from "./Markdown";
 import { PlanCard } from "./Proposals";
 import { QuickAdd } from "./QuickAdd";
 import { Grip, dropWithin, markDropped, swallowDropClick, useRankSensors } from "./Sortable";
-import { TriagedButton } from "./TaskDetail";
+import { DeadlineField, TriagedButton } from "./TaskDetail";
 import { Empty, type Group, RowsSkeleton, TaskGroups, usePageContext } from "./TaskList";
 import { ProgressBar } from "./TaskMeta";
 import { Waiting } from "./Waiting";
@@ -40,6 +50,7 @@ import {
   IconBack,
   IconBoard,
   IconCheck,
+  IconDeadline,
   IconList,
   IconPlus,
   IconRepeat,
@@ -148,6 +159,50 @@ const useCompact = useIsPhone;
 
 const isOpen = (t: Task) => t.status !== "done" && t.status !== "canceled";
 
+const projectOpen = (p: Project) => p.status !== "done" && p.status !== "canceled";
+
+/** Open projects whose target date, their deadline, falls on or before `last`, soonest first. */
+function useProjectDeadlines(last: string | undefined): Project[] {
+  const projects = useProjects().data ?? [];
+  if (!last) return [];
+  return projects
+    .filter((p) => p.target_date && p.target_date <= last && projectOpen(p))
+    .sort((a, b) => (a.target_date ?? "").localeCompare(b.target_date ?? ""));
+}
+
+/** A project's deadline among the day's tasks: red once passed, amber in its last days. */
+function ProjectDeadlineRow({ project, today }: { project: Project; today: string }) {
+  const go = useGo();
+  const due = project.target_date ?? today;
+  return (
+    <button
+      type="button"
+      onClick={() => go(`/projects/${project.id}`)}
+      title={`Project deadline ${formatShort(due, today)}. Opens the project.`}
+      className="flex min-h-[44px] w-full items-center gap-2 border-b border-line px-4 text-left hover:bg-hover desk:min-h-[36px] desk:px-5"
+    >
+      <IconDeadline size={14} className={`shrink-0 ${deadlineTone(due, today)}`} />
+      <span className="min-w-0 flex-1 truncate text-body text-ink desk:text-ui">
+        {project.name}
+      </span>
+      <span className="text-meta text-ink3">Project</span>
+      <span className={`whitespace-nowrap text-meta ${deadlineTone(due, today)}`}>
+        {formatDeadline(due, today)}
+      </span>
+    </button>
+  );
+}
+
+function projectRows(projects: Project[], today: string) {
+  return projects.length ? (
+    <>
+      {projects.map((p) => (
+        <ProjectDeadlineRow key={p.id} project={p} today={today} />
+      ))}
+    </>
+  ) : undefined;
+}
+
 export function TodayPanel() {
   const { data } = useAgenda();
   const compact = useCompact();
@@ -167,6 +222,8 @@ export function TodayPanel() {
     .filter((t) => !listed.has(t.id) && (t.status === "done" || (isOpen(t) && t.recurrence)));
   const allDone = [...finished, ...justDone.filter((t) => !finished.some((f) => f.id === t.id))];
   const runs = new Set(finished.filter(isOpen).map((t) => t.id));
+  // Project deadlines that have passed, fall today, or are close enough to warn about.
+  const deadlines = useProjectDeadlines(data && addDays(data.today, 2));
   return (
     <PanelFrame
       title="Today"
@@ -186,6 +243,12 @@ export function TodayPanel() {
           compact={compact}
           groups={[
             { key: "overdue", title: "Overdue", tasks: data.overdue, tone: "red" },
+            {
+              key: "projects",
+              title: "Project deadlines",
+              tasks: [],
+              extra: projectRows(deadlines, data.today),
+            },
             {
               key: "today",
               title: "To do",
@@ -278,25 +341,43 @@ export function UpcomingPanel() {
   for (const t of data?.overdue ?? []) byId.set(t.id, t);
   for (const d of data?.days ?? []) for (const t of d.tasks) byId.set(t.id, t);
   const last = data?.days[data.days.length - 1]?.date;
+  const deadlines = useProjectDeadlines(last);
   const groups: Group[] = data
     ? [
-        { key: "overdue", title: "Overdue", tasks: data.overdue, tone: "red" },
-        ...data.days.map((d) => ({
-          key: d.date,
-          title: dayTitle(d.date, data.today),
-          tasks: d.tasks,
-          hideDue: true,
-          drop: { due_date: d.date },
-          // An empty day this week is a place to drop; later ones would make the list jump.
-          dropWhenEmpty: diffDays(d.date, data.today) < 7,
-          extra: d.ghosts.length ? (
-            <>
-              {d.ghosts.map((g) => (
-                <GhostRow key={`${g.task_id}-${g.date}`} ghost={g} task={byId.get(g.task_id)} />
-              ))}
-            </>
-          ) : undefined,
-        })),
+        {
+          key: "overdue",
+          title: "Overdue",
+          tasks: data.overdue,
+          tone: "red",
+          extra: projectRows(
+            deadlines.filter((p) => (p.target_date ?? "") < data.today),
+            data.today,
+          ),
+        },
+        ...data.days.map((d) => {
+          const due = projectRows(
+            deadlines.filter((p) => p.target_date === d.date),
+            data.today,
+          );
+          return {
+            key: d.date,
+            title: dayTitle(d.date, data.today),
+            tasks: d.tasks,
+            hideDue: true,
+            drop: { due_date: d.date },
+            // An empty day this week is a place to drop; later ones would make the list jump.
+            dropWhenEmpty: diffDays(d.date, data.today) < 7,
+            extra:
+              due || d.ghosts.length ? (
+                <>
+                  {due}
+                  {d.ghosts.map((g) => (
+                    <GhostRow key={`${g.task_id}-${g.date}`} ghost={g} task={byId.get(g.task_id)} />
+                  ))}
+                </>
+              ) : undefined,
+          };
+        }),
       ]
     : [];
   return (
@@ -440,6 +521,7 @@ function NewProject() {
   const [name, setName] = useState("");
   const [area, setArea] = useState("");
   const [areaName, setAreaName] = useState("");
+  const [deadline, setDeadline] = useState("");
   const [busy, setBusy] = useState(false);
   const ready = name.trim() !== "" && (area !== "new" || areaName.trim() !== "");
   const submit = async () => {
@@ -455,9 +537,14 @@ function NewProject() {
         });
         areaId = made.id;
       }
-      const project = await api.createProject({ name: name.trim(), area_id: areaId });
+      const project = await api.createProject({
+        name: name.trim(),
+        area_id: areaId,
+        target_date: deadline >= "2000-01-01" ? deadline : null,
+      });
       setName("");
       setAreaName("");
+      setDeadline("");
       setArea(areaId ?? "");
       useUI.getState().toast({
         message: `Created ${project.name}`,
@@ -523,6 +610,17 @@ function NewProject() {
               className="field h-10 min-w-0 flex-1 basis-[140px] desk:h-8"
             />
           )}
+          <label className="field inline-flex h-10 w-auto items-center gap-1.5 desk:h-8">
+            <IconDeadline size={14} className="text-ink3" />
+            <input
+              type="date"
+              aria-label="Deadline"
+              title="The day this project should be done by. Optional."
+              value={deadline}
+              onChange={(e) => setDeadline(e.target.value)}
+              className={`bg-transparent outline-none ${deadline ? "text-ink" : "text-ink3"}`}
+            />
+          </label>
           <span className="flex-1" />
           <button type="submit" className="btn-primary btn-sm" disabled={!ready || busy}>
             Create project
@@ -715,7 +813,6 @@ export function ProjectPanel({ id }: { id: string }) {
       drop: { status: "done" },
     },
   ];
-  const days = project?.target_date && today ? diffDays(project.target_date, today) : null;
 
   return (
     <PanelFrame
@@ -728,12 +825,17 @@ export function ProjectPanel({ id }: { id: string }) {
         {project && (
           <>
             <ProgressBar done={project.progress_done} total={project.progress_total} />
-            {project.target_date && (
-              <span className={days !== null && days < 0 ? "text-red" : ""}>
-                Target {formatShort(project.target_date, today)}
-                {days !== null && days >= 0 && `, in ${days}d`}
-              </span>
-            )}
+            <span className="-my-1 inline-flex items-center gap-1">
+              <DeadlineField
+                value={project.target_date}
+                open={projectOpen(project)}
+                today={today}
+                title="The project's deadline: the day it should be done by. Shows on Today and Upcoming."
+                onSave={(target_date) =>
+                  patchProject.mutate({ id: project.id, patch: { target_date } })
+                }
+              />
+            </span>
             <DescriptionField
               value={project.description}
               label="Project description"

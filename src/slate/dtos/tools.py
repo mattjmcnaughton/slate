@@ -606,7 +606,11 @@ class SaveProject(In):
     area_id: UUID | None = None
     status: ProjectStatus | None = None
     description: str | None = Field(default=None, description="Markdown.")
-    target_date: date | None = None
+    target_date: date | None = Field(
+        default=None,
+        description="The project's deadline: the day it should be done by. "
+        "Shows on Today and Upcoming.",
+    )
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
 
 

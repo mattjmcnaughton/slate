@@ -11,10 +11,11 @@ import {
 } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Agenda, Task } from "../lib/api";
+import { addDays } from "../lib/dates";
 import { qk, useDeleteTasks, usePatchTask } from "../lib/queries";
 import { useUI } from "../stores/ui";
 import { StoryApp } from "../stories/StoryApp";
-import { cid, installMockApi, pid, tid } from "../stories/mockApi";
+import { cid, installMockApi, pid, tid, today as mockToday } from "../stories/mockApi";
 
 let phone = false;
 
@@ -257,6 +258,24 @@ describe("the agent beside the lists", () => {
     const left = await within(today).findByText(/^\d+d left$/);
     expect(left.className).toContain("text-ink3");
     expect(within(today).queryByText(/d late$/)).toBeNull();
+  });
+
+  it("a project's deadline is set on its page and warns on Today once it is close", async () => {
+    render(
+      <StoryApp params={{ route: `/projects/${pid(3)}`, desk: { conversation: "none" } }}>
+        {null}
+      </StoryApp>,
+    );
+    const box = await screen.findByLabelText("Deadline");
+    await waitFor(() => expect((box as HTMLInputElement).value).toBe(addDays(mockToday, 10)));
+    // Ten days out is not on Today yet; tomorrow is close enough to warn about.
+    fireEvent.change(box, { target: { value: addDays(mockToday, 1) } });
+    await screen.findByText("1d left");
+    fireEvent.click(screen.getByRole("button", { name: /^Today/ }));
+    const today = await screen.findByRole("region", { name: "Today" });
+    const row = await within(today).findByTitle(/^Project deadline/);
+    expect(row.textContent).toContain("Q1 planning");
+    expect(within(row).getByText("1d left").className).toContain("text-amber");
   });
 
   it("Done shows what got done today under Today, and an item reopens from there", async () => {

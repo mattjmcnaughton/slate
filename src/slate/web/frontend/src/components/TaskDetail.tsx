@@ -387,8 +387,10 @@ function Properties({ task }: { task: Task }) {
       </PropRow>
       <PropRow label="Deadline">
         <DeadlineField
-          task={task}
+          value={task.deadline ?? null}
+          open={task.status !== "done" && task.status !== "canceled"}
           today={today}
+          title="The last day this can be done. The due date is the day you plan to work on it."
           onSave={(deadline) => patch.mutate({ id: task.id, patch: { deadline } })}
         />
       </PropRow>
@@ -507,20 +509,23 @@ function Properties({ task }: { task: Task }) {
 }
 
 /** A line of text shown as a button, edited in place: Enter or leaving saves, Escape drops. */
-/** The last day an item can be done. Typing a year passes through years like 0202,
- *  so a date is saved once it is a real one, and the box keeps what is typed until then. */
-function DeadlineField({
-  task,
+/** The last day an item or project can be done. Typing a year passes through years like
+ *  0202, so a date is saved once it is a real one, and the box keeps what is typed until then.
+ *  `open` shows the days left, which mean nothing once the work is closed. */
+export function DeadlineField({
+  value: deadline,
+  open,
   today,
+  title,
   onSave,
 }: {
-  task: Task;
+  value: string | null;
+  open: boolean;
   today?: string;
+  title: string;
   onSave: (deadline: string | null) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const deadline = task.deadline ?? null;
-  const open = task.status !== "done" && task.status !== "canceled";
   return (
     <>
       <label className="inline-flex h-11 items-center gap-1.5 rounded-md px-2 text-ui hover:bg-hover desk:h-7">
@@ -528,7 +533,7 @@ function DeadlineField({
         <input
           type="date"
           aria-label="Deadline"
-          title="The last day this can be done. The due date is the day you plan to work on it."
+          title={title}
           value={draft ?? deadline ?? ""}
           onChange={(e) => {
             const day = e.target.value;

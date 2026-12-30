@@ -1692,7 +1692,9 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
     }
     case "POST projects": {
       const made: Project = {
-        ...project(++db.seq + 100, String(body.name), 0, {}),
+        ...project(++db.seq + 100, String(body.name), 0, {
+          target_date: (body.target_date as string | null) ?? null,
+        }),
         area_id: (body.area_id as string | null) ?? null,
       };
       db.projects.push(made);
