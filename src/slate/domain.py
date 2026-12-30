@@ -471,6 +471,23 @@ class Agent:
 
 
 @dataclass
+class AccessRequest:
+    """Someone asking to use this Slate, sent from the signed-out landing page.
+
+    Not workspace-scoped: the person has no account yet. ``email`` is stored lowercase,
+    and one address asks once. Dismissing keeps the row, so a dismissed address that
+    asks again does not come back.
+    """
+
+    name: str
+    email: str
+    note: str = ""
+    id: UUID = field(default_factory=new_id)
+    created_at: datetime | None = None
+    dismissed_at: datetime | None = None
+
+
+@dataclass
 class PushDevice:
     """One browser's Web Push subscription, where a person's reminders go.
 

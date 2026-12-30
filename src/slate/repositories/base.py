@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from slate.domain import (
+        AccessRequest,
         Account,
         Activity,
         Agent,
@@ -291,6 +292,10 @@ class UserRepository(Protocol):
         """Upsert by (issuer, subject): refresh name and email, stamp ``last_login_at``."""
         ...
 
+    async def first(self) -> Account | None:
+        """The deployment's first account: its owner, who set it up."""
+        ...
+
 
 class WorkspaceRepository(Protocol):
     async def get(self, id: UUID) -> Workspace | None: ...
@@ -369,6 +374,26 @@ class PushDeviceRepository(Protocol):
     async def delete_endpoint(self, user_id: UUID, endpoint: str) -> None: ...
 
 
+class AccessRequestRepository(Protocol):
+    """Requests to use Slate; not workspace-scoped, and written by signed-out visitors."""
+
+    async def add(self, request: AccessRequest) -> bool:
+        """Store it unless that email already asked (dismissed or not); True when stored."""
+        ...
+
+    async def count(self) -> int:
+        """Every request stored, dismissed ones included."""
+        ...
+
+    async def list_open(self) -> builtins.list[AccessRequest]:
+        """Requests not dismissed, newest first."""
+        ...
+
+    async def dismiss(self, id: UUID) -> bool:
+        """Mark it dismissed; False when there is no such open request."""
+        ...
+
+
 class ReminderSendRepository(Protocol):
     async def claim(self, task_id: UUID, remind_at: datetime) -> bool:
         """Record that this reminder is being sent; False if it already was."""
@@ -395,6 +420,8 @@ class UnitOfWork(Protocol):
     def push_devices(self) -> PushDeviceRepository: ...
     @property
     def reminder_sends(self) -> ReminderSendRepository: ...
+    @property
+    def access_requests(self) -> AccessRequestRepository: ...
     @property
     def oauth_codes(self) -> OAuthCodeRepository: ...
     @property

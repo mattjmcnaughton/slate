@@ -26,6 +26,14 @@ always waits for you.
 
 MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 
+## Access
+
+| Method | Path | Summary |
+| --- | --- | --- |
+| GET | `/api/access-requests` | Open access requests, newest first |
+| POST | `/api/access-requests` | Ask to use Slate (no sign-in). The answer is the same whether or not it is new |
+| POST | `/api/access-requests/{request_id}/dismiss` | Dismiss an access request |
+
 ## Account
 
 | Method | Path | Summary |

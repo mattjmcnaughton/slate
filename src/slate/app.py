@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from slate.config import Settings
 from slate.container import Container, build_container
 from slate.logging import configure_logging
-from slate.routers import agent, api, audit, auth, calendars, health, oauth, push
+from slate.routers import access, agent, api, audit, auth, calendars, health, oauth, push
 from slate.services import agent as agent_service
 from slate.web.serve import mount_frontend
 
@@ -198,9 +198,16 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
             # Reads that happen to be POSTs: the quick-add preview runs on every pause
             # in typing and must not set off a calendar sync and an agent pass. The
             # calendar's own check and sync run the sync themselves; waking here would
-            # open the database every minute the calendar is open.
+            # open the database every minute the calendar is open. Access requests come
+            # from signed-out visitors and touch no workspace.
             and not path.startswith(
-                ("/api/push", "/api/parse", "/api/calendar/check", "/api/calendar/sync")
+                (
+                    "/api/access-requests",
+                    "/api/push",
+                    "/api/parse",
+                    "/api/calendar/check",
+                    "/api/calendar/sync",
+                )
             )
         ):
             reminders.wake()
@@ -235,6 +242,7 @@ def create_app(container: Container, *, serve_frontend: bool = True) -> FastAPI:
     app.include_router(agent.router)
     app.include_router(audit.router)
     app.include_router(push.router)
+    app.include_router(access.router)
     app.include_router(calendars.router)
     app.add_middleware(MountMCP, mcp=mcp)
     # Outermost, so pages, the app's script, JSON, and MCP answers all go out compressed.

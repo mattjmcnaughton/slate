@@ -625,3 +625,57 @@ def test_the_agenda_lists_what_got_done_on_the_day_it_was_finished():
         assert done["2026-11-22"] == []
         stretch = next(d for d in days if d["date"] == "2026-11-22")["tasks"]
         assert [t["title"] for t in stretch] == ["Stretch"], "the habit's next run stays open"
+
+
+def _ask(c: TestClient, email: str, **kw):
+    body = {"name": "Ada Lovelace", "email": email, "note": "I plan in Fastmail"} | kw
+    return c.post("/api/access-requests", json=body)
+
+
+def test_signed_out_visitors_request_access_and_only_the_owner_reviews_it():
+    container = _container()
+    provider = container.oauth
+    assert isinstance(provider, FakeOAuthProvider)
+    with _client(container) as c:
+        _sign_in(c)  # the first account: the owner
+        assert c.get("/api/me").json()["owner"] is True
+        c.post("/auth/signout", follow_redirects=False)
+        provider.session = None
+
+        # Signed out: the form works, and a repeat or a bot gets the same answer.
+        assert _ask(c, "Ada@Example.com").status_code == 204
+        assert _ask(c, "ada@example.com", name="Someone else").status_code == 204
+        assert _ask(c, "bot@example.com", website="http://spam.example").status_code == 204
+        assert _ask(c, "not-an-email").status_code == 422
+        assert _ask(c, "x@example.com", note="n" * 1001).status_code == 422
+        assert c.get("/api/access-requests").status_code == 401
+        # Three an hour from one address; a bot's dropped request and a refused one
+        # do not count.
+        assert _ask(c, "cy@example.com").status_code == 204
+        assert _ask(c, "dee@example.com").status_code == 429
+
+        provider.identity = YOU
+        _sign_in(c)
+        assert c.get("/api/me").json()["owner"] is False
+        assert c.get("/api/access-requests").status_code == 403
+        c.post("/auth/signout", follow_redirects=False)
+        provider.session = None
+
+        provider.identity = ME
+        _sign_in(c)
+        listed = c.get("/api/access-requests").json()
+        assert sorted(r["email"] for r in listed) == ["ada@example.com", "cy@example.com"]
+        [ada] = [r for r in listed if r["email"] == "ada@example.com"]
+        assert ada["name"] == "Ada Lovelace"
+        assert c.post(f"/api/access-requests/{ada['id']}/dismiss").status_code == 204
+        assert [r["email"] for r in c.get("/api/access-requests").json()] == ["cy@example.com"]
+        assert c.post(f"/api/access-requests/{ada['id']}/dismiss").status_code == 404
+
+
+def test_request_access_limits_hold_site_wide():
+    container = _container()
+    container.access_limiter.site_wide = 2
+    with _client(container) as c:
+        assert _ask(c, "a@example.com").status_code == 204
+        assert _ask(c, "b@example.com").status_code == 204
+        assert _ask(c, "c@example.com").status_code == 429

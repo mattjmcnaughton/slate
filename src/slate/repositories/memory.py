@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Self
 
 from slate.domain import (
+    AccessRequest,
     Account,
     Activity,
     Agent,
@@ -548,6 +549,10 @@ class MemoryUserRepository:
         row.name, row.email, row.last_login_at = account.name, account.email, now
         return copy.deepcopy(row)
 
+    async def first(self) -> Account | None:
+        rows = sorted(self.rows.values(), key=lambda r: (r.created_at or self.clock.now(), r.id))
+        return copy.deepcopy(rows[0]) if rows else None
+
 
 class MemoryWorkspaceRepository:
     def __init__(self, db: MemoryDatabase, clock: Clock) -> None:
@@ -719,6 +724,35 @@ class MemoryPushDeviceRepository:
                 del self.rows[d.id]
 
 
+class MemoryAccessRequestRepository:
+    def __init__(self, db: MemoryDatabase, clock: Clock) -> None:
+        self.rows: dict[UUID, AccessRequest] = db.table("access_requests")
+        self.clock = clock
+
+    async def add(self, request: AccessRequest) -> bool:
+        if any(r.email == request.email for r in self.rows.values()):
+            return False
+        r = copy.deepcopy(request)
+        r.created_at, r.dismissed_at = self.clock.now(), None
+        self.rows[r.id] = r
+        return True
+
+    async def count(self) -> int:
+        return len(self.rows)
+
+    async def list_open(self) -> builtins.list[AccessRequest]:
+        open_ = [r for r in self.rows.values() if r.dismissed_at is None]
+        open_.sort(key=lambda r: (r.created_at, r.id), reverse=True)
+        return [copy.deepcopy(r) for r in open_]
+
+    async def dismiss(self, id: UUID) -> bool:
+        r = self.rows.get(id)
+        if r is None or r.dismissed_at is not None:
+            return False
+        r.dismissed_at = self.clock.now()
+        return True
+
+
 class MemoryReminderSendRepository:
     def __init__(self, db: MemoryDatabase) -> None:
         self.rows: dict[Any, bool] = db.table("reminder_sends")  # by (task id, instant)
@@ -739,6 +773,7 @@ class MemoryUnitOfWork:
         self.model_keys = MemoryModelKeyRepository(db, clock)
         self.push_devices = MemoryPushDeviceRepository(db, clock)
         self.reminder_sends = MemoryReminderSendRepository(db)
+        self.access_requests = MemoryAccessRequestRepository(db, clock)
         self.oauth_codes = MemoryOAuthCodeRepository(db, clock)
         self.areas = MemoryAreaRepository(db, clock, workspace_id)
         self.projects = MemoryProjectRepository(db, clock, workspace_id)

@@ -67,6 +67,7 @@ from slate.dtos import (
 from slate.repositories.base import NotFoundError
 from slate.services import agents as agent_service
 from slate.services import planning
+from slate.services.access import is_owner
 from slate.services.accounts import issue_key, rename_key, revoke_key
 from slate.services.agenda import build_agenda, finished_by_day, project_progress
 from slate.services.export import export_workspace
@@ -173,13 +174,14 @@ async def _not_found(fn, *a, **kw) -> Any:  # noqa: ANN001
 
 
 @router.get("/me", response_model=UserOut, tags=["account"])
-async def me(user: UserDep) -> UserOut:
+async def me(user: UserDep, container: ContainerDep) -> UserOut:
     return UserOut(
         id=user.id,
         workspace_id=user.workspace_id,
         name=user.name,
         email=user.email,
         via=user.via,
+        owner=user.via != "key" and await is_owner(container.uow_factory, user.id),
     )
 
 

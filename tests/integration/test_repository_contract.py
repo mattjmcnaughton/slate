@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from slate.clock import FixedClock
 from slate.db import make_engine, make_sessionmaker, run_migrations
 from slate.domain import (
+    AccessRequest,
     Account,
     Activity,
     ApiKey,
@@ -1073,6 +1074,32 @@ async def test_push_devices_and_reminder_claims(raw_factory):
         await uow.commit()
     async with raw_factory() as uow:
         assert not await uow.reminder_sends.claim(task.id, at)
+
+
+async def test_access_requests_one_per_email_and_dismissed_stay_away(raw_factory):
+    async with raw_factory() as uow:
+        assert await uow.users.first() is None
+        owner = await uow.users.record_sign_in(Account("https://iss/", "owner", "Owner"))
+        await uow.users.record_sign_in(Account("https://iss/", "later", "Later"))
+        assert await uow.access_requests.add(AccessRequest("Ada", "ada@example.com", "hi"))
+        assert await uow.access_requests.add(AccessRequest("Bo", "bo@example.com"))
+        await uow.commit()
+    async with raw_factory() as uow:
+        first = await uow.users.first()
+        assert first is not None and first.id == owner.id
+        # The same address again changes nothing: not the name, not the note.
+        assert not await uow.access_requests.add(AccessRequest("Not Ada", "ada@example.com"))
+        await uow.commit()
+    async with raw_factory() as uow:
+        ada, bo = sorted(await uow.access_requests.list_open(), key=lambda r: r.name)
+        assert (ada.name, ada.note, ada.created_at) == ("Ada", "hi", NOW)
+        assert await uow.access_requests.dismiss(ada.id)
+        assert not await uow.access_requests.dismiss(ada.id)
+        await uow.commit()
+    async with raw_factory() as uow:
+        assert not await uow.access_requests.add(AccessRequest("Ada", "ada@example.com"))
+        assert [r.email for r in await uow.access_requests.list_open()] == [bo.email]
+        assert await uow.access_requests.count() == 2
 
 
 async def test_calendar_accounts_belong_to_one_workspace(raw_factory):

@@ -29,6 +29,28 @@ class UserOut(Model):
     name: str
     email: str | None
     via: str
+    owner: bool = Field(
+        default=False, description="Set up this deployment, so reviews access requests."
+    )
+
+
+class AccessRequestIn(Model):
+    name: str = Field(min_length=1, max_length=120)
+    email: str = Field(
+        min_length=3, max_length=254, pattern=r"^[^@\s<>\"]+@[^@\s<>\"]+\.[^@\s<>\"]+$"
+    )
+    note: str = Field(default="", max_length=1000)
+    website: str = Field(
+        default="", max_length=200, description="Leave empty. A form that fills it is a bot."
+    )
+
+
+class AccessRequestOut(Model):
+    id: UUID
+    name: str
+    email: str
+    note: str
+    created_at: datetime
 
 
 class ApiKeyIn(Model):

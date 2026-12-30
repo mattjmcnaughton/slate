@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useDesk } from "../stores/desk";
 import { useUI } from "../stores/ui";
 import {
+  type AccessRequest,
   type Agenda,
   type AgentMode,
   type AgentRun,
@@ -59,6 +60,7 @@ export const qk = {
   agentSettings: ["agent-settings"] as const,
   pending: ["pending-changes"] as const,
   trash: ["trash"] as const,
+  accessRequests: ["access-requests"] as const,
   audit: (q: AuditQuery) => ["audit", q] as const,
   conversations: ["conversations"] as const,
   conversation: (id: string) => ["conversation", id] as const,
@@ -770,6 +772,21 @@ export function usePatchSettings() {
 
 /** Deleted items, kept 30 days. Read fresh each time: deletes elsewhere do not refresh it. */
 export const useTrash = () => useQuery({ queryKey: qk.trash, queryFn: api.trash, staleTime: 0 });
+
+/** People asking to use Slate. Only the owner reads them; for anyone else this stays off. */
+export const useAccessRequests = (enabled = true) =>
+  useQuery({ queryKey: qk.accessRequests, queryFn: api.accessRequests, enabled });
+
+export function useDismissAccessRequest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.dismissAccessRequest,
+    onSuccess: (_, id) =>
+      qc.setQueryData<AccessRequest[]>(qk.accessRequests, (old) => old?.filter((r) => r.id !== id)),
+    onError: errorToast,
+    onSettled: () => qc.invalidateQueries({ queryKey: qk.accessRequests }),
+  });
+}
 
 export function useTrashMutations() {
   const qc = useQueryClient();

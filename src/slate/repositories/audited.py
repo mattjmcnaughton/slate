@@ -15,7 +15,8 @@ Not logged, on purpose: reads; bookkeeping no person decides (``last_used_at``,
 token refreshes, OAuth codes, reminder sends, a calendar's sync cursor, background
 agents' run marks, Review's 30-day cleanup); the per-item activity rows, which
 restate a change already logged here; chat messages, which are their own record;
-and browser push subscriptions, which refresh on their own.
+browser push subscriptions, which refresh on their own; and access requests from
+signed-out visitors, which belong to no workspace.
 """
 
 from __future__ import annotations
@@ -711,6 +712,10 @@ class AuditedUnitOfWork:
     @property
     def reminder_sends(self) -> Any:
         return self.inner.reminder_sends
+
+    @property
+    def access_requests(self) -> Any:
+        return self.inner.access_requests
 
     @property
     def oauth_codes(self) -> Any:

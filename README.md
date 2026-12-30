@@ -1,12 +1,12 @@
 # slate
 
-A fast, keyboard-first personal task manager that replaces Linear and Todoist.
+A keyboard-first planner for your tasks and appointments. Type a line the way you would say it, and it lands on the right day, in the right project, and on your calendar. An assistant drafts changes, and nothing happens until you say so.
 
-**[Open slate at slate.mattjmcnaughton.com →](https://slate.mattjmcnaughton.com)**
+**[Request access at slate.mattjmcnaughton.com](https://slate.mattjmcnaughton.com/welcome#request)**
 
-Signing in to the hosted app is limited to an allowlist of email addresses. To try slate yourself, [run it locally](#try-it-locally): it comes up already signed in, with sample data.
+The hosted app is invite-only. Leave your name and email on its front page, and an invitation comes by email if there is room. Already invited? [Sign in](https://slate.mattjmcnaughton.com/auth/signin). To try slate without waiting, [run it locally](#try-it-locally): it comes up already signed in, with sample data.
 
-![Today view: overdue and due-today tasks with labels, projects, and times](docs/screenshots/today.png)
+![Slate's front page: the headline "Write it down. Slate puts it in its place.", a Request access button, and a box showing typed lines turned into dated, filed items](docs/screenshots/landing.png)
 
 ## What it does
 
@@ -14,10 +14,15 @@ Signing in to the hosted app is limited to an allowlist of email addresses. To t
 - **Today and Upcoming** show overdue work and the next three weeks, including future repeats of recurring tasks.
 - **Projects with a list or a board**, grouped into areas, with target dates, progress, subtasks, and comments.
 - **Recurring tasks** with Todoist-style rules such as `every tue` or `every! 3 days`.
+- **Your calendar in step**: Slate keeps a calendar in sync over CalDAV, such as Fastmail.
 - **Keyboard everywhere**: `C` to add, `J`/`K` to move, `G T` for Today, `Ctrl+K` for the command palette, `?` for every shortcut. Light and dark themes.
 - **An assistant that drafts, you decide.** Slate, the assistant, sits in a column beside your lists (`Ctrl+J` shows or hides it). Ask it to triage, reschedule, or turn a screenshot into tasks. Its writes land as Pending changes you apply or dismiss; set to apply on its own, each change it makes is kept in Review with an Undo. AI clients such as Claude Code connect to the same tools over MCP at `/mcp`.
 
 ## Screenshots
+
+**Today**, beside Slate, the assistant, which has drafted two tasks from a brain dump. Each waits for Apply or Dismiss.
+
+![Today list beside the assistant column, with two drafted new tasks waiting to be applied](docs/screenshots/today.png)
 
 **Quick add** turns one line of text into a scheduled, labeled task.
 
@@ -29,15 +34,11 @@ Signing in to the hosted app is limited to an allowlist of email addresses. To t
 
 **Projects** switch between a list and a board.
 
-![Kitchen refresh project as a board with Backlog, Todo, In progress, Done, and Canceled columns](docs/screenshots/project-board.png)
+![Kitchen refresh project as a board with Backlog, Todo, In progress, and Done columns](docs/screenshots/project-board.png)
 
 **Task detail** holds status, priority, subtasks, and comments.
 
 ![Task detail panel with status, priority, subtasks, and comments](docs/screenshots/task-detail.png)
-
-**The assistant** answers questions about your tasks and drafts changes as Pending changes, which you edit, apply, or dismiss.
-
-![Assistant panel with a reply and two drafted Pending changes: a rescheduled task and a new task](docs/screenshots/assistant.png)
 
 **The command palette** (`Ctrl+K`) reaches every view and command, here in the dark theme.
 

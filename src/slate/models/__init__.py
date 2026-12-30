@@ -124,6 +124,18 @@ class PushDeviceRow(Base):
     last_seen_at: Mapped[datetime] = mapped_column(TS)
 
 
+class AccessRequestRow(Base):
+    """Someone asking to use Slate, from the signed-out landing page; nobody's yet."""
+
+    __tablename__ = "access_requests"
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(TS)
+    dismissed_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
+
+
 class ReminderSendRow(Base):
     """One reminder claimed for sending: a task at one instant, at most once."""
 

@@ -15,6 +15,24 @@ export interface User {
   name: string;
   email: string | null;
   via: string;
+  /** Set up this deployment, so reviews access requests. */
+  owner: boolean;
+}
+
+export interface AccessRequestIn {
+  name: string;
+  email: string;
+  note: string;
+  /** The hidden field people never see; a form that fills it is a bot. */
+  website: string;
+}
+
+export interface AccessRequest {
+  id: string;
+  name: string;
+  email: string;
+  note: string;
+  created_at: string;
 }
 
 /** Dates an unavailable time is skipped on, first and last day included. */
@@ -780,6 +798,15 @@ function detailMessage(detail: unknown, fallback: string): string {
   return fallback;
 }
 
+/** Who is signed in, or null when nobody is. Unlike `api.me`, a 401 does not send the
+ * page to sign in: a visitor who is not signed in sees the landing page instead. */
+export async function currentUser(): Promise<User | null> {
+  const res = await fetch(`${API_BASE}/api/me`, { credentials: "same-origin" });
+  if (res.status === 401) return null;
+  if (!res.ok) throw await errorFrom(res);
+  return res.json() as Promise<User>;
+}
+
 export function signInUrl(): string {
   const here = `${window.location.pathname}${window.location.search}`;
   return `/auth/signin?return_to=${encodeURIComponent(here)}`;
@@ -813,6 +840,10 @@ const put = <T>(path: string, body: unknown) => request<T>("PUT", path, body);
 const ref = (r: string) => encodeURIComponent(String(r));
 
 export const api = {
+  /** From the signed-out landing page: needs no session. */
+  requestAccess: (body: AccessRequestIn) => post<void>("/api/access-requests", body),
+  accessRequests: () => get<AccessRequest[]>("/api/access-requests"),
+  dismissAccessRequest: (id: string) => post<void>(`/api/access-requests/${ref(id)}/dismiss`),
   calendarAccounts: () => get<CalendarAccounts>("/api/calendar/accounts"),
   addCalendarAccount: (body: CalendarAccountIn) =>
     post<CalendarAccount>("/api/calendar/accounts", body),

@@ -41,4 +41,10 @@ export const PendingChanges = screen({ route: "/pending" });
 export const PendingChangesDark = screen({ route: "/pending" }, true);
 export const PendingChangesEmpty = screen({ route: "/pending", scenario: "empty" });
 export const Settings = screen({ route: "/settings" });
+/** The owner's Access tab: people who asked to use Slate from the landing page. */
+export const SettingsAccess = screen({ route: "/settings/access" });
+export const SettingsAccessEmpty = screen({ route: "/settings/access", scenario: "empty" });
+/** What a visitor who is not signed in sees. /welcome shows it to anyone. */
+export const Landing = screen({ route: "/welcome" });
+export const LandingDark = screen({ route: "/welcome" }, true);
 export const ServerDown = screen({ route: "/today", scenario: "error" });

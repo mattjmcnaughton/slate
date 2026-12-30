@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from slate.domain import (
     CLOSED_STATUSES,
+    AccessRequest,
     Account,
     Activity,
     Agent,
@@ -45,6 +46,7 @@ from slate.domain import (
     new_id,
 )
 from slate.models import (
+    AccessRequestRow,
     ActivityRow,
     AgentConversationRow,
     AgentMessageRow,
@@ -991,6 +993,11 @@ class SqlUserRepository:
         await self.s.flush()
         return self._entity(row)
 
+    async def first(self) -> Account | None:
+        q = select(UserRow).order_by(UserRow.created_at, UserRow.id).limit(1)
+        row = (await self.s.execute(q)).scalar_one_or_none()
+        return self._entity(row) if row else None
+
 
 class SqlWorkspaceRepository:
     def __init__(self, session: AsyncSession, clock: Clock) -> None:
@@ -1118,6 +1125,54 @@ class SqlPushDeviceRepository:
             )
         )
         await self.s.flush()
+
+
+_ACCESS_REQUEST_FIELDS = tuple(f.name for f in dataclass_fields(AccessRequest))
+
+
+class SqlAccessRequestRepository:
+    def __init__(self, session: AsyncSession, clock: Clock) -> None:
+        self.s = session
+        self.clock = clock
+
+    @staticmethod
+    def _entity(row: AccessRequestRow) -> AccessRequest:
+        return AccessRequest(**{f: getattr(row, f) for f in _ACCESS_REQUEST_FIELDS})
+
+    async def add(self, request: AccessRequest) -> bool:
+        row = AccessRequestRow(
+            id=request.id,
+            name=request.name,
+            email=request.email,
+            note=request.note,
+            created_at=self.clock.now(),
+        )
+        try:
+            async with self.s.begin_nested():  # the email is unique: one address asks once
+                self.s.add(row)
+        except IntegrityError:
+            return False
+        return True
+
+    async def count(self) -> int:
+        q = select(func.count()).select_from(AccessRequestRow)
+        return (await self.s.execute(q)).scalar_one()
+
+    async def list_open(self) -> builtins.list[AccessRequest]:
+        q = (
+            select(AccessRequestRow)
+            .where(AccessRequestRow.dismissed_at.is_(None))
+            .order_by(AccessRequestRow.created_at.desc(), AccessRequestRow.id.desc())
+        )
+        return [self._entity(r) for r in (await self.s.execute(q)).scalars()]
+
+    async def dismiss(self, id: UUID) -> bool:
+        result = await self.s.execute(
+            update(AccessRequestRow)
+            .where(AccessRequestRow.id == id, AccessRequestRow.dismissed_at.is_(None))
+            .values(dismissed_at=self.clock.now())
+        )
+        return bool(getattr(result, "rowcount", 0))
 
 
 class SqlReminderSendRepository:
@@ -1411,6 +1466,7 @@ class SqlUnitOfWork:
         self.model_keys = SqlModelKeyRepository(s, c)
         self.push_devices = SqlPushDeviceRepository(s, c)
         self.reminder_sends = SqlReminderSendRepository(s, c)
+        self.access_requests = SqlAccessRequestRepository(s, c)
         self.oauth_codes = SqlOAuthCodeRepository(s, c)
         self.areas = SqlAreaRepository(s, c, ws)
         self.projects = SqlProjectRepository(s, c, ws)

@@ -21,6 +21,7 @@ from slate.auth import (
 )
 from slate.clock import Clock, FixedClock, SystemClock
 from slate.repositories.memory import MemoryUnitOfWorkFactory
+from slate.services.access import AccessLimiter
 from slate.services.oauth import HttpMetadataFetcher, MetadataFetcher
 from slate.services.push import NullPushSender, PushSender, make_sender
 
@@ -70,6 +71,8 @@ class Container:
     on_write: Callable[[], None] = field(default=lambda: None, repr=False)
     # Reloads one workspace's background-agent schedule; the app sets it.
     refresh_background: Callable[[UUID], Awaitable[None]] = field(default=_no_refresh, repr=False)
+    # Limits the public request-access form (services/access.py).
+    access_limiter: AccessLimiter = field(default_factory=AccessLimiter)
     # Run in order at startup (migrations, seeding); each gets the container.
     startup: list[Callable[[Container], Awaitable[None]]] = field(default_factory=list)
     shutdown: list[Callable[[], Awaitable[None]]] = field(default_factory=list)

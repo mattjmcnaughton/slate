@@ -17,10 +17,12 @@ import {
   qk,
   useAgenda,
   useAgentSettings,
+  useAccessRequests,
   useAgents,
   useApiKeyMutations,
   useApiKeys,
   useCalendarAccounts,
+  useDismissAccessRequest,
   useMcpAgents,
   useMe,
   usePatchAgent,
@@ -1282,10 +1284,73 @@ function DataTab() {
   );
 }
 
+/** People who asked to use Slate from the landing page. The owner lets someone in on the
+ * server's allowlist, then dismisses the request here. */
+function AccessTab() {
+  const { data } = useAccessRequests();
+  const dismiss = useDismissAccessRequest();
+  return (
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-panel">
+      <div className="mx-auto max-w-[760px] px-5 pb-16 pt-6 desk:px-8 desk:pt-7">
+        <h2 className="text-heading font-semibold tracking-[-0.01em]">Access requests</h2>
+        <p className="mt-2 max-w-[62ch] text-ui text-ink3">
+          People who asked to use Slate from the page visitors see before they sign in. A request
+          lets nobody in: to invite someone, add their email to{" "}
+          <code className="font-mono text-meta text-ink2">SLATE_ALLOWED_EMAILS</code> on the server,
+          write to them, then dismiss the request. Only you see this tab.
+        </p>
+        <div className="mt-5">
+          {!data ? (
+            <div className="skel h-16 w-full" />
+          ) : data.length === 0 ? (
+            <p className="text-ui text-ink3">No requests waiting.</p>
+          ) : (
+            <ul className="divide-y divide-line rounded-md border border-line">
+              {data.map((r) => (
+                <li key={r.id} className="px-3 py-3">
+                  <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+                    <div className="min-w-0 flex-1 basis-56">
+                      <p className="text-ui font-medium text-ink">{r.name}</p>
+                      <p className="text-meta text-ink3">
+                        {r.email}, asked {formatRelative(r.created_at)}
+                      </p>
+                    </div>
+                    <a href={`mailto:${r.email}`} className="btn btn-sm">
+                      Email
+                    </a>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={dismiss.isPending}
+                      onClick={() => dismiss.mutate(r.id)}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                  {r.note && (
+                    <p className="mt-2 max-w-[62ch] whitespace-pre-wrap font-serif text-body text-ink2">
+                      {r.note}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Settings takes the whole workspace: How I work, Agents, Calendars, General, Activity,
- * and Data. */
+ * and Data, and for the owner, Access requests. */
 export default function SettingsScreen({ path }: { path: string }) {
   const go = useGo();
+  const owner = useMe().data?.owner ?? false;
+  const waiting = useAccessRequests(owner).data?.length ?? 0;
+  const tabs = owner
+    ? [...TABS, { to: "/settings/access", label: waiting ? `Access ${waiting}` : "Access" }]
+    : TABS;
   const [, , tab = "rules", itemId] = path.split("/");
   const current = `/settings/${tab}`;
   return (
@@ -1298,7 +1363,7 @@ export default function SettingsScreen({ path }: { path: string }) {
           aria-label="Settings"
           className="scroll-thin -mx-1 flex min-w-0 items-center gap-0.5 overflow-x-auto px-1"
         >
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.to}
               type="button"
@@ -1327,6 +1392,8 @@ export default function SettingsScreen({ path }: { path: string }) {
         <DataTab />
       ) : tab === "activity" ? (
         <ActivityTab itemId={itemId} />
+      ) : tab === "access" && owner ? (
+        <AccessTab />
       ) : (
         <GeneralTab />
       )}

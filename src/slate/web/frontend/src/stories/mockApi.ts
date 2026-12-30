@@ -4,6 +4,7 @@
 // in-memory data, so stories stay interactive until the story reloads.
 
 import type {
+  AccessRequest,
   Activity,
   Agenda,
   AgentMessage,
@@ -999,6 +1000,8 @@ let scenario: Scenario = "demo";
 // Filled at the end of the module, once the seed constants below exist.
 let db: Db;
 let agentSettings: AgentSettings;
+/** People who asked to use Slate from the landing page (Settings → Access, owner only). */
+let accessRequests: AccessRequest[] = [];
 let modelKey: ModelKeyView;
 
 const NO_KEY: ModelKeyView = {
@@ -1046,6 +1049,25 @@ export function resetMockApi(s: Scenario) {
     provider: "OpenRouter (zero data retention)",
   };
   setModelKey(SAVED_KEY);
+  accessRequests =
+    s === "empty"
+      ? []
+      : [
+          {
+            id: uuid(12, 1),
+            name: "Priya Raman",
+            email: "priya@example.com",
+            note: "A paper planner and Fastmail. I lose track of anything that isn't on the calendar.",
+            created_at: `${today}T08:12:00Z`,
+          },
+          {
+            id: uuid(12, 2),
+            name: "Sam Ortiz",
+            email: "sam@example.com",
+            note: "",
+            created_at: `${addDays(today, -2)}T19:40:00Z`,
+          },
+        ];
   if (s === "empty") {
     calendarAccounts = [];
     externalEvents = [];
@@ -1624,7 +1646,15 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
         name: "Matt",
         email: "matt@example.com",
         via: "dev",
+        owner: true,
       };
+    case "GET access-requests":
+      return accessRequests;
+    case "POST access-requests":
+      return null;
+    case "POST access-requests/:ref/dismiss":
+      accessRequests = accessRequests.filter((r) => r.id !== ref);
+      return null;
     case "GET settings":
       return workspaceSettings;
     case "PATCH settings":
