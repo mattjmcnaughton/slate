@@ -796,6 +796,41 @@ def test_the_gardener_checks_what_changed_by_the_rules_and_leaves_triage_to_tria
     assert _keys_sent(calls[1]) == {faucet["key"]}
 
 
+def test_every_title_the_gardener_proposes_has_the_prefix_the_naming_rules_give(fake_gardener):
+    c, clock = _app_with_clock()
+    rules = "Use lowercase names with these prefixes:\n- task: compare cleaner options\n"
+    c.patch("/api/agent/settings", json={"instructions": rules + "- task(recurring): x"})
+    home = c.post("/api/areas", json={"name": "Home"}).json()["id"]
+    clock.advance(seconds=1)
+    c.post("/api/agents/gardener/run")
+    clock.advance(seconds=1)
+    event = _add(c, "task(event): participate in family book challenge", area_id=home)
+    hamilton = _add(c, "task(from-hamilton): check the volvo expiry dates", area_id=home)
+    bare = _add(c, "Draft a monthly plan", area_id=home)
+    stale = _add(c, "task(recurring): renew the library card", area_id=home)
+    gutters = c.post("/api/tasks/quick-add", json={"text": "clean gutters every day"}).json()
+    c.patch(f"/api/tasks/{gutters['id']}", json={"area_id": home, "needs_triage": False})
+    proposed = {
+        event["key"]: "participate in the family book challenge",  # strips task(event):
+        hamilton["key"]: "task: check the volvo expiry dates",  # swaps task(from-hamilton):
+        bare["key"]: "draft a monthly plan",  # adds none
+        stale["key"]: "task(recurring): renew the library card soon",  # it does not repeat
+        gutters["key"]: "task: clean the gutters",  # it repeats
+    }
+    fake_gardener(
+        lambda _: [background.Fix(ref=k, title=v, reason="r") for k, v in proposed.items()]
+    )
+    clock.advance(seconds=1)
+    c.post("/api/agents/gardener/run")
+    renamed = {p["task_id"]: p["changes"][0]["to"] for p in _changes(c, "pending")}
+    assert renamed == {
+        event["id"]: "task(event): participate in the family book challenge",
+        bare["id"]: "task: draft a monthly plan",
+        stale["id"]: "task: renew the library card soon",
+        gutters["id"]: "task(recurring): clean the gutters",
+    }  # the task(from-hamilton): item keeps its title, so nothing is proposed for it
+
+
 def test_the_gardener_waits_while_its_proposals_fill_review_and_forgets_nothing(
     fake_gardener, monkeypatch
 ):
