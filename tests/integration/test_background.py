@@ -738,6 +738,12 @@ def test_the_gardener_checks_what_changed_by_the_rules_and_leaves_triage_to_tria
     clock.advance(seconds=1)
     handles = _add(c, "cabinet handles", project_id=kitchen["id"])
     faucet = _add(c, "Kitchen: swap the faucet", project_id=kitchen["id"])
+    booking = _add(
+        c,
+        "book the hotel for our anniversary",
+        description="Confirm the budget first.",
+        project_id=kitchen["id"],
+    )
     capture = _add(c, "tiles??")  # in Triage: Triage's, not the gardener's
     shaped = _add(c, "grout")
     # Triage shapes one item on its own; the gardener must not second-guess it.
@@ -756,6 +762,10 @@ def test_the_gardener_checks_what_changed_by_the_rules_and_leaves_triage_to_tria
                 ref=handles["key"], title="Kitchen: cabinet handles", reason="Kitchen: rule."
             ),
             background.Fix(ref=faucet["key"], label_ids=[errand["id"]], reason="An errand."),
+            # A rewrite to match the description: the title wins, so nothing is proposed.
+            background.Fix(
+                ref=booking["key"], title="confirm the budget before booking", reason="Desc."
+            ),
             background.Fix(ref=capture["key"], title="Not sent", reason="Not sent."),
         ]
     )
@@ -766,7 +776,7 @@ def test_the_gardener_checks_what_changed_by_the_rules_and_leaves_triage_to_tria
     [sent] = calls
     assert "Kitchen tasks start with Kitchen:." in sent and "Never touch errands." in sent
     assert f"- {kitchen['id']} — Kitchen: The remodel" in sent
-    assert _keys_sent(sent) == {handles["key"], faucet["key"]}
+    assert _keys_sent(sent) == {handles["key"], faucet["key"], booking["key"]}
     [rename] = _changes(c, "pending")
     assert (rename["origin"], rename["task_id"]) == ("gardener", handles["id"])
     assert rename["changes"] == [
@@ -797,7 +807,9 @@ def test_the_gardener_waits_while_its_proposals_fill_review_and_forgets_nothing(
     first = _add(c, "first thing", area_id=c.post("/api/areas", json={"name": "Home"}).json()["id"])
     calls = fake_gardener(
         lambda ctx: [
-            background.Fix(ref=k, title=f"Home: {k}", reason="Home rule.") for k in _keys_sent(ctx)
+            background.Fix(ref=line.split()[1], title=f"Home: {line.split(': ')[-1]}", reason="r")
+            for line in ctx.splitlines()
+            if line.startswith("- SLT-")
         ]
     )
     clock.advance(seconds=1)
