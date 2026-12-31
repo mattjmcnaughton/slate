@@ -205,6 +205,7 @@ export function Composer({
   const [voice, setVoice] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
+  const mirror = useRef<HTMLDivElement>(null);
   const lookups = useLookups();
   const today = useToday();
   const parsed = useParse(text).data;
@@ -248,11 +249,17 @@ export function Composer({
   // One line until there is something to send or hear.
   const slim = dock && !has && images.length === 0 && !recording && !transcribing;
 
+  // The tinted copy under the textarea scrolls with it once the text outgrows the box.
+  const syncScroll = () => {
+    if (mirror.current && input.current) mirror.current.scrollTop = input.current.scrollTop;
+  };
+
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(220, Math.max(dock ? 24 : 52, el.scrollHeight))}px`;
+    syncScroll();
   });
 
   useEffect(() => {
@@ -402,8 +409,9 @@ export function Composer({
           <div className={`relative min-w-0 flex-1 ${slim ? "" : "px-4 pb-1 pt-3.5"}`}>
             <div className="relative">
               <div
+                ref={mirror}
                 aria-hidden
-                className={`pointer-events-none absolute inset-0 text-chalk ${field}`}
+                className={`input-mirror pointer-events-none absolute inset-0 overflow-hidden text-chalk ${field}`}
               >
                 {spans.map((s) =>
                   s.kind ? (
@@ -418,6 +426,8 @@ export function Composer({
                     <span key={s.start}>{s.text}</span>
                   ),
                 )}
+                {/* Holds the empty last line after a trailing newline, as the textarea does. */}
+                {"\u200b"}
               </div>
               <textarea
                 ref={input}
@@ -430,6 +440,7 @@ export function Composer({
                   agentOn ? "Ask Slate, or add a thought" : `Add to ${where}: Call Sam fri`
                 }
                 spellCheck={false}
+                onScroll={syncScroll}
                 onChange={(e) => {
                   setText(e.target.value);
                   if (!e.target.value.trim()) setVoice(false);
@@ -451,7 +462,8 @@ export function Composer({
                     sendOnEnter(e, enter);
                   }
                 }}
-                className={`relative block w-full resize-none bg-transparent text-transparent caret-[rgb(var(--accent))] outline-none placeholder:text-chalk2 ${field}`}
+                // No scrollbar: one would narrow the textarea but not the copy under it.
+                className={`relative block w-full resize-none bg-transparent text-transparent caret-[rgb(var(--accent))] outline-none placeholder:text-chalk2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${field}`}
               />
             </div>
           </div>

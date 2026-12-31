@@ -144,7 +144,7 @@ export function QuickAdd({ variant, defaults, onDone, autoFocus, placeholder }: 
         <div
           ref={overlayRef}
           aria-hidden
-          className={`pointer-events-none absolute inset-0 overflow-hidden whitespace-pre ${pad} ${textCls} text-ink`}
+          className={`input-mirror pointer-events-none absolute inset-0 overflow-hidden whitespace-pre ${pad} ${textCls} text-ink`}
         >
           {spans.map((s) =>
             s.kind ? (

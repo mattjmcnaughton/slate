@@ -346,12 +346,14 @@
 
 /*
  * Phones: inputs at 16px so iOS does not zoom on focus, and every control at least
- * 44px tall so a thumb can hit it.
+ * 44px tall so a thumb can hit it. The tinted copy drawn under a transparent input
+ * (.input-mirror) must match it exactly, or the caret drifts away from the text.
  */
 @media (max-width: 640px) {
   input,
   textarea,
-  select {
+  select,
+  .input-mirror {
     font-size: 16px !important;
   }
   .btn,
