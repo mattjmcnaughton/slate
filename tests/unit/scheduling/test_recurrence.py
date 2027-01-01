@@ -153,6 +153,20 @@ SERIES = [
         "2027-01-01",
         ["2028-01-01", "2029-01-01"],
     ),
+    # First Saturdays of May: May 1 2027, May 6 2028, May 5 2029.
+    (
+        "FREQ=YEARLY;BYMONTH=5;BYDAY=1SA",
+        "2027-05-01",
+        "2027-05-01",
+        ["2028-05-06", "2029-05-05"],
+    ),
+    # Last Mondays of May: May 31 2027, May 29 2028, May 28 2029.
+    (
+        "FREQ=YEARLY;BYMONTH=5;BYDAY=-1MO",
+        "2027-05-31",
+        "2027-05-31",
+        ["2028-05-29", "2029-05-28"],
+    ),
     # UNTIL is inclusive, and the series then ends.
     (
         "FREQ=DAILY;UNTIL=20261123",
@@ -195,6 +209,8 @@ LATE_AND_EARLY = [
     (DAY_31, "2027-01-31", "2027-01-31", "2027-04-10", "2027-04-30"),
     (LEAP_DAY, "2028-02-29", "2028-02-29", "2031-06-01", "2032-02-29"),
     ("FREQ=MONTHLY;BYDAY=-1FR", "2026-11-27", "2026-11-27", "2026-12-25", "2027-01-29"),
+    # Done in June: next year's first Saturday of May, not this year's.
+    ("FREQ=YEARLY;BYMONTH=5;BYDAY=1SA", "2027-05-01", "2027-05-01", "2027-06-10", "2028-05-06"),
     # Late past the end of the series
     ("FREQ=DAILY;UNTIL=20261130", "2026-11-21", "2026-11-25", "2026-11-30", None),
     (
@@ -471,6 +487,13 @@ DESCRIPTIONS = [
     ("FREQ=MONTHLY;BYDAY=+2TU", FIXED, None, "every 2nd Tue"),
     ("FREQ=MONTHLY;INTERVAL=3;BYDAY=1MO", FIXED, None, "every 3 months on the 1st Mon"),
     ("FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=1", FIXED, None, "every Jan 1"),
+    ("FREQ=YEARLY;BYMONTH=5;BYDAY=1SA", FIXED, time(16), "every 1st Sat of May at 4pm"),
+    (
+        "FREQ=YEARLY;INTERVAL=2;BYMONTH=11;BYDAY=4TH",
+        FIXED,
+        None,
+        "every 2 years on the 4th Thu of Nov",
+    ),
     (LEAP_DAY, FIXED, None, "every Feb 29"),
     (
         "FREQ=DAILY;UNTIL=20270630",
@@ -486,6 +509,7 @@ DESCRIPTIONS = [
     ("FREQ=HOURLY", FIXED, None, "FREQ=HOURLY"),
     ("FREQ=MONTHLY;BYDAY=MO", FIXED, None, "FREQ=MONTHLY;BYDAY=MO"),
     ("FREQ=YEARLY;BYWEEKNO=20", FIXED, None, "FREQ=YEARLY;BYWEEKNO=20"),
+    ("FREQ=YEARLY;BYMONTH=5;BYDAY=SA", FIXED, None, "FREQ=YEARLY;BYMONTH=5;BYDAY=SA"),
     ("nonsense", FIXED, None, "nonsense"),
 ]
 

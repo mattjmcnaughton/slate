@@ -250,6 +250,35 @@ CASES = [
         "FREQ=DAILY;INTERVAL=3",
         AFTER,
     ),
+    # A weekday of a month, named before or after its period
+    Case(
+        "Derby party first Saturday in May each year #home",
+        "Derby party",
+        (
+            Token(RECURRENCE, 12, 43, "first Saturday in May each year"),
+            Token(PROJECT, 44, 49, "#home"),
+        ),
+        due("2027-05-01"),
+        "FREQ=YEARLY;BYMONTH=5;BYDAY=1SA",
+        FIXED,
+        area_id=1,
+    ),
+    Case(
+        "Kentucky Derby party every year on the first Saturday of May",
+        "Kentucky Derby party",
+        (Token(RECURRENCE, 21, 60, "every year on the first Saturday of May"),),
+        due("2027-05-01"),
+        "FREQ=YEARLY;BYMONTH=5;BYDAY=1SA",
+        FIXED,
+    ),
+    Case(
+        "Book club on the first Saturday of every month 7pm",
+        "Book club",
+        (Token(RECURRENCE, 10, 50, "on the first Saturday of every month 7pm"),),
+        due("2026-12-05", "19:00"),
+        "FREQ=MONTHLY;BYDAY=1SA",
+        FIXED,
+    ),
     Case(
         "Dentist Dec 3 at 2:30pm",
         "Dentist",

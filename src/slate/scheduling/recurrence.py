@@ -340,12 +340,17 @@ def _month_part(by: dict[str, str]) -> str | None:
 
 
 def _year_part(by: dict[str, str]) -> str | None:
-    """What a yearly rule lands on: "Jan 1"."""
-    if "BYDAY" in by or "BYMONTH" not in by or "BYMONTHDAY" not in by:
-        return None
-    if "," in by["BYMONTH"] or not 1 <= int(by["BYMONTH"]) <= 12:
+    """What a yearly rule lands on: "Jan 1", "1st Sat of May"."""
+    if "BYMONTH" not in by or "," in by["BYMONTH"] or not 1 <= int(by["BYMONTH"]) <= 12:
         return None
     month = MONTH_NAMES[int(by["BYMONTH"]) - 1]
+    if "BYDAY" in by:
+        if "BYMONTHDAY" in by or "BYSETPOS" in by:
+            return None
+        nth = _nth_weekdays(by["BYDAY"])
+        return None if nth is None else f"{nth} of {month}"
+    if "BYMONTHDAY" not in by:
+        return None
     if "BYSETPOS" in by:
         leap_day = (by["BYMONTH"], by["BYMONTHDAY"], by["BYSETPOS"])
         return "Feb 29" if leap_day == ("2", "28,29", "-1") else None
@@ -373,7 +378,8 @@ def _cadence(parts: dict[str, str], *, spacing_only: bool) -> str | None:
         joined = f"{spacing} on the {what}"
     elif freq == "YEARLY":
         what = _year_part(by)
-        joined = f"{spacing} on {what}"
+        the = "the " if "BYDAY" in by else ""
+        joined = f"{spacing} on {the}{what}"
     else:
         return None
     if what is None:
