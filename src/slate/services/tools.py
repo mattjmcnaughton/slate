@@ -254,6 +254,19 @@ async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
     settings = await uow.settings.get()
     open_tasks = await uow.tasks.list(TaskFilter(sort="due"))
     agents = await uow.agents.list()
+    projects = await uow.projects.list()
+
+    def project_row(p: Project) -> t.ProjectRow:
+        return t.ProjectRow(
+            id=p.id,
+            name=p.name,
+            area_id=p.area_id,
+            status=p.status,
+            rank=p.rank,
+            target_date=p.target_date,
+            description=p.description,
+        )
+
     return t.Overview(
         today=today,
         timezone=settings.timezone,
@@ -263,18 +276,14 @@ async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
             t.AreaRow(id=a.id, name=a.name, description=a.description)
             for a in await uow.areas.list()
         ],
-        projects=[
-            t.ProjectRow(
-                id=p.id,
-                name=p.name,
-                area_id=p.area_id,
-                status=p.status,
-                rank=p.rank,
-                target_date=p.target_date,
-                description=p.description,
-            )
-            for p in await uow.projects.list()
-            if p.status not in ("done", "canceled")
+        projects=[project_row(p) for p in projects if p.status not in ("done", "canceled")],
+        closed_projects=[
+            project_row(p)
+            for p in sorted(
+                (p for p in projects if p.status in ("done", "canceled")),
+                key=lambda p: str(p.updated_at or ""),
+                reverse=True,
+            )[:50]
         ],
         labels=[t.LabelRow(id=lb.id, name=lb.name) for lb in await uow.labels.list()],
         overdue=[task_row(x) for x in open_tasks if x.due_date and x.due_date < today][:50],
@@ -869,7 +878,9 @@ async def save_project(svc: TaskService, a: t.SaveProject) -> t.WriteResult:
         p = await svc.uow.projects.get(a.id)
         assert p is not None
         for k, v in fields.items():
-            setattr(p, k, v if k != "description" else (v or ""))
+            # A null area, deadline, or color clears it; a null name or status changes nothing.
+            if v is not None or k in ("area_id", "target_date", "color"):
+                setattr(p, k, v if k != "description" else (v or ""))
         p = await svc.uow.projects.update(p)
     return t.WriteResult(outcome="applied", summary=f"Saved project {p.name}")
 

@@ -481,6 +481,47 @@ def test_agents_read_and_write_area_and_project_descriptions(client):
     assert cleared["description"] == "" and cleared["name"] == "Home"
 
 
+def test_agents_edit_every_field_of_a_project_and_an_area(client):
+    key = _key(client, "mcp")
+    _clients(client, "apply_everything")
+    home = client.post("/api/areas", json={"name": "Home", "color": "#111111"}).json()
+    work = client.post("/api/areas", json={"name": "Work"}).json()
+    project = client.post(
+        "/api/projects",
+        json={"name": "Kitchen", "area_id": home["id"], "target_date": "2027-03-01"},
+    ).json()
+
+    call(client, key, "save_area", {"id": home["id"], "name": "House", "color": "#2f6fde"})
+    call(
+        client,
+        key,
+        "save_project",
+        {"id": project["id"], "name": "Remodel", "area_id": work["id"], "color": "#b8324a"},
+    )
+    areas = {a["id"]: a for a in client.get("/api/areas").json()}
+    assert (areas[home["id"]]["name"], areas[home["id"]]["color"]) == ("House", "#2f6fde")
+    saved = client.get(f"/api/projects/{project['id']}").json()
+    assert (saved["name"], saved["area_id"], saved["color"]) == ("Remodel", work["id"], "#b8324a")
+    [row] = call(client, key, "get_overview", {})["projects"]
+    assert (row["name"]["untrusted"], row["area_id"]) == ("Remodel", work["id"])
+
+    # Null takes the project out of its area and drops its deadline and color; a null
+    # name or status is ignored rather than blanking the project.
+    args = {"id": project["id"], "area_id": None, "target_date": None, "color": None}
+    call(client, key, "save_project", {**args, "name": None, "status": None})
+    saved = client.get(f"/api/projects/{project['id']}").json()
+    assert (saved["area_id"], saved["target_date"], saved["color"]) == (None, None, None)
+    assert (saved["name"], saved["status"]) == ("Remodel", "active")
+
+    # A done project leaves the open list but stays findable, so it can be reopened.
+    call(client, key, "save_project", {"id": project["id"], "status": "done"})
+    overview = call(client, key, "get_overview", {})
+    assert overview["projects"] == []
+    assert [p["id"] for p in overview["closed_projects"]] == [project["id"]]
+    call(client, key, "save_project", {"id": project["id"], "status": "active"})
+    assert client.get(f"/api/projects/{project['id']}").json()["status"] == "active"
+
+
 def _mcp_key(c: TestClient, name: str = "Claude Code", **agent) -> tuple[dict, str]:
     """A manual MCP key and the id of the agent it acts as."""
     r = c.post("/api/api-keys", json={"name": name, "kind": "mcp", **agent})

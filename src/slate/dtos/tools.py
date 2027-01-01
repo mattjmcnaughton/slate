@@ -264,7 +264,12 @@ class Overview(Out):
         "agent, the workspace's. " + MODE_HELP
     )
     areas: list[AreaRow]
-    projects: list[ProjectRow]
+    projects: list[ProjectRow] = Field(description="Open projects: not done or canceled.")
+    closed_projects: list[ProjectRow] = Field(
+        default=[],
+        description="Done and canceled projects, the 50 changed most recently. Reopen one "
+        "with save_project and a new status.",
+    )
     labels: list[LabelRow]
     how_i_work: str = Field(
         description="The owner's How I work: their rules for naming, filing, and labeling "
@@ -603,15 +608,22 @@ class AddComment(In):
 class SaveProject(In):
     id: UUID | None = Field(default=None, description="Omit to create.")
     name: str | None = Field(default=None, min_length=1, max_length=200)
-    area_id: UUID | None = None
+    area_id: UUID | None = Field(
+        default=None,
+        description="The area it belongs to; set it to move the project, null for none.",
+    )
     status: ProjectStatus | None = None
     description: str | None = Field(default=None, description="Markdown.")
     target_date: date | None = Field(
         default=None,
         description="The project's deadline: the day it should be done by. "
-        "Shows on Today and Upcoming.",
+        "Shows on Today and Upcoming. Null removes it.",
     )
-    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    color: str | None = Field(
+        default=None,
+        pattern=r"^#[0-9a-fA-F]{6}$",
+        description="#rrggbb, or null to use its area's color.",
+    )
 
 
 class SaveArea(In):
