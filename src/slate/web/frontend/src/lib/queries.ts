@@ -119,6 +119,8 @@ export const LISTS = {
     sort: "project_rank",
   }),
   area: (id: string): TaskQuery => ({ area_id: id, top_level: true, sort: "rank" }),
+  /** Every open item, archived ones included: the Archived view picks its own. */
+  archived: { top_level: true, sort: "rank", include_archived: true } satisfies TaskQuery,
 };
 
 export const useTasks = (q: TaskQuery, enabled = true) =>
@@ -768,6 +770,46 @@ export function usePatchArea() {
       qc.setQueryData<Area[]>(qk.areas, (old) => old?.map((a) => (a.id === area.id ? area : a)));
     },
   });
+}
+
+/** Whether archiving hides a project: it is archived, or its area is. */
+export function isArchived(p: Project, areas: Map<string, Area>): boolean {
+  return Boolean(p.archived_at || (p.area_id && areas.get(p.area_id)?.archived_at));
+}
+
+/**
+ * Archive or unarchive a project or an area, with Undo in the toast. Nothing inside
+ * changes; the server hides its items from every list but its own page.
+ */
+export function useArchive() {
+  const qc = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: ({
+      kind,
+      id,
+      archived,
+    }: { kind: "project" | "area"; id: string; archived: boolean }): Promise<unknown> =>
+      kind === "project" ? api.archiveProject(id, archived) : api.archiveArea(id, archived),
+    onError: errorToast,
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: qk.areas });
+      invalidateTasks(qc);
+    },
+  });
+  return (kind: "project" | "area", id: string, name: string, archived: boolean) =>
+    mutation.mutate(
+      { kind, id, archived },
+      {
+        onSuccess: () =>
+          useUI.getState().toast({
+            message: `${archived ? "Archived" : "Unarchived"} ${name}`,
+            action: {
+              label: "Undo",
+              run: () => mutation.mutate({ kind, id, archived: !archived }),
+            },
+          }),
+      },
+    );
 }
 
 export function useCreateLabel() {

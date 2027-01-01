@@ -69,6 +69,7 @@ from slate.domain import (
     Task,
     TaskFilter,
     agent_mode,
+    archived_homes,
     task_key,
 )
 from slate.dtos import tools as t
@@ -369,6 +370,17 @@ def _touched(x: Task | Project | Area) -> datetime:
     return x.updated_at or x.created_at or NEVER
 
 
+async def _active_homes(uow: Any) -> tuple[list[Area], list[Project]]:
+    """The areas and projects agents may file into: archived ones, and projects in an
+    archived area, are left out."""
+    areas, projects = await uow.areas.list(), await uow.projects.list()
+    archived_areas, hidden = archived_homes(areas, projects)
+    return (
+        [a for a in areas if a.id not in archived_areas],
+        [p for p in projects if p.id not in hidden],
+    )
+
+
 def _where(areas: list[Area], projects: list[Project]) -> list[str]:
     """Context lines for the open projects and their areas, with the owner's descriptions."""
 
@@ -490,11 +502,8 @@ async def _triage(
         return []
     uow = svc.uow
     settings = await uow.settings.get()
-    areas, projects, labels = (
-        await uow.areas.list(),
-        await uow.projects.list(),
-        await uow.labels.list(),
-    )
+    areas, projects = await _active_homes(uow)
+    labels = await uow.labels.list()
     suggestions = await suggest(config, _context(settings, areas, projects, labels, items))
     by_key = {task_key(x.number or 0): x for x in items}
     names = {
@@ -706,11 +715,8 @@ async def _garden(
         return None
     uow = svc.uow
     settings = await uow.settings.get()
-    areas, projects, labels = (
-        await uow.areas.list(),
-        await uow.projects.list(),
-        await uow.labels.list(),
-    )
+    areas, projects = await _active_homes(uow)
+    labels = await uow.labels.list()
     rules = _rules(settings, areas, projects, labels)
     if rules != state.get("rules"):
         state |= {"rules": rules, "rules_at": svc.clock.now().isoformat()}

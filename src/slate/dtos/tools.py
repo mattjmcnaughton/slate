@@ -81,6 +81,13 @@ class ProjectRow(Out):
     )
 
 
+class ArchivedRow(Out):
+    type: Literal["project", "area"]
+    id: UUID
+    name: Untrusted
+    archived_at: dt.datetime
+
+
 class LabelRow(Out):
     id: UUID
     name: Untrusted
@@ -263,12 +270,22 @@ class Overview(Out):
         description="The mode your writes follow: for an MCP client, its own; for Slate's "
         "agent, the workspace's. " + MODE_HELP
     )
-    areas: list[AreaRow]
-    projects: list[ProjectRow] = Field(description="Open projects: not done or canceled.")
+    areas: list[AreaRow] = Field(description="Active areas; archived ones are in archived.")
+    projects: list[ProjectRow] = Field(
+        description="Open projects (not done or canceled) that are not archived and not "
+        "in an archived area."
+    )
     closed_projects: list[ProjectRow] = Field(
         default=[],
-        description="Done and canceled projects, the 50 changed most recently. Reopen one "
-        "with save_project and a new status.",
+        description="Done and canceled projects, the 50 changed most recently, leaving out "
+        "archived ones. Reopen one with save_project and a new status.",
+    )
+    archived: list[ArchivedRow] = Field(
+        default=[],
+        description="Archived projects and areas. An archived area hides its projects "
+        "too. Their items keep their status but leave Today, Upcoming, and every list "
+        "but find_tasks by project_id or area_id. File nothing new under them; "
+        "archive_record with archived false brings one back.",
     )
     labels: list[LabelRow]
     how_i_work: str = Field(
@@ -452,6 +469,11 @@ class FindTasks(In):
         default=None, description="Only items with a deadline on or before this date."
     )
     include_closed: bool = False
+    include_archived: bool = Field(
+        default=False,
+        description="Also items in archived projects and areas. Searching one project_id, "
+        "area_id, or parent includes them anyway.",
+    )
     recurring: bool | None = Field(default=None, description="Only repeating (or one-off) items.")
     has_due: bool | None = Field(default=None, description="Only items with (or without) a date.")
     updated_before: date | None = Field(
@@ -712,6 +734,12 @@ class EditComment(In):
 class DeleteRecord(In):
     type: Literal["project", "area", "label", "comment"]
     id: UUID
+
+
+class ArchiveRecord(In):
+    type: Literal["project", "area"]
+    id: UUID
+    archived: bool = Field(default=True, description="false unarchives it.")
 
 
 class SkipUnavailable(In):

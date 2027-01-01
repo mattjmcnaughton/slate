@@ -56,6 +56,7 @@ from slate.domain import (
     Task,
     TaskFilter,
     TaskStatus,
+    archived_homes,
     task_key,
 )
 from slate.dtos import tools as t
@@ -254,7 +255,8 @@ async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
     settings = await uow.settings.get()
     open_tasks = await uow.tasks.list(TaskFilter(sort="due"))
     agents = await uow.agents.list()
-    projects = await uow.projects.list()
+    areas, projects = await uow.areas.list(), await uow.projects.list()
+    archived_areas, hidden_projects = archived_homes(areas, projects)
 
     def project_row(p: Project) -> t.ProjectRow:
         return t.ProjectRow(
@@ -274,16 +276,31 @@ async def get_overview(svc: TaskService, _: t.Empty) -> t.Overview:
         how_i_work=settings.agent_instructions,
         areas=[
             t.AreaRow(id=a.id, name=a.name, description=a.description)
-            for a in await uow.areas.list()
+            for a in areas
+            if a.id not in archived_areas
         ],
-        projects=[project_row(p) for p in projects if p.status not in ("done", "canceled")],
+        projects=[
+            project_row(p)
+            for p in projects
+            if p.status not in ("done", "canceled") and p.id not in hidden_projects
+        ],
         closed_projects=[
             project_row(p)
             for p in sorted(
-                (p for p in projects if p.status in ("done", "canceled")),
+                (
+                    p
+                    for p in projects
+                    if p.status in ("done", "canceled") and p.id not in hidden_projects
+                ),
                 key=lambda p: str(p.updated_at or ""),
                 reverse=True,
             )[:50]
+        ],
+        archived=[
+            t.ArchivedRow(type=kind, id=x.id, name=x.name, archived_at=x.archived_at)
+            for kind, rows in (("area", areas), ("project", projects))
+            for x in rows
+            if x.archived_at is not None
         ],
         labels=[t.LabelRow(id=lb.id, name=lb.name) for lb in await uow.labels.list()],
         overdue=[task_row(x) for x in open_tasks if x.due_date and x.due_date < today][:50],
@@ -347,6 +364,7 @@ async def find_tasks(svc: TaskService, a: t.FindTasks) -> t.TaskList:
             else None,
             parent_id=(await svc.get(a.parent)).id if a.parent else None,
             trashed=a.trashed,
+            include_archived=a.include_archived,
             include_closed=a.include_closed,
             sort=a.sort,
             limit=a.limit + 1,
@@ -921,6 +939,30 @@ def _drafts_named(label: str) -> Callable[..., Awaitable[list[Draft]]]:
 
 async def _same(svc: TaskService, a: Any) -> Any:
     return a
+
+
+async def _archivable(svc: TaskService, a: t.ArchiveRecord) -> Project | Area:
+    repo = svc.uow.projects if a.type == "project" else svc.uow.areas
+    found = await repo.get(a.id)
+    if found is None:
+        raise NotFoundError(a.type)
+    return found
+
+
+async def _prepare_archive(svc: TaskService, a: t.ArchiveRecord) -> t.ArchiveRecord:
+    await _archivable(svc, a)
+    return a
+
+
+async def archive_record(svc: TaskService, a: t.ArchiveRecord) -> t.WriteResult:
+    found = await svc.set_archived(a.type, a.id, a.archived)
+    verb = "Archived" if a.archived else "Unarchived"
+    return t.WriteResult(outcome="applied", summary=f"{verb} {a.type} {found.name}")
+
+
+async def _drafts_archive(svc: TaskService, a: t.ArchiveRecord) -> list[Draft]:
+    found = await _archivable(svc, a)
+    return [(f"{'Archive' if a.archived else 'Unarchive'} {a.type}: {found.name}", a)]
 
 
 # --- writes: comments and deletes -------------------------------------------------
@@ -1921,6 +1963,19 @@ CATALOG: tuple[CatalogTool, ...] = (
         _drafts_named("label"),
     ),
     CatalogTool(
+        "archive_record",
+        "write",
+        "Archive a project or an area, or unarchive one (archived false). Use it for "
+        "finished or dormant work the owner wants out of sight but kept. Nothing inside "
+        "changes: its items keep their status and history but leave Today, Upcoming, the "
+        "sidebar, and other lists, and an archived area hides its projects too. "
+        "Unarchiving brings everything back as it was.",
+        t.ArchiveRecord,
+        archive_record,
+        _prepare_archive,
+        _drafts_archive,
+    ),
+    CatalogTool(
         "edit_comment",
         "write",
         "Replace a comment's text.",
@@ -2101,6 +2156,7 @@ SMALL_TOOLS = frozenset(
         "add_comment",
         "rank_task",
         "rank_project",
+        "archive_record",  # hides, and unarchiving brings it all back
     }
 )
 WORDS = frozenset({"title", "description", "name"})

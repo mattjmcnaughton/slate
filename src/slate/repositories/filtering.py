@@ -21,9 +21,19 @@ if TYPE_CHECKING:
     from slate.domain import Project, Task, TaskFilter
 
 
-def matches(task: Task, f: TaskFilter, projects: dict[UUID, Project]) -> bool:
+def matches(
+    task: Task,
+    f: TaskFilter,
+    projects: dict[UUID, Project],
+    archived: tuple[set[UUID], set[UUID]] = (set(), set()),
+) -> bool:
+    """``archived`` is ``archived_homes``: archived area ids and hidden project ids."""
     if (task.deleted_at is not None) != f.trashed:
         return False
+    if not shows_archived(f):
+        areas, hidden = archived
+        if (task.project_id in hidden) if task.project_id else (task.area_id in areas):
+            return False
     if f.statuses:
         if task.status not in f.statuses:
             return False
@@ -83,6 +93,18 @@ def matches(task: Task, f: TaskFilter, projects: dict[UUID, Project]) -> bool:
         if needle not in task.title.lower() and needle not in task.description.lower():
             return False
     return True
+
+
+def shows_archived(f: TaskFilter) -> bool:
+    """Whether ``f`` keeps tasks in archived projects and areas."""
+    return bool(
+        f.include_archived
+        or f.trashed
+        or f.project_id
+        or f.area_id
+        or f.parent_id
+        or f.ids is not None
+    )
 
 
 _FAR = date.max

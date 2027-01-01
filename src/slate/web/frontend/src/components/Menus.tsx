@@ -5,6 +5,7 @@ import { useTaskActions } from "../lib/actions";
 import { formatDue, formatTime, quickDates } from "../lib/dates";
 import {
   findTask,
+  isArchived,
   useCreateLabel,
   useLookups,
   useMcpAgents,
@@ -475,9 +476,11 @@ function ProjectMenu({ ids }: { ids: string[] }) {
       onSelect: () => actions.patch(ids, { project_id: null, area_id: null }),
     });
   }
-  const areas = [...lookups.areas.values()].sort((a, b) => a.position - b.position);
+  const areas = [...lookups.areas.values()]
+    .filter((a) => !a.archived_at)
+    .sort((a, b) => a.position - b.position);
   const projects = [...lookups.projects.values()].filter(
-    (p) => p.status !== "done" && p.status !== "canceled",
+    (p) => p.status !== "done" && p.status !== "canceled" && !p.archived_at,
   );
   for (const area of [...areas, null]) {
     if (area && match(area.name)) {
@@ -549,7 +552,7 @@ function AreaMenu({ id }: { id: string }) {
     });
   }
   for (const area of [...lookups.areas.values()].sort((a, b) => a.position - b.position)) {
-    if (!area.name.toLowerCase().includes(q)) continue;
+    if (area.archived_at || !area.name.toLowerCase().includes(q)) continue;
     items.push({
       key: area.id,
       label: area.name,
@@ -591,6 +594,7 @@ function AreaProjectMenu({ id }: { id: string }) {
     (p) =>
       p.status !== "done" &&
       p.status !== "canceled" &&
+      !isArchived(p, lookups.areas) &&
       (area === null || p.area_id === area) &&
       p.name.toLowerCase().includes(q),
   );

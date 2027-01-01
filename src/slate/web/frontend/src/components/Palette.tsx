@@ -6,7 +6,7 @@ import { keyLabels } from "../lib/keys";
 import { useGo } from "../lib/nav";
 import { forgetLists } from "../lib/persist";
 import { disablePush } from "../lib/push";
-import { syncCalendarNow, useDebounced, useLookups, useToday } from "../lib/queries";
+import { isArchived, syncCalendarNow, useDebounced, useLookups, useToday } from "../lib/queries";
 import { agentShowing, showAgent, useDesk } from "../stores/desk";
 import { useTheme } from "../stores/theme";
 import { type MenuKind, targetIds, useUI } from "../stores/ui";
@@ -389,7 +389,9 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
       group: "Projects",
       label: p.name,
       icon: <Dot color={p.color ?? area?.color ?? "rgb(var(--ink3))"} />,
-      hint: area?.name,
+      hint: isArchived(p, lookups.areas)
+        ? [area?.name, "archived"].filter(Boolean).join(" · ")
+        : area?.name,
       run: () => navigate(`/projects/${p.id}`),
     };
   });

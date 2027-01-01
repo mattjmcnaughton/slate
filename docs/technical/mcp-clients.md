@@ -102,8 +102,8 @@ settings (`amp.mcpServers`):
 
 | Tool | Kind |
 | --- | --- |
-| `get_overview` | read: today, time zone, your mode (`agent_mode`), How I work, ids of areas/projects/labels, agents and your own, background agents and their settings, overdue, due today, the Triage queue |
-| `find_tasks` | read: filters, including `needs_triage` for the Triage queue, `trashed` for the Trash, and `updated_before` with `sort: updated` for stale work |
+| `get_overview` | read: today, time zone, your mode (`agent_mode`), How I work, ids of areas/projects/labels, the archived ones in `archived`, agents and your own, background agents and their settings, overdue, due today, the Triage queue |
+| `find_tasks` | read: filters, including `needs_triage` for the Triage queue, `trashed` for the Trash, `updated_before` with `sort: updated` for stale work, and `include_archived` for items in archived projects and areas (left out unless a `project_id`, `area_id`, or `parent` names one) |
 | `get_task` | read: description, subtasks, comments, history, the stored repeat rule with its next dates (`recurrence`), a habit's streak |
 | `my_queue` | read: open items assigned to your agent |
 | `find_events` | read: what is on the calendar from `start` to `end` (at most 92 days): events on the connected calendars and open Slate items with a time and duration, each with whether it is an appointment and its place; also the calendars `save_event` can add to |
@@ -116,6 +116,7 @@ settings (`amp.mcpServers`):
 | `complete_task`, `reopen_task`, `merge_tasks`, `restore_task` | write |
 | `add_comment`, `edit_comment` | write |
 | `save_project`, `save_area`, `save_label` | write |
+| `archive_record` | write: archive a project or an area, or unarchive one (`archived: false`); a small change, and Undo takes it back. Nothing inside changes |
 | `run_background_agent` | write: Run now, on the owner's AI key |
 | `save_event` | write: add an event to a connected calendar (`calendar_id`) or change one's title and time (`event_id`); waits unless your mode is Apply everything. A Slate item is scheduled with `save_tasks` (a due time and `duration_minutes`), not with this |
 | `save_settings`, `save_background_agent` | write, always a Pending change: How I work, time zone, assistant switch; a background agent's Off switch, mode, and schedule |

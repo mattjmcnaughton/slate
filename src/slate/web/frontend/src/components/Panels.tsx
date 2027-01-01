@@ -4,7 +4,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { useQueryClient } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useIsPhone } from "../hooks/useMedia";
-import { type Ghost, type Project, type Task, api } from "../lib/api";
+import { type Area, type Ghost, type Project, type Task, api } from "../lib/api";
 import {
   addDays,
   deadlineTone,
@@ -12,6 +12,7 @@ import {
   doneSince,
   formatDeadline,
   formatLong,
+  formatRelative,
   formatShort,
   monthName,
   weekdayName,
@@ -20,8 +21,10 @@ import { keyLabels } from "../lib/keys";
 import { useGo } from "../lib/nav";
 import {
   LISTS,
+  isArchived,
   qk,
   useAgenda,
+  useArchive,
   useAreas,
   useLookups,
   useMcpAgents,
@@ -47,6 +50,7 @@ import { ProgressBar } from "./TaskMeta";
 import { Waiting } from "./Waiting";
 import {
   Dot,
+  IconArchive,
   IconAssign,
   IconBack,
   IconBoard,
@@ -161,10 +165,12 @@ const projectOpen = (p: Project) => p.status !== "done" && p.status !== "cancele
 
 /** Open projects whose target date, their deadline, falls on or before `last`, soonest first. */
 function useProjectDeadlines(last: string | undefined): Project[] {
-  const projects = useProjects().data ?? [];
+  const { areas, projects } = useLookups();
   if (!last) return [];
-  return projects
-    .filter((p) => p.target_date && p.target_date <= last && projectOpen(p))
+  return [...projects.values()]
+    .filter(
+      (p) => p.target_date && p.target_date <= last && projectOpen(p) && !isArchived(p, areas),
+    )
     .sort((a, b) => (a.target_date ?? "").localeCompare(b.target_date ?? ""));
 }
 
@@ -697,8 +703,12 @@ export function ProjectsPanel() {
   const board = useDesk((s) => s.board);
   const setBoard = useDesk((s) => s.setBoard);
   usePageContext({ toggleView: () => setBoard(!board) }, [board]);
-  const areas = [...lookups.areas.values()];
-  const projects = [...lookups.projects.values()];
+  const go = useGo();
+  const areas = [...lookups.areas.values()].filter((a) => !a.archived_at);
+  const projects = [...lookups.projects.values()].filter((p) => !isArchived(p, lookups.areas));
+  const archivedCount = [...lookups.areas.values(), ...lookups.projects.values()].filter(
+    (x) => x.archived_at,
+  ).length;
   const loose = projects.filter((p) => !p.area_id);
   const sections = [
     ...areas.map((a) => ({ key: a.id, name: a.name, color: a.color, description: a.description })),
@@ -774,6 +784,9 @@ export function ProjectsPanel() {
                       }
                     />
                   )}
+                  {area.key && (
+                    <ArchiveButton kind="area" id={area.key} name={area.name} archived={false} />
+                  )}
                 </div>
                 <SortableContext
                   items={own.map((p) => p.id)}
@@ -793,8 +806,172 @@ export function ProjectsPanel() {
           })}
         </DndContext>
       )}
+      {loaded && archivedCount > 0 && (
+        <div className="px-2 pb-6 pt-5 desk:px-3">
+          <button type="button" className="btn-ghost btn-sm" onClick={() => go("/archived")}>
+            <IconArchive size={14} />
+            Archived
+            <span className="tabular-nums text-ink3">{archivedCount}</span>
+          </button>
+        </div>
+      )}
       {editingArea && <AreaEditor area={editingArea} onClose={() => setEditing(null)} />}
     </PanelFrame>
+  );
+}
+
+/**
+ * Archive or unarchive a project or an area. Nothing inside changes: its items keep their
+ * status and history, and the toast has Undo. `labeled` shows the word beside the icon.
+ */
+function ArchiveButton({
+  kind,
+  id,
+  name,
+  archived,
+  labeled,
+}: {
+  kind: "project" | "area";
+  id: string;
+  name: string;
+  archived: boolean;
+  labeled?: boolean;
+}) {
+  const archive = useArchive();
+  const verb = archived ? "Unarchive" : "Archive";
+  const what = kind === "area" ? "it, its projects, and their items" : "it and its items";
+  return (
+    <button
+      type="button"
+      onClick={() => archive(kind, id, name, !archived)}
+      className={labeled ? "btn-ghost btn-sm" : "icon-btn"}
+      aria-label={`${verb} ${name}`}
+      title={
+        archived
+          ? `Unarchive: bring back ${what} as they were.`
+          : `Archive: hide ${what} from your lists. Nothing is deleted.`
+      }
+    >
+      <IconArchive size={14} />
+      {labeled && <span className="hidden min-[420px]:inline">{verb}</span>}
+    </button>
+  );
+}
+
+/** Why an archived project, or a project in an archived area, is out of your lists. */
+function ArchivedNote({ project, area }: { project: Project; area?: Area }) {
+  const own = Boolean(project.archived_at);
+  const hider = own ? project : area;
+  if (!hider?.archived_at) return null;
+  return (
+    <div className="mx-4 mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-line bg-ink/[0.03] px-3 py-2 text-ui text-ink2 desk:mx-5">
+      <IconArchive size={14} className="shrink-0 text-ink3" />
+      <span className="min-w-0 flex-1">
+        {own
+          ? `Archived ${formatRelative(hider.archived_at)}. `
+          : `In ${hider.name}, archived ${formatRelative(hider.archived_at)}. `}
+        Its items stay here, out of Today, Upcoming, and your other lists.
+      </span>
+      <ArchiveButton
+        kind={own ? "project" : "area"}
+        id={hider.id}
+        name={hider.name}
+        archived
+        labeled
+      />
+    </div>
+  );
+}
+
+/** Archived areas and projects: out of the sidebar and every list, kept here with their items. */
+export function ArchivedPanel() {
+  const lookups = useLookups();
+  const compact = useCompact();
+  const loaded = useProjects().isSuccess && useAreas().isSuccess;
+  const { data: tasks } = useTasks(LISTS.archived);
+  const newest = (a: { archived_at: string | null }, b: { archived_at: string | null }) =>
+    (b.archived_at ?? "").localeCompare(a.archived_at ?? "");
+  const areas = [...lookups.areas.values()].filter((a) => a.archived_at).sort(newest);
+  const projects = [...lookups.projects.values()];
+  // Archived projects in an active area (or none); those in an archived area sit under it.
+  const loose = projects
+    .filter((p) => p.archived_at && !lookups.areas.get(p.area_id ?? "")?.archived_at)
+    .sort(newest);
+  // Items filed to an archived area itself; a project's items are on its page.
+  const filed: Group[] = areas.map((area) => ({
+    key: `area-${area.id}`,
+    title: `Filed to ${area.name}`,
+    tasks: (tasks ?? []).filter((t) => !t.project_id && t.area_id === area.id),
+  }));
+  return (
+    <PanelFrame title="Archived" back={{ label: "Projects", to: "/projects" }}>
+      {!loaded ? (
+        <RowsSkeleton rows={3} />
+      ) : areas.length + loose.length === 0 ? (
+        <Empty
+          title="Nothing archived"
+          body="Archive a project or an area to hide it and its items from your lists. Nothing is deleted."
+        />
+      ) : (
+        <>
+          {areas.map((area) => (
+            <section key={area.id} className="mt-5 first:mt-2">
+              <div className="flex items-center gap-2 border-b border-line px-4 pb-1.5 desk:px-5">
+                <h2 className="flex min-w-0 flex-1 items-center gap-2 text-ui font-semibold">
+                  <Dot color={area.color} />
+                  <span className="truncate">{area.name}</span>
+                  <span className="shrink-0 font-normal text-ink3">
+                    Area · archived {formatRelative(area.archived_at ?? "")}
+                  </span>
+                </h2>
+                <ArchiveButton kind="area" id={area.id} name={area.name} archived labeled />
+              </div>
+              {projects
+                .filter((p) => p.area_id === area.id)
+                .map((p) => (
+                  <ArchivedProjectRow key={p.id} project={p} />
+                ))}
+            </section>
+          ))}
+          {loose.length > 0 && (
+            <section className="mt-5 first:mt-2">
+              <h2 className="border-b border-line px-4 pb-1.5 text-ui font-semibold desk:px-5">
+                Projects
+              </h2>
+              {loose.map((p) => (
+                <ArchivedProjectRow key={p.id} project={p} unarchive />
+              ))}
+            </section>
+          )}
+          <div className="mt-3">
+            <TaskGroups groups={filed} hideWhere compact={compact} />
+          </div>
+        </>
+      )}
+    </PanelFrame>
+  );
+}
+
+function ArchivedProjectRow({ project: p, unarchive }: { project: Project; unarchive?: boolean }) {
+  const go = useGo();
+  const area = useLookups().areas.get(p.area_id ?? "");
+  return (
+    <div className="flex h-11 items-center gap-2 border-b border-line/70 bg-panel pr-2 desk:pr-3">
+      <button
+        type="button"
+        onClick={() => go(`/projects/${p.id}`)}
+        className="flex h-full min-w-0 flex-1 items-center gap-3 px-4 text-left hover:bg-hover desk:px-5"
+      >
+        <Dot color={p.color ?? area?.color ?? "rgb(var(--ink3))"} size={7} />
+        <span className="min-w-0 flex-1 truncate text-ui font-medium text-ink">{p.name}</span>
+        <span className="text-meta text-ink3">
+          {p.open_count} open
+          {unarchive && area ? ` · ${area.name}` : ""}
+          {p.archived_at ? ` · archived ${formatRelative(p.archived_at)}` : ""}
+        </span>
+      </button>
+      {unarchive && <ArchiveButton kind="project" id={p.id} name={p.name} archived />}
+    </div>
   );
 }
 
@@ -856,10 +1033,21 @@ export function ProjectPanel({ id }: { id: string }) {
               Edit
             </button>
           )}
+          {/* Once archived, the note under the bar has Unarchive. */}
+          {project && !isArchived(project, lookups.areas) && (
+            <ArchiveButton
+              kind="project"
+              id={project.id}
+              name={project.name}
+              archived={false}
+              labeled
+            />
+          )}
           <ViewToggle />
         </>
       }
     >
+      {project && <ArchivedNote project={project} area={area} />}
       <div className="flex min-h-[52px] flex-wrap items-center gap-x-4 gap-y-1 px-4 pt-3 text-ui text-ink2 desk:px-5">
         {project && (
           <>

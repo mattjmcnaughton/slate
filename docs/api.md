@@ -66,6 +66,8 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | POST | `/api/areas` | Create Area |
 | PATCH | `/api/areas/{area_id}` | Patch Area |
 | DELETE | `/api/areas/{area_id}` | Delete Area |
+| POST | `/api/areas/{area_id}/archive` | Archive Area: Archive an area: it leaves the sidebar and pickers, and its projects and items leave every list but their own pages. Nothing inside changes. |
+| POST | `/api/areas/{area_id}/unarchive` | Unarchive Area: Bring an archived area back, with its projects and items as they were. |
 
 ## Assistant
 
@@ -186,6 +188,8 @@ MCP client setup: [technical/mcp-clients.md](technical/mcp-clients.md).
 | PATCH | `/api/projects/{project_id}` | Patch Project |
 | DELETE | `/api/projects/{project_id}` | Delete Project |
 | POST | `/api/projects/{project_id}/rank` | Rank Project: Move a project in the owner's order, and optionally change its status. |
+| POST | `/api/projects/{project_id}/archive` | Archive Project: Archive a project: it leaves the sidebar and pickers, and its items leave every list but the project's page. Its items keep their status and history. |
+| POST | `/api/projects/{project_id}/unarchive` | Unarchive Project: Bring an archived project back, with its items as they were. |
 
 ## Tasks
 

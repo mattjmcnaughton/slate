@@ -126,7 +126,9 @@ class Progress:
 
 async def project_progress(uow: UnitOfWork, projects: list[Project]) -> dict[UUID, Progress]:
     """done / total of non-repeating, non-canceled, top-level-or-sub tasks."""
-    tasks = await uow.tasks.list(TaskFilter(include_closed=True, recurring=False))
+    tasks = await uow.tasks.list(
+        TaskFilter(include_closed=True, recurring=False, include_archived=True)
+    )
     out = {p.id: Progress(0, 0) for p in projects}
     for t in tasks:
         p = out.get(t.project_id) if t.project_id is not None else None

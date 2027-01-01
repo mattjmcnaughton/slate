@@ -162,6 +162,7 @@ function project(id: number, name: string, area: number, extra: Partial<Project>
     progress_done: 0,
     progress_total: 0,
     open_count: 0,
+    archived_at: null,
     created_at: ago(24 * 30),
     updated_at: ago(24),
     ...extra,
@@ -497,10 +498,32 @@ function demo(): Db {
         description: "The apartment, repairs, bills, and errands around the neighborhood.",
         color: "#d97706",
         position: 0,
+        archived_at: null,
       },
-      { id: aid(2), name: "Health", description: "", color: "#16a34a", position: 1 },
-      { id: aid(3), name: "Work", description: "", color: "#2563eb", position: 2 },
-      { id: aid(4), name: "Side projects", description: "", color: "#9333ea", position: 3 },
+      {
+        id: aid(2),
+        name: "Health",
+        description: "",
+        color: "#16a34a",
+        position: 1,
+        archived_at: null,
+      },
+      {
+        id: aid(3),
+        name: "Work",
+        description: "",
+        color: "#2563eb",
+        position: 2,
+        archived_at: null,
+      },
+      {
+        id: aid(4),
+        name: "Side projects",
+        description: "",
+        color: "#9333ea",
+        position: 3,
+        archived_at: null,
+      },
     ],
     labels: [
       { id: lid(1), name: "errand", color: "#f59e0b" },
@@ -1676,6 +1699,7 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
         description: String(body.description ?? ""),
         color: String(body.color ?? "#6b7280"),
         position: db.areas.length,
+        archived_at: null,
       };
       db.areas.push(area);
       return area;
@@ -1719,6 +1743,19 @@ function route(method: string, path: string, q: URLSearchParams, body: Record<st
     }
     case "GET projects/:ref":
       return projectsWithProgress().find((p) => p.id === ref);
+    case "POST projects/:ref/archive":
+    case "POST projects/:ref/unarchive":
+    case "POST areas/:ref/archive":
+    case "POST areas/:ref/unarchive": {
+      // The server also hides their items from lists; the mock only marks the record.
+      const rows: { id: string; archived_at: string | null }[] =
+        head === "areas" ? db.areas : db.projects;
+      const found = rows.find((x) => x.id === ref);
+      if (!found) return new Reply(404, { detail: `${head} not found` });
+      found.archived_at =
+        sub === "archive" ? (found.archived_at ?? new Date().toISOString()) : null;
+      return head === "areas" ? found : projectsWithProgress().find((x) => x.id === ref);
+    }
     case "GET agenda":
       return agenda(q.get("start") ?? undefined, q.get("end") ?? undefined);
     case "POST parse":

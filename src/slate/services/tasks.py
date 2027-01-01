@@ -13,12 +13,14 @@ from slate import audit
 from slate.domain import (
     CLOSED_STATUSES,
     Activity,
+    Area,
     Comment,
     Project,
     ProjectStatus,
     Task,
     TaskFilter,
     TaskStatus,
+    archived_homes,
 )
 from slate.rank import key_between
 from slate.repositories.base import NotFoundError
@@ -93,7 +95,12 @@ async def lapse_missed(uow: UnitOfWork, today: date) -> None:
     is due before today, so the next call finds nothing and does one cheap query.
     """
     stale = await uow.tasks.list(
-        TaskFilter(habit=True, recurring=True, due_before=today - timedelta(days=1))
+        TaskFilter(
+            habit=True,
+            recurring=True,
+            due_before=today - timedelta(days=1),
+            include_archived=True,
+        )
     )
     # Slate does this on its own, whoever's read set it off: the log says so.
     with audit.acting_as(audit.AuditContext(audit.SYSTEM, "Slate", "system")):
@@ -215,10 +222,12 @@ class TaskService:
             slug = e.name.lower().replace(" ", "-")
             return EntityRef(e.id, e.name, (slug,))
 
+        areas, projects = await self.uow.areas.list(), await self.uow.projects.list()
+        archived_areas, hidden_projects = archived_homes(areas, projects)
         return ParseContext(
             now=await self.local_now(),
-            areas=tuple(ref(a) for a in await self.uow.areas.list()),
-            projects=tuple(ref(p) for p in await self.uow.projects.list()),
+            areas=tuple(ref(a) for a in areas if a.id not in archived_areas),
+            projects=tuple(ref(p) for p in projects if p.id not in hidden_projects),
             labels=tuple(ref(lb) for lb in await self.uow.labels.list()),
         )
 
@@ -427,6 +436,22 @@ class TaskService:
             lo, hi = await near(None, False), None
         setattr(task, field, key_between(lo, hi))
         return await self.uow.tasks.update(task)
+
+    async def set_archived(
+        self, kind: Literal["project", "area"], id: UUID, archived: bool
+    ) -> Project | Area:
+        """Archive or unarchive a project or an area. Nothing inside changes: its items
+        keep their status and history, and an area's projects keep their own state, so
+        unarchiving brings back exactly what was there. Archiving twice keeps the
+        first time."""
+        repo: Any = self.uow.projects if kind == "project" else self.uow.areas
+        record = await repo.get(id)
+        if record is None:
+            raise NotFoundError(f"{kind} {id}")
+        if archived == (record.archived_at is not None):
+            return record
+        record.archived_at = self.clock.now() if archived else None
+        return await repo.update(record)
 
     async def rank_project(
         self,

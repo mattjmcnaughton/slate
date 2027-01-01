@@ -4,10 +4,10 @@ import { sendMessage } from "../lib/agentStream";
 import {
   type AgentMessage,
   ApiError,
-  type Conversation as StoredConversation,
-  type ConversationList as Conversations,
   type ConversationSummary,
+  type ConversationList as Conversations,
   type PendingChange,
+  type Conversation as StoredConversation,
   api,
 } from "../lib/api";
 import { formatRelative } from "../lib/dates";
@@ -38,6 +38,7 @@ const TOOL_LABELS: Record<string, string> = {
   add_comment: "Commented",
   save_project: "Saved a project",
   save_area: "Saved an area",
+  archive_record: "Archived or unarchived",
   save_label: "Saved a label",
   find_events: "Read your calendar",
   get_free_busy: "Checked when you are free",

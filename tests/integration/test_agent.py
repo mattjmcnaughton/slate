@@ -35,6 +35,7 @@ CATALOG = {
     "claim",
     "edit_comment",
     "delete_record",
+    "archive_record",
     "save_settings",
     "save_background_agent",
     "run_background_agent",
@@ -1395,3 +1396,78 @@ def test_an_agent_creates_reads_changes_and_deletes_an_appointment(client):
         "15:00:00",
         45,
     )
+
+
+def test_archiving_a_project_or_area_hides_its_items_and_unarchiving_brings_them_back(client):
+    key, _ = _mcp_key(client)
+    _clients(client, "apply_small")  # archiving is a small change: it runs and can be undone
+    home = client.post("/api/areas", json={"name": "Home"}).json()
+    kitchen = client.post("/api/projects", json={"name": "Kitchen", "area_id": home["id"]}).json()
+    garage = client.post("/api/projects", json={"name": "Garage"}).json()
+    for title, where in (
+        ("Buy tiles", {"project_id": kitchen["id"]}),
+        ("Sweep", {"project_id": garage["id"]}),
+        ("Water plants", {"area_id": home["id"]}),
+        ("Call Sam", {}),
+    ):
+        made = client.post("/api/tasks", json={"title": title, "due_date": "2026-11-21", **where})
+        assert made.status_code == 201, made.text
+
+    def listed() -> list[str]:
+        return sorted(t["title"] for t in client.get("/api/tasks").json())
+
+    def today() -> list[str]:
+        days = client.get("/api/agenda").json()["days"]
+        return sorted(t["title"] for t in days[0]["tasks"])
+
+    def found(**args) -> list[str]:
+        got = call(client, key, "find_tasks", args)["tasks"]
+        return sorted(x["title"]["untrusted"] for x in got)
+
+    def overview() -> tuple[list[str], list[str], list[tuple[str, str]]]:
+        o = call(client, key, "get_overview", {})
+        return (
+            sorted(a["name"]["untrusted"] for a in o["areas"]),
+            sorted(p["name"]["untrusted"] for p in o["projects"]),
+            sorted((x["type"], x["name"]["untrusted"]) for x in o["archived"]),
+        )
+
+    everything = ["Buy tiles", "Call Sam", "Sweep", "Water plants"]
+    out = call(client, key, "archive_record", {"type": "project", "id": garage["id"]})
+    assert out["outcome"] == "applied"
+    assert out["summary"] == {"untrusted": "Archived project Garage"}
+    [pid] = out["pending_change_ids"]
+    assert listed() == today() == found() == ["Buy tiles", "Call Sam", "Water plants"]
+    # The project's own page, and an agent that asks for it, still reach its items.
+    assert found(project_id=garage["id"]) == ["Sweep"]
+    assert found(include_archived=True) == everything
+    assert overview() == (["Home"], ["Kitchen"], [("project", "Garage")])
+    projects = {p["name"]: p for p in client.get("/api/projects").json()}
+    assert projects["Garage"]["archived_at"] is not None and projects["Garage"]["open_count"] == 1
+    # Undo in Review unarchives it.
+    _undo(client, pid)
+    assert listed() == everything
+    assert client.get(f"/api/projects/{garage['id']}").json()["archived_at"] is None
+
+    # Archiving an area hides its projects too, without archiving them.
+    archived = client.post(f"/api/areas/{home['id']}/archive")
+    assert archived.status_code == 200 and archived.json()["archived_at"] is not None
+    assert listed() == today() == ["Call Sam", "Sweep"]
+    assert overview() == ([], ["Garage"], [("area", "Home")])
+    assert client.get(f"/api/projects/{kitchen['id']}").json()["archived_at"] is None
+    home_items = client.get("/api/tasks", params={"area_id": home["id"]}).json()
+    assert sorted(t["title"] for t in home_items) == ["Buy tiles", "Water plants"]
+    # Nothing inside changed: the items are still open, and they come back as they were.
+    assert {t["status"] for t in home_items} == {"todo"}
+    back = call(
+        client, key, "archive_record", {"type": "area", "id": home["id"], "archived": False}
+    )
+    assert back["summary"] == {"untrusted": "Unarchived area Home"}
+    assert listed() == today() == everything
+
+    # The log names the change, and the REST door answers an unknown id with 404.
+    actions = [
+        e["action"] for e in client.get("/api/audit", params={"action": "area."}).json()["entries"]
+    ]
+    assert actions[:2] == ["area.unarchived", "area.archived"]
+    assert client.post(f"/api/projects/{home['id']}/archive").status_code == 404

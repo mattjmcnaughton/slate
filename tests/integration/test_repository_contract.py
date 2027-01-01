@@ -294,6 +294,57 @@ async def test_trash_hides_a_task_until_it_is_restored_or_deleted_for_good(uow_f
             await uow.tasks.restore(early.id)
 
 
+async def test_archiving_hides_items_until_their_home_is_named_or_unarchived(uow_factory):
+    async with uow_factory() as uow:
+        home, work, kitchen, errand, t = await _seed(uow)
+        kitchen.archived_at = NOW
+        await uow.projects.update(kitchen)
+        await uow.commit()
+    async with uow_factory() as uow:
+        assert (await uow.projects.get(kitchen.id)).archived_at == NOW
+        assert sorted(titles(await uow.tasks.list(TaskFilter()))) == [
+            "Inbox idea",
+            "Water plants",
+            "Write report",
+        ]
+        # Naming the project, a parent, or the area still reaches its items.
+        named = await uow.tasks.list(TaskFilter(project_id=kitchen.id))
+        assert sorted(titles(named)) == ["Buy tiles", "Measure wall"]
+        assert titles(await uow.tasks.list(TaskFilter(parent_id=t["a"].id))) == ["Measure wall"]
+        assert sorted(titles(await uow.tasks.list(TaskFilter(area_id=home.id)))) == [
+            "Buy tiles",
+            "Measure wall",
+            "Water plants",
+        ]
+        every = await uow.tasks.list(TaskFilter(include_archived=True, include_closed=True))
+        assert len(every) == 6
+
+        # An archived area hides its own items and its projects' items; the project
+        # itself is no longer archived, and stays that way when the area comes back.
+        kitchen = await uow.projects.get(kitchen.id)
+        kitchen.archived_at = None
+        await uow.projects.update(kitchen)
+        home.archived_at = NOW
+        await uow.areas.update(home)
+        await uow.commit()
+    async with uow_factory() as uow:
+        assert (await uow.areas.get(home.id)).archived_at == NOW
+        assert sorted(titles(await uow.tasks.list(TaskFilter()))) == [
+            "Inbox idea",
+            "Write report",
+        ]
+        assert sorted(titles(await uow.tasks.list(TaskFilter(area_id=home.id)))) == [
+            "Buy tiles",
+            "Measure wall",
+            "Water plants",
+        ]
+        home.archived_at = None
+        await uow.areas.update(home)
+        await uow.commit()
+    async with uow_factory() as uow:
+        assert len(await uow.tasks.list(TaskFilter())) == 5
+
+
 async def test_settings(uow_factory):
     async with uow_factory() as uow:
         s = await uow.settings.get()

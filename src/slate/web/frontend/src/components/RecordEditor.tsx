@@ -29,7 +29,10 @@ const PROJECT_STATUSES: { value: ProjectStatus; label: string }[] = [
  * description. Opened from the project's page (or Shift E there). Saves only what changed.
  */
 export function ProjectEditor({ project, onClose }: { project: Project; onClose: () => void }) {
-  const areas = [...useLookups().areas.values()];
+  // Archived areas are left out, except the one the project is already in.
+  const areas = [...useLookups().areas.values()].filter(
+    (a) => !a.archived_at || a.id === project.area_id,
+  );
   const patchProject = usePatchProject();
   const [name, setName] = useState(project.name);
   const [areaId, setAreaId] = useState(project.area_id ?? "");

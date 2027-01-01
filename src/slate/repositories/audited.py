@@ -287,13 +287,23 @@ class _Entity(_Passthrough):
 async def _all_tasks(uow: AuditedUnitOfWork) -> list[Task]:
     tasks = uow.inner.tasks
     return [
-        *await tasks.list(TaskFilter(include_closed=True)),
+        *await tasks.list(TaskFilter(include_closed=True, include_archived=True)),
         *await tasks.list(TaskFilter(include_closed=True, trashed=True)),
     ]
 
 
+def _archiving(kind: str, changes: dict[str, Any]) -> str:
+    """``area.archived`` or ``area.unarchived`` when only ``archived_at`` changed."""
+    if set(changes) != {"archived_at"}:
+        return f"{kind}.updated"
+    return f"{kind}.archived" if changes["archived_at"]["after"] else f"{kind}.unarchived"
+
+
 class AuditedAreas(_Entity):
     kind = "area"
+
+    def updated(self, old: Any, new: Any, changes: dict[str, Any]) -> str:
+        return _archiving(self.kind, changes)
 
     async def cascade(self, id: UUID) -> dict[str, Any]:
         projects = await self._uow.inner.projects.list()
@@ -305,6 +315,9 @@ class AuditedAreas(_Entity):
 
 class AuditedProjects(_Entity):
     kind = "project"
+
+    def updated(self, old: Any, new: Any, changes: dict[str, Any]) -> str:
+        return _archiving(self.kind, changes)
 
     async def cascade(self, id: UUID) -> dict[str, Any]:
         return {"tasks": [str(t.id) for t in await _all_tasks(self._uow) if t.project_id == id]}

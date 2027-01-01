@@ -15,7 +15,7 @@ import { addDays } from "../lib/dates";
 import { qk, useDeleteTasks, usePatchTask } from "../lib/queries";
 import { useUI } from "../stores/ui";
 import { StoryApp } from "../stories/StoryApp";
-import { aid, cid, installMockApi, pid, tid, today as mockToday } from "../stories/mockApi";
+import { aid, cid, installMockApi, today as mockToday, pid, tid } from "../stories/mockApi";
 
 let phone = false;
 
@@ -386,6 +386,29 @@ describe("the agent beside the lists", () => {
     expect(within(health).getByText("No projects in this area yet.")).toBeTruthy();
     expect(within(health).getByRole("button", { name: "Edit Health" })).toBeTruthy();
     await answered(sent);
+  });
+
+  it("an archived project leaves the sidebar for Archived, and Unarchive brings it back", async () => {
+    render(
+      <StoryApp params={{ route: `/projects/${pid(3)}`, desk: { conversation: "none" } }}>
+        {null}
+      </StoryApp>,
+    );
+    const nav = await screen.findByRole("navigation", { name: "Main" });
+    await within(nav).findByText("Q1 planning");
+    fireEvent.click(await screen.findByRole("button", { name: "Archive Q1 planning" }));
+    // The page stays open and says why the project is out of the lists.
+    await screen.findByText(/Archived just now/);
+    await waitFor(() => expect(within(nav).queryByText("Q1 planning")).toBeNull());
+    expect(screen.getByRole("button", { name: "Unarchive Q1 planning" })).toBeTruthy();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Projects" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Archived/ }));
+    const row = await screen.findByRole("button", { name: /^Q1 planning/ });
+    expect(row.textContent).toContain("archived just now");
+    fireEvent.click(screen.getByRole("button", { name: "Unarchive Q1 planning" }));
+    await within(nav).findByText("Q1 planning");
+    await screen.findByText("Nothing archived");
   });
 
   it("Done shows what got done today under Today, and an item reopens from there", async () => {

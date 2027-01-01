@@ -37,6 +37,7 @@ from slate.domain import (
     Task,
     Workspace,
     agent_mode,
+    archived_homes,
 )
 from slate.rank import key_between
 from slate.repositories.audited import AuditedUnitOfWork
@@ -289,7 +290,8 @@ class MemoryTaskRepository(_Repo[Task]):
 
     async def list(self, f: TaskFilter) -> builtins.list[Task]:
         projects = {p.id: p for p in self.mine("projects")}
-        rows = [t for t in self._all() if matches(t, f, projects)]
+        archived = archived_homes(list(self.mine("areas")), list(projects.values()))
+        rows = [t for t in self._all() if matches(t, f, projects, archived)]
         return sort_tasks(rows, f)
 
     async def delete(self, id: UUID) -> None:

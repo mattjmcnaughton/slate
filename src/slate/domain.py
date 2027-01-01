@@ -76,6 +76,8 @@ class Area:
     description: str = ""
     color: str = "#6b7280"
     position: int = 0
+    # Archived since then: hidden with its projects and items until unarchived.
+    archived_at: datetime | None = None
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None
@@ -92,10 +94,21 @@ class Project:
     color: str | None = None
     # The owner's order of projects (``slate.rank`` key); set by the repository on add.
     rank: str = ""
+    # Archived since then: hidden with its items until unarchived. A project in an
+    # archived area is hidden too, without being archived itself.
+    archived_at: datetime | None = None
     workspace_id: UUID | None = None
     id: UUID = field(default_factory=new_id)
     created_at: datetime | None = None
     updated_at: datetime | None = None
+
+
+def archived_homes(areas: list[Area], projects: list[Project]) -> tuple[set[UUID], set[UUID]]:
+    """The ids of archived areas, and of projects hidden by archiving: archived
+    themselves or in an archived area."""
+    area_ids = {a.id for a in areas if a.archived_at is not None}
+    project_ids = {p.id for p in projects if p.archived_at is not None or p.area_id in area_ids}
+    return area_ids, project_ids
 
 
 @dataclass
@@ -565,6 +578,10 @@ class TaskFilter:
     ``assignee_user_id``/``assignee_agent_id`` select one assignee's tasks;
     ``unassigned`` selects tasks with neither. Tasks in the Trash are left out
     unless ``trashed``, which selects only those, whatever their status.
+
+    Tasks in an archived project or area (directly or through an archived area's
+    project) are left out unless ``include_archived``, or the filter names one
+    record or home: ``project_id``, ``area_id``, ``parent_id``, ``ids``, or ``trashed``.
     """
 
     project_id: UUID | None = None
@@ -590,6 +607,7 @@ class TaskFilter:
     q: str | None = None
     include_closed: bool = False
     trashed: bool = False
+    include_archived: bool = False
     # Also closed tasks completed at or after this time (Done in the last week).
     closed_after: datetime | None = None
     # Only tasks last changed before this time (stale work).

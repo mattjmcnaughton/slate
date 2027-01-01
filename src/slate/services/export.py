@@ -30,7 +30,9 @@ def _rows(entities: list[Any]) -> list[dict[str, Any]]:
 
 async def export_workspace(uow: UnitOfWork, clock: Clock) -> dict[str, Any]:
     settings = await uow.settings.get()
-    live = await uow.tasks.list(TaskFilter(include_closed=True, sort="created"))
+    live = await uow.tasks.list(
+        TaskFilter(include_closed=True, include_archived=True, sort="created")
+    )
     trashed = await uow.tasks.list(TaskFilter(trashed=True, sort="created"))
     tasks = sorted(live + trashed, key=lambda t: t.id)
     return jsonable_encoder(

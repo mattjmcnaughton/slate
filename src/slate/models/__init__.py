@@ -264,6 +264,7 @@ class AreaRow(OwnedMixin, Base):
     description: Mapped[str] = mapped_column(Text, default="", server_default="")
     color: Mapped[str] = mapped_column(String(16))
     position: Mapped[int] = mapped_column(Integer, default=0)
+    archived_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[datetime] = mapped_column(TS)
     updated_at: Mapped[datetime] = mapped_column(TS)
 
@@ -278,6 +279,7 @@ class ProjectRow(OwnedMixin, Base):
     target_date: Mapped[date | None] = mapped_column(Date)
     color: Mapped[str | None] = mapped_column(String(16))
     rank: Mapped[str] = mapped_column(RANK)
+    archived_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[datetime] = mapped_column(TS)
     updated_at: Mapped[datetime] = mapped_column(TS)
 

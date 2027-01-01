@@ -33,6 +33,7 @@ import { ConfirmDialog, Keys, ShortcutSheet, Toasts } from "./Overlays";
 import { Palette } from "./Palette";
 import {
   AllPanel,
+  ArchivedPanel,
   ProjectPanel,
   ProjectsPanel,
   SUGGEST,
@@ -91,6 +92,8 @@ export function panelOf(path: string): { title: string; node: React.ReactNode } 
         : { title: "Projects", node: <ProjectsPanel /> };
     case "areas":
       return { title: "Projects", node: <ProjectsPanel /> };
+    case "archived":
+      return { title: "Archived", node: <ArchivedPanel /> };
     case "triage":
       return { title: "Triage", node: <TriagePanel /> };
     case "review":
@@ -180,10 +183,13 @@ function useTodayCount(): number | undefined {
  * and whether to show them under their areas or as one list (a setting in General).
  */
 function useSidebarProjects() {
-  const areas = useAreas().data ?? [];
+  const areas = (useAreas().data ?? []).filter((a) => !a.archived_at);
   const projects = useProjects().data ?? [];
   const byArea = useSettings().data?.projects_by_area !== false;
-  const live = projects.filter((p) => p.status !== "done" && p.status !== "canceled");
+  // A project in an archived area has no group here, so it is left out with it.
+  const live = projects.filter(
+    (p) => p.status !== "done" && p.status !== "canceled" && !p.archived_at,
+  );
   const groups = [...areas, null]
     .map((area) => ({ area, projects: live.filter((p) => p.area_id === (area?.id ?? null)) }))
     .filter((g) => g.projects.length);

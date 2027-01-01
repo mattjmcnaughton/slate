@@ -229,6 +229,9 @@ class AreaOut(Model):
     description: str
     color: str
     position: int
+    archived_at: datetime | None = Field(
+        default=None, description="When it was archived; null while active."
+    )
 
 
 class ProjectIn(Model):
@@ -271,6 +274,11 @@ class ProjectOut(Model):
     progress_done: int = 0
     progress_total: int = 0
     open_count: int = 0
+    archived_at: datetime | None = Field(
+        default=None,
+        description="When it was archived; null while active. A project in an archived "
+        "area is hidden too, with its own archived_at still null.",
+    )
     created_at: datetime
     updated_at: datetime
 

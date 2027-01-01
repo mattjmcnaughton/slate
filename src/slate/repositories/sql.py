@@ -71,6 +71,7 @@ from slate.models import (
 from slate.rank import key_between
 from slate.repositories.audited import AuditedUnitOfWork
 from slate.repositories.base import NotFoundError
+from slate.repositories.filtering import shows_archived
 from slate.scheduling import Recurrence, RecurrenceMode
 
 if TYPE_CHECKING:
@@ -86,11 +87,11 @@ if TYPE_CHECKING:
 # --- row <-> entity mapping -------------------------------------------------
 
 _SIMPLE = {
-    "areas": (AreaRow, Area, ("name", "description", "color", "position")),
+    "areas": (AreaRow, Area, ("name", "description", "color", "position", "archived_at")),
     "projects": (
         ProjectRow,
         Project,
-        ("name", "area_id", "description", "target_date", "color", "rank"),
+        ("name", "area_id", "description", "target_date", "color", "rank", "archived_at"),
     ),
     "labels": (LabelRow, Label, ("name", "color")),
     "comments": (CommentRow, Comment, ("task_id", "body", "via", "agent_id")),
@@ -583,6 +584,21 @@ class SqlTaskRepository(_Owned):
             if f.closed_after is not None:
                 is_open = or_(is_open, TaskRow.completed_at >= f.closed_after)
             q = q.where(is_open)
+        if not shows_archived(f):
+            archived_areas = select(AreaRow.id).where(
+                AreaRow.workspace_id == self.ws, AreaRow.archived_at.is_not(None)
+            )
+            hidden_projects = select(ProjectRow.id).where(
+                ProjectRow.workspace_id == self.ws,
+                or_(ProjectRow.archived_at.is_not(None), ProjectRow.area_id.in_(archived_areas)),
+            )
+            q = q.where(
+                or_(
+                    TaskRow.project_id.not_in(hidden_projects),
+                    TaskRow.project_id.is_(None)
+                    & or_(TaskRow.area_id.is_(None), TaskRow.area_id.not_in(archived_areas)),
+                )
+            )
         if f.project_id is not None:
             q = q.where(TaskRow.project_id == f.project_id)
         if f.area_id is not None:

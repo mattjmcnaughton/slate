@@ -76,6 +76,8 @@ export interface Area {
   description: string;
   color: string;
   position: number;
+  /** When it was archived; null while active. */
+  archived_at: string | null;
 }
 
 export interface AreaIn {
@@ -98,6 +100,8 @@ export interface Project {
   progress_done: number;
   progress_total: number;
   open_count: number;
+  /** When it was archived; null while active. In an archived area it is hidden anyway. */
+  archived_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -468,6 +472,8 @@ export interface TaskQuery {
   assignee?: string;
   q?: string;
   include_closed?: boolean;
+  /** Also items in archived projects and areas (a project_id or area_id includes them). */
+  include_archived?: boolean;
   /** Also closed tasks completed at or after this ISO time. */
   closed_after?: string;
   sort?: TaskSort;
@@ -869,6 +875,8 @@ export const api = {
   createArea: (body: AreaIn) => post<Area>("/api/areas", body),
   patchArea: (id: string, body: Partial<AreaIn>) => patch<Area>(`/api/areas/${id}`, body),
   deleteArea: (id: string) => del(`/api/areas/${id}`),
+  archiveArea: (id: string, archived: boolean) =>
+    post<Area>(`/api/areas/${id}/${archived ? "archive" : "unarchive"}`, {}),
 
   projects: (areaId?: string) => get<Project[]>(`/api/projects${queryString({ area_id: areaId })}`),
   project: (id: string) => get<Project>(`/api/projects/${id}`),
@@ -876,6 +884,8 @@ export const api = {
   patchProject: (id: string, body: ProjectPatch) => patch<Project>(`/api/projects/${id}`, body),
   rankProject: (id: string, body: ProjectRankIn) => post<Project>(`/api/projects/${id}/rank`, body),
   deleteProject: (id: string) => del(`/api/projects/${id}`),
+  archiveProject: (id: string, archived: boolean) =>
+    post<Project>(`/api/projects/${id}/${archived ? "archive" : "unarchive"}`, {}),
 
   labels: () => get<Label[]>("/api/labels"),
   createLabel: (body: { name: string; color?: string }) => post<Label>("/api/labels", body),

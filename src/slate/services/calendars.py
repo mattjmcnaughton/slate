@@ -471,7 +471,9 @@ async def sync(container: Container, uow: UnitOfWork) -> SyncResult:
     tasks = TaskService(uow, container.clock)
     tasks.via = "calendar"
     want: dict[str, Task] = {}
-    for t in await uow.tasks.list(TaskFilter(has_due=True, due_after=first, due_before=last)):
+    for t in await uow.tasks.list(
+        TaskFilter(has_due=True, due_after=first, due_before=last, include_archived=True)
+    ):
         if _block(t, tz):
             want[f"slate-{t.id}"] = t
     synced = set(account.synced_uids)

@@ -123,7 +123,9 @@ async def present_tasks(
     ids = [t.id for t in tasks]
     assignees = await _assignees(svc, tasks)
     comments = await svc.uow.comments.count_by_task(ids)
-    children = await svc.uow.tasks.list(TaskFilter(include_closed=True, has_due=None))
+    children = await svc.uow.tasks.list(
+        TaskFilter(include_closed=True, has_due=None, include_archived=True)
+    )
     subs: dict[UUID, list[Task]] = {}
     numbers = {c.id: c.number or 0 for c in children}
     for c in children:
@@ -377,12 +379,35 @@ async def delete_area(area_id: UUID, svc: ServiceDep) -> Response:
     return Response(status_code=204)
 
 
+@router.post(
+    "/areas/{area_id}/archive",
+    response_model=AreaOut,
+    tags=["areas"],
+    responses={404: {"description": "Not found in your workspace"}},
+)
+async def archive_area(area_id: UUID, svc: ServiceDep) -> Area:
+    """Archive an area: it leaves the sidebar and pickers, and its projects and items
+    leave every list but their own pages. Nothing inside changes."""
+    return await _not_found(svc.set_archived, "area", area_id, True)
+
+
+@router.post(
+    "/areas/{area_id}/unarchive",
+    response_model=AreaOut,
+    tags=["areas"],
+    responses={404: {"description": "Not found in your workspace"}},
+)
+async def unarchive_area(area_id: UUID, svc: ServiceDep) -> Area:
+    """Bring an archived area back, with its projects and items as they were."""
+    return await _not_found(svc.set_archived, "area", area_id, False)
+
+
 # --- projects -------------------------------------------------------------------------
 
 
 async def _present_projects(svc: TaskService, projects: list[Project]) -> list[ProjectOut]:
     progress = await project_progress(svc.uow, projects)
-    open_tasks = await svc.uow.tasks.list(TaskFilter())
+    open_tasks = await svc.uow.tasks.list(TaskFilter(include_archived=True))
     counts: dict[UUID, int] = {}
     for t in open_tasks:
         if t.project_id is not None:
@@ -468,6 +493,31 @@ async def delete_project(project_id: UUID, svc: ServiceDep) -> Response:
     return Response(status_code=204)
 
 
+@router.post(
+    "/projects/{project_id}/archive",
+    response_model=ProjectOut,
+    tags=["projects"],
+    responses={404: {"description": "Not found in your workspace"}},
+)
+async def archive_project(project_id: UUID, svc: ServiceDep) -> ProjectOut:
+    """Archive a project: it leaves the sidebar and pickers, and its items leave every
+    list but the project's page. Its items keep their status and history."""
+    p = await _not_found(svc.set_archived, "project", project_id, True)
+    return (await _present_projects(svc, [p]))[0]
+
+
+@router.post(
+    "/projects/{project_id}/unarchive",
+    response_model=ProjectOut,
+    tags=["projects"],
+    responses={404: {"description": "Not found in your workspace"}},
+)
+async def unarchive_project(project_id: UUID, svc: ServiceDep) -> ProjectOut:
+    """Bring an archived project back, with its items as they were."""
+    p = await _not_found(svc.set_archived, "project", project_id, False)
+    return (await _present_projects(svc, [p]))[0]
+
+
 # --- labels -----------------------------------------------------------------------------
 
 
@@ -538,6 +588,13 @@ async def list_tasks(
     ] = None,
     q: str | None = None,
     include_closed: bool = False,
+    include_archived: Annotated[
+        bool,
+        Query(
+            description="Also tasks in archived projects and areas. Filtering by "
+            "project_id, area_id, or parent_id includes them anyway."
+        ),
+    ] = False,
     closed_after: Annotated[
         datetime | None,
         Query(description="Also closed tasks completed at or after this time"),
@@ -571,6 +628,7 @@ async def list_tasks(
         else None,
         q=q,
         include_closed=include_closed,
+        include_archived=include_archived,
         closed_after=closed_after,
         sort=sort,
         order=order,
