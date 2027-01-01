@@ -72,6 +72,7 @@ const RESET: Partial<UIState> = {
   selectedId: null,
   checkedIds: [],
   detailId: null,
+  editingId: null,
   palette: null,
   quickAdd: false,
   inlineQuickAdd: null,

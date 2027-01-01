@@ -11,7 +11,7 @@ import { agentShowing, showAgent, useDesk } from "../stores/desk";
 import { useTheme } from "../stores/theme";
 import { type MenuKind, targetIds, useUI } from "../stores/ui";
 import { composer } from "./Composer";
-import { toggleAgent } from "./Shell";
+import { canEditTitle, toggleAgent } from "./Shell";
 import { DueChip } from "./TaskMeta";
 import {
   Dot,
@@ -23,6 +23,7 @@ import {
   IconColumns,
   IconExport,
   IconMoon,
+  IconPencil,
   IconPlus,
   IconProjects,
   IconReview,
@@ -125,6 +126,18 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
           keys: "e",
           run: () => actions.toggleComplete(targets),
         },
+        ...(targets.length === 1 && canEditTitle(targets[0])
+          ? [
+              {
+                id: "rename",
+                group: "Selection",
+                label: "Edit title…",
+                icon: <IconPencil size={14} />,
+                keys: "t",
+                run: () => useUI.getState().setEditing(targets[0]),
+              },
+            ]
+          : []),
         {
           id: "status",
           group: "Selection",

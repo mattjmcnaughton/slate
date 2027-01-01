@@ -17,6 +17,7 @@ import { DONE_DAYS, doneSince, formatShort } from "../lib/dates";
 import { useGo } from "../lib/nav";
 import { type Lookups, useLookups, useRankProject, useRankTask, useToday } from "../lib/queries";
 import { useUI } from "../stores/ui";
+import { InlineTitle, openOrEdit } from "./InlineEdit";
 import { Grip, markDropped, placementAt, swallowDropClick, useRankSensors } from "./Sortable";
 import { Counts, DeadlineChip, DueChip, LabelChips, ProgressBar } from "./TaskMeta";
 import { useVisibleIds } from "./TaskRow";
@@ -317,7 +318,7 @@ function SortableCard({
       data-task-id={id}
       {...pointer}
       onClickCapture={swallowDropClick}
-      onClick={onOpen}
+      onClick={(e) => openOrEdit(e, id, onOpen)}
       onMouseMove={() => useUI.getState().selectedId !== id && useUI.getState().select(id)}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={`group relative cursor-grab touch-manipulation outline-none ${isDragging ? "opacity-30" : ""}`}
@@ -372,14 +373,16 @@ function TaskCard({
         <span>{task.key}</span>
         {task.recurrence && <IconRepeat size={12} className="text-teal" />}
         <span className="flex-1" />
-        <PriorityIcon priority={task.priority} size={12} />
+        <span data-edit="priority" className="flex">
+          <PriorityIcon priority={task.priority} size={12} />
+        </span>
       </div>
       <div className="mt-1 flex gap-1.5">
         <span className="mt-[2px]">
           <StatusIcon status={task.status} size={13} />
         </span>
-        <span className={`line-clamp-2 leading-snug ${closed ? "text-ink3" : "text-ink"}`}>
-          {task.title}
+        <span className={`flex min-w-0 flex-1 leading-snug ${closed ? "text-ink3" : "text-ink"}`}>
+          <InlineTitle task={task} className="line-clamp-2" wrap />
         </span>
       </div>
       {Boolean(
@@ -390,7 +393,11 @@ function TaskCard({
           task.comment_count,
       ) && (
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
-          <DueChip task={task} today={today} />
+          {task.due_date && (
+            <span data-edit="due" className="flex">
+              <DueChip task={task} today={today} />
+            </span>
+          )}
           <DeadlineChip task={task} today={today} />
           <Counts task={task} />
           <LabelChips ids={task.label_ids} lookups={lookups} max={2} />

@@ -237,6 +237,9 @@ export const IconSignOut = (p: IconProps) => (
   <Icon {...p} d="M6.5 3H3v10h3.5M10 5l3 3-3 3M13 8H6.5" />
 );
 export const IconFlag = (p: IconProps) => <Icon {...p} d="M3.5 14V2.5M3.5 3h8l-1.5 3 1.5 3h-8" />;
+export const IconPencil = (p: IconProps) => (
+  <Icon {...p} d="M10.5 3l2.5 2.5L6 12.5H3.5V10zM9 4.5L11.5 7" />
+);
 export const IconCheck = (p: IconProps) => <Icon {...p} d="M3.5 8.5l3 3 6-7" />;
 
 /** A funnel: raw captures that still need shaping into tasks. */

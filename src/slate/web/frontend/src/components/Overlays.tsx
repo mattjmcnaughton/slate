@@ -160,6 +160,7 @@ const SHEET: { title: string; rows: [string, string][] }[] = [
       ["j", "Next item"],
       ["k", "Previous item"],
       ["enter", "Open"],
+      ["t", "Edit the title in place"],
       ["x", "Select (multi)"],
       ["e", "Complete"],
       ["s", "Status"],

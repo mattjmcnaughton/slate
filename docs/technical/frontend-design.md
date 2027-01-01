@@ -52,6 +52,11 @@ In lists: `j`/`k` move, `Enter` open, `x` select (multi), `e` complete,
 `s` status menu, `p` priority menu, `d` due (typed natural language),
 `l` labels, `v` switch list/board on project pages, `Backspace`/`Delete` delete
 with confirm. Menus open at the selected row and take digit keys.
+`t` edits the selected item's title in place.
+Double-click (double-tap on a phone) a row or card's title to edit it in place:
+Enter or clicking away saves, Escape cancels. Double-clicking its date, priority,
+or project opens that menu at the chip. A single click on those parts waits
+250ms for a second one before it opens the item; a long press stays the drag.
 Never fire single-key shortcuts while typing in an input or textarea.
 
 ## Behaviors that come from the backend rules

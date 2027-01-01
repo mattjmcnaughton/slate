@@ -75,6 +75,11 @@ export function useGlobalKeys(extra?: () => Binding[]) {
         when: () => free() && ui().selectedId !== null,
         run: () => ui().toggleChecked(ui().selectedId as string),
       },
+      {
+        keys: "t",
+        when: () => free() && canEditTitle(ui().selectedId),
+        run: () => ui().setEditing(ui().selectedId),
+      },
       { keys: "e", when: hasTarget, run: () => actionsRef.current.toggleComplete(targetIds()) },
       { keys: "s", when: hasTarget, run: menu("status") },
       { keys: "p", when: hasTarget, run: menu("priority") },
@@ -125,6 +130,13 @@ export function useGlobalKeys(extra?: () => Binding[]) {
   }, [navigate, actionsRef, extraRef]);
 }
 
+/** The item's row or card is on screen with a title that can be edited in place. */
+export function canEditTitle(id: string | null) {
+  return (
+    id !== null && document.querySelector(`[data-task-id="${id}"] [data-edit="title"]`) !== null
+  );
+}
+
 function hasLayer() {
   const s = useUI.getState();
   return anyLayerOpen() || s.detailId !== null || s.checkedIds.length > 0;
@@ -172,6 +184,7 @@ export function ModeLine() {
       {target ? (
         <>
           {hint("e", "complete")}
+          {checked === 0 && hint("t", "title")}
           {hint("s", "status")}
           {hint("p", "priority")}
           {hint("d", "due")}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Task } from "../lib/api";
 import { type Lookups, useToggleComplete } from "../lib/queries";
 import { useUI } from "../stores/ui";
+import { InlineTitle, openOrEdit } from "./InlineEdit";
 import { AssigneeAvatar } from "./People";
 import { Counts, DeadlineChip, DueChip, LabelChips, Where } from "./TaskMeta";
 import {
@@ -126,7 +127,8 @@ export function TaskRow({
             useUI.getState().select(task.id);
             return;
           }
-          openTask();
+          if (ran) openTask();
+          else openOrEdit(e, task.id, openTask);
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter") openTask();
@@ -156,7 +158,7 @@ export function TaskRow({
           </span>
         )}
         {(!compact || task.priority > 0) && (
-          <span className="hidden desk:block" title="Priority">
+          <span className="hidden desk:block" title="Priority" data-edit="priority">
             <PriorityIcon priority={task.priority} />
           </span>
         )}
@@ -191,11 +193,11 @@ export function TaskRow({
           </button>
         )}
         <span
-          className={`min-w-0 flex-1 truncate text-body desk:text-ui ${
+          className={`flex min-w-0 flex-1 truncate text-body desk:text-ui ${
             closed ? "text-ink3 line-through decoration-ink3/50" : "text-ink"
           }`}
         >
-          {task.title}
+          {ran ? task.title : <InlineTitle task={task} className="truncate" />}
         </span>
         <span className="flex shrink-0 items-center gap-2.5">
           {!compact && (
@@ -232,22 +234,24 @@ export function TaskRow({
             </span>
           )}
           {!hideWhere && (
-            <span className="hidden desk:inline-flex">
+            <span className="hidden desk:inline-flex" data-edit="project">
               <Where task={task} lookups={lookups} />
             </span>
           )}
           {!ran && <DeadlineChip task={task} today={today} />}
-          {hideDue || ran ? (
-            task.recurrence && (
-              <span className="text-ink3" title={task.recurrence.text}>
-                <IconRepeat size={12} />
-              </span>
-            )
-          ) : (
-            <DueChip task={task} today={today} />
-          )}
+          {hideDue || ran
+            ? task.recurrence && (
+                <span className="text-ink3" title={task.recurrence.text}>
+                  <IconRepeat size={12} />
+                </span>
+              )
+            : task.due_date && (
+                <span data-edit="due" className="flex">
+                  <DueChip task={task} today={today} />
+                </span>
+              )}
           {task.priority === 1 && (
-            <span className="desk:hidden">
+            <span className="desk:hidden" data-edit="priority">
               <PriorityIcon priority={1} size={12} />
             </span>
           )}

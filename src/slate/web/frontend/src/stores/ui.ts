@@ -69,6 +69,10 @@ interface UIState {
   openDetail: (id: string) => void;
   closeDetail: () => void;
 
+  /** The item whose title is being edited in place, in its row or card. */
+  editingId: string | null;
+  setEditing: (id: string | null) => void;
+
   palette: null | "commands" | "search";
   setPalette: (p: UIState["palette"]) => void;
 
@@ -139,6 +143,9 @@ export const useUI = create<UIState>((set, get) => ({
   detailId: null,
   openDetail: (id) => set({ detailId: id, selectedId: id }),
   closeDetail: () => set({ detailId: null }),
+
+  editingId: null,
+  setEditing: (editingId) => set({ editingId }),
 
   palette: null,
   setPalette: (palette) => set({ palette }),
