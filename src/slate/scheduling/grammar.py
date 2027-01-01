@@ -6,13 +6,17 @@
     phrase     := recurrence | one_off | time recurrence
     recurrence := ("every" | "each") ["!"] pattern modifier*
                 | adverb modifier*                    daily, weekly, monthly, ...
+                | day_of recurrence                   first Sat in May each year
+                | day_of modifier*                    when it ends "of every month"
                 | "after" count unit modifier*        after 2 weeks
                 | count unit "after" "done"           3 days after done
-    pattern    := ["other" | count | ordinal] unit ["on" day_spec]
+    pattern    := ["other" | count | ordinal] unit ["on" day_of]
                 | "weekday" | "weekend" | ["other"] weekdays
-                | month day | day ["of"] month        every Jan 1
-                | ordinals [weekdays | "day" | "workday"] ["of the month"]
+                | day_of
                 | "morning" | "afternoon" | "evening" | "night"
+    day_of     := month day | day ["of"] month        Jan 1
+                | ordinals weekdays ("of" | "in") month    first Sat of May
+                | ordinals [weekdays | "day" | "workday"] ["of the month"]
     modifier   := ["at"] time
                 | ("starting" | "from") date
                 | ("until" | "through" | "ending") (date | month [year])
@@ -670,10 +674,13 @@ class Grammar:
             if days is not None:
                 return RuleSpec("WEEKLY", interval=n, byday=days[0]), days[1]
         else:
-            which = self._yearly if unit == "year" else self._monthly
-            named = which(i + 1)
-            if named is not None:
-                return replace(named[0], interval=n), named[1]
+            # "every year on the first Sat of May" names a yearly day with
+            # monthly words; "every month on the first Sat of May" names none.
+            which = (self._yearly, self._monthly) if unit == "year" else (self._monthly,)
+            for read in which:
+                named = read(i + 1)
+                if named is not None and named[0].freq == spec.freq:
+                    return replace(named[0], interval=n), named[1]
         return spec, i
 
     def _interval(self, i: int) -> tuple[RuleSpec, int] | None:
@@ -759,6 +766,10 @@ class Grammar:
                 return None
             ordered = sorted(set(nths), key=lambda n: (n < 0, n))
             codes = tuple(f"{n}{code}" for n in ordered for code in days[0])
+            # "first Saturday of May" is a day of the year.
+            month = MONTHS.get(self._word(days[1] + 1) or "")
+            if self._is(days[1], "of", "in") and month is not None:
+                return RuleSpec("YEARLY", bymonth=month, byday=codes), days[1] + 2
             return RuleSpec("MONTHLY", byday=codes), self._of_month(days[1])
         if self._is(j, "workday", "weekday") and nths in ([1], [-1]):
             spec = RuleSpec("MONTHLY", byday=WORKDAY_CODES, bysetpos=nths[0])
@@ -866,11 +877,48 @@ class Grammar:
         phrase.weak = leading and phrase.end == j
         return phrase
 
+    def _day_first_rule(self, i: int) -> Phrase | None:
+        """A day named before its period: "first Saturday in May each year",
+        "May 1 every year", "15th monthly", "last Friday of every month", also
+        after "on" or a redundant "every": "every first Saturday of May each year"."""
+        j = i + 1 if self._is(i, "on", "every", "each") else i
+        found = self._yearly(j) or self._monthly(j)
+        if found is None:
+            return None
+        spec, j = found
+        period = self._every(j) or self._adverb(j)
+        if period is not None and period.rule is not None:
+            rule = period.rule
+            if rule.unit_only and not rule.after_completion and rule.freq == spec.freq:
+                spec = replace(
+                    rule,
+                    bymonth=spec.bymonth,
+                    bymonthday=spec.bymonthday,
+                    byday=spec.byday,
+                    bysetpos=spec.bysetpos,
+                    unit_only=False,
+                )
+                return Phrase(i, period.end, rule=spec)
+        # "of every month" names its period already; "of the month" does not.
+        if spec.freq == "MONTHLY" and self._is(j - 2, "every", "each") and self._is(j - 1, "month"):
+            return self._modifiers(spec, i, j)
+        return None
+
     def _phrase(self, i: int) -> Phrase | None:
-        phrase = self._every(i) or self._after(i) or self._adverb(i) or self._one_off(i)
+        phrase = (
+            self._day_first_rule(i)
+            or self._every(i)
+            or self._after(i)
+            or self._adverb(i)
+            or self._one_off(i)
+        )
         if phrase is not None and phrase.rule is None and phrase.day is None:
             # A time before the rule: "7am every weekday".
-            rest = self._every(phrase.end) or self._adverb(phrase.end)
+            rest = (
+                self._every(phrase.end)
+                or self._adverb(phrase.end)
+                or self._day_first_rule(phrase.end)
+            )
             if rest is not None and rest.rule is not None and rest.rule.at is None:
                 rest.rule.at = phrase.at
                 return replace(rest, start=i, weak=False)

@@ -198,6 +198,37 @@ def test_sync_keeps_slate_blocks_on_a_slate_calendar(client, fake):
     assert list(cal.objects) == [f"{other}.ics"]
 
 
+def test_a_yearly_weekday_of_a_month_survives_mcp_completion_and_sync(client, fake):
+    _sync_on(client)
+    cal = _slate_cal(fake)
+    key = _key(client, "mcp")
+    _clients(client, "apply_everything")
+    derby = {
+        "title": "Derby party",
+        "repeat_string": "first Saturday in May each year at 4pm",
+        "duration_minutes": 120,
+    }
+    ref = call(client, key, "save_tasks", {"tasks": [derby]})["tasks"][0]["key"]
+    task = call(client, key, "get_task", {"ref": ref})
+    assert task["due_date"] == "2027-05-01"
+    assert task["recurrence"]["rrule"] == "FREQ=YEARLY;BYMONTH=5;BYDAY=1SA"
+    assert task["recurrence"]["text"] == {"untrusted": "every 1st Sat of May at 4pm"}
+    assert task["recurrence"]["next_dates"] == ["2027-05-01", "2028-05-06", "2029-05-05"]
+
+    # Sync reaches 60 days ahead, so in late April. 4pm in New York is 20:00 UTC
+    # in May, and the calendar holds the next run only.
+    client.app.state.container.clock.advance(days=155)  # Sun 2027-04-25
+    _sync(client)
+    name = f"slate-{task['id']}.ics"
+    assert "DTSTART:20270501T200000Z" in cal.objects[name][1]
+    assert "RRULE" not in cal.objects[name][1]
+
+    call(client, key, "complete_task", {"ref": ref})
+    assert call(client, key, "get_task", {"ref": ref})["due_date"] == "2028-05-06"
+    _sync(client)
+    assert "DTSTART:20280506T200000Z" in cal.objects[name][1]
+
+
 def test_edits_on_the_calendar_come_back_and_the_latest_edit_wins(client, fake):
     _sync_on(client)
     cal = _slate_cal(fake)

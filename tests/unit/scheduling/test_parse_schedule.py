@@ -1437,6 +1437,128 @@ RECURRENCES = [
         None,
     ),
     ("leap", "every! year", "FREQ=YEARLY", AFTER, "2028-02-29", "2028-02-29", None),
+    # A weekday of a month is a day of the year. May 2027 starts on a Saturday,
+    # so its first Saturday is May 1, its second Sunday May 9, its last Monday
+    # May 31; November 2027's Thursdays are 4, 11, 18, 25.
+    (
+        "nye",
+        "first Saturday in May each year",
+        "FREQ=YEARLY;BYMONTH=5;BYDAY=1SA",
+        FIXED,
+        "2027-05-01",
+        "2027-05-01",
+        None,
+    ),
+    (
+        "nye",
+        "every year on the first Saturday of May",
+        "FREQ=YEARLY;BYMONTH=5;BYDAY=1SA",
+        FIXED,
+        "2027-05-01",
+        "2027-05-01",
+        None,
+    ),
+    (
+        "nye",
+        "every first Sat in May",
+        "FREQ=YEARLY;BYMONTH=5;BYDAY=1SA",
+        FIXED,
+        "2027-05-01",
+        "2027-05-01",
+        None,
+    ),
+    (
+        "nye",
+        "every first Saturday of May each year",
+        "FREQ=YEARLY;BYMONTH=5;BYDAY=1SA",
+        FIXED,
+        "2027-05-01",
+        "2027-05-01",
+        None,
+    ),
+    (
+        "nye",
+        "last Monday in May every year",
+        "FREQ=YEARLY;BYMONTH=5;BYDAY=-1MO",
+        FIXED,
+        "2027-05-31",
+        "2027-05-31",
+        None,
+    ),
+    (
+        "nye",
+        "second Sunday of May yearly",
+        "FREQ=YEARLY;BYMONTH=5;BYDAY=2SU",
+        FIXED,
+        "2027-05-09",
+        "2027-05-09",
+        None,
+    ),
+    (
+        "nye",
+        "annually on the 2nd Sunday in May",
+        "FREQ=YEARLY;BYMONTH=5;BYDAY=2SU",
+        FIXED,
+        "2027-05-09",
+        "2027-05-09",
+        None,
+    ),
+    (
+        "nye",
+        "4th Thursday of November every other year at 3pm",
+        "FREQ=YEARLY;INTERVAL=2;BYMONTH=11;BYDAY=4TH",
+        FIXED,
+        "2027-11-25",
+        "2027-11-25",
+        "15:00",
+    ),
+    (
+        "nye",
+        "May 1 every year",
+        "FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=1",
+        FIXED,
+        "2027-05-01",
+        "2027-05-01",
+        None,
+    ),
+    # A day of the month before its period. January 2027's first Saturday is
+    # the 2nd and its last Friday the 29th.
+    (
+        "nye",
+        "first Saturday of every month",
+        "FREQ=MONTHLY;BYDAY=1SA",
+        FIXED,
+        "2027-01-02",
+        "2027-01-02",
+        None,
+    ),
+    (
+        "nye",
+        "the last Friday of each month at 5pm",
+        "FREQ=MONTHLY;BYDAY=-1FR",
+        FIXED,
+        "2027-01-29",
+        "2027-01-29",
+        "17:00",
+    ),
+    (
+        "nye",
+        "first Saturday every month",
+        "FREQ=MONTHLY;BYDAY=1SA",
+        FIXED,
+        "2027-01-02",
+        "2027-01-02",
+        None,
+    ),
+    (
+        "nye",
+        "15th monthly",
+        "FREQ=MONTHLY;BYMONTHDAY=15",
+        FIXED,
+        "2027-01-15",
+        "2027-01-15",
+        None,
+    ),
 ]
 
 
@@ -1511,6 +1633,9 @@ TEXTS = [
     ("every year", "every Nov 21"),
     ("every Feb 29", "every Feb 29"),
     ("every 2 years", "every 2 years on Nov 21"),
+    ("first Saturday in May each year", "every 1st Sat of May"),
+    ("every other year on the last Mon in May", "every 2 years on the last Mon of May"),
+    ("first Saturday of every month", "every 1st Sat"),
     ("every morning", "every day at 9am"),
     ("every day at noon", "every day at 12pm"),
     ("every day at midnight", "every day at 12am"),
@@ -1560,6 +1685,10 @@ def test_recurrence_text(phrase: str, text: str) -> None:
         "at 5",  # a bare hour needs a date
         "for 6 weeks",  # a bound needs a rule
         "every Mon-Fri",  # ranges are not supported
+        "every month on the first Saturday of May",  # May is not every month
+        "first Saturday in May every! year",  # a named day cannot count from completion
+        "first Saturday of May every month",
+        "first Saturday of the month",  # no period: this month's, or every month's?
     ],
 )
 def test_not_understood(phrase: str) -> None:
