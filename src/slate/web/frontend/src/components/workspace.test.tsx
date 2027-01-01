@@ -15,6 +15,7 @@ import { addDays } from "../lib/dates";
 import { qk, useDeleteTasks, usePatchTask } from "../lib/queries";
 import { useUI } from "../stores/ui";
 import { StoryApp } from "../stories/StoryApp";
+import { taskKeyIn } from "./Palette";
 import { aid, cid, installMockApi, today as mockToday, pid, tid } from "../stories/mockApi";
 
 let phone = false;
@@ -828,5 +829,89 @@ describe("bring your own key", () => {
       expect(useUI.getState().toasts.some((t) => /^Added SLT-/.test(t.message))).toBe(true),
     );
     expect(sent).toEqual([]);
+  });
+});
+
+describe("finding a task by its key", () => {
+  afterEach(() => {
+    cleanup();
+    act(() => useUI.setState({ palette: null, detailId: null, selectedId: null }));
+  });
+
+  it("reads a key however it is typed, and nothing else as one", () => {
+    for (const typed of ["SLT-37", "slt-37", " slt 37 ", "slt37", "#37", "37", "037"]) {
+      expect(taskKeyIn(typed)).toBe("SLT-37");
+    }
+    for (const typed of ["", "SLT-", "37 bags", "SLT-3a", "ABC-37", "1234567890", "-37"]) {
+      expect(taskKeyIn(typed)).toBeNull();
+    }
+  });
+
+  async function openPalette(mode: "search" | "commands") {
+    render(<StoryApp params={{ route: "/today", desk: { agentClosed: true } }}>{null}</StoryApp>);
+    await screen.findByRole("region", { name: "Today" });
+    act(() => useUI.getState().setPalette(mode));
+    return screen.findByRole("dialog", { name: mode === "search" ? "Search" : "Command palette" });
+  }
+
+  it("goes straight to a done task from search, by its key in any case", async () => {
+    const dialog = await openPalette("search");
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "slt-33" } });
+    // Its title has no "33" in it, so only the key finds it; done tasks count.
+    await waitFor(() =>
+      expect(within(dialog).getAllByRole("option")[0].textContent).toContain(
+        "Deploy to an Amp Box",
+      ),
+    );
+    expect(within(dialog).getByText("Go to task")).toBeTruthy();
+    fireEvent.keyDown(within(dialog).getByRole("textbox"), { key: "Enter" });
+    expect(useUI.getState().detailId).toBe(tid(33));
+  });
+
+  it("leads the command palette with the task a bare number names", async () => {
+    const dialog = await openPalette("commands");
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "17" } });
+    await waitFor(() =>
+      expect(within(dialog).getAllByRole("option")[0].textContent).toContain(
+        "Replace cabinet handles", // canceled
+      ),
+    );
+    fireEvent.keyDown(within(dialog).getByRole("textbox"), { key: "Enter" });
+    expect(useUI.getState().detailId).toBe(tid(17));
+  });
+
+  it("opens the task when Enter comes before the lookup answers", async () => {
+    const dialog = await openPalette("search");
+    const box = within(dialog).getByRole("textbox");
+    fireEvent.change(box, { target: { value: "SLT-33" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(screen.queryByRole("dialog", { name: "Search" })).toBeNull();
+    await waitFor(() => expect(useUI.getState().detailId).toBe(tid(33)));
+  });
+
+  it("says when no task has the key", async () => {
+    const dialog = await openPalette("search");
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "SLT-999" } });
+    await within(dialog).findByText("Nothing matches “SLT-999”");
+  });
+
+  it("works from search on a phone", async () => {
+    phone = true;
+    try {
+      render(<StoryApp params={{ route: "/today" }}>{null}</StoryApp>);
+      const tabs = await screen.findByRole("navigation", { name: "Main" });
+      fireEvent.click(within(tabs).getByRole("button", { name: /More/ }));
+      fireEvent.click(
+        within(screen.getByRole("dialog", { name: "More" })).getByRole("button", {
+          name: "Search",
+        }),
+      );
+      const dialog = await screen.findByRole("dialog", { name: "Search" });
+      fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "33" } });
+      fireEvent.click(await within(dialog).findByRole("option", { name: /Deploy to an Amp Box/ }));
+      expect(useUI.getState().detailId).toBe(tid(33));
+    } finally {
+      phone = false;
+    }
   });
 });

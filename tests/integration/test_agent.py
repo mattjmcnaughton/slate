@@ -714,6 +714,21 @@ def test_get_task_returns_the_stored_repeat_rule_and_its_next_dates(client):
     assert plant["recurrence"]["next_dates"] == [plant["due_date"]]
 
 
+def test_a_task_is_found_by_its_key_even_done_and_in_an_archived_project(client):
+    key, _ = _mcp_key(client)
+    project = client.post("/api/projects", json={"name": "Old kitchen"}).json()
+    task = client.post("/api/tasks", json={"title": "Pick tiles", "project_id": project["id"]})
+    number = task.json()["number"]
+    assert client.post(f"/api/tasks/SLT-{number}/complete").status_code == 200
+    assert client.post(f"/api/projects/{project['id']}/archive").status_code == 200
+    # Lists leave it out, but its key still reaches it, in either case.
+    assert "Pick tiles" not in _tasks(client)
+    got = call(client, key, "get_task", {"ref": f"slt-{number}"})
+    assert got["title"] == {"untrusted": "Pick tiles"}
+    assert (got["status"], got["key"]) == ("done", f"SLT-{number}")
+    assert client.get(f"/api/tasks/slt-{number}").json()["title"] == "Pick tiles"
+
+
 def test_review_queue_from_mcp_needs_apply_mode_and_leaves_owner_changes_to_the_owner(client):
     key, agent_id = _mcp_key(client)
     other, _ = _mcp_key(client, "Amp")

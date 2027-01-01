@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTaskActions } from "../lib/actions";
-import { api } from "../lib/api";
+import { type Task, api } from "../lib/api";
 import { keyLabels } from "../lib/keys";
 import { useGo } from "../lib/nav";
 import { forgetLists } from "../lib/persist";
@@ -49,6 +49,12 @@ interface Entry {
   keys?: string;
   hint?: React.ReactNode;
   run: () => void;
+}
+
+/** The task key a query names, such as "SLT-37" for "SLT-37", "slt 37", "#37", or "37". */
+export function taskKeyIn(query: string): string | null {
+  const m = /^(?:slt[-\s]?|#)?(\d{1,9})$/i.exec(query.trim());
+  return m ? `SLT-${Number(m[1])}` : null;
 }
 
 /** Subsequence match with a bonus for word starts; null when it does not match. */
@@ -108,6 +114,14 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
     queryFn: () =>
       api.tasks({ q: debounced, include_closed: true, sort: "updated", order: "desc", limit: 12 }),
     enabled: debounced.length > 0,
+  });
+  // A typed key opens that task wherever it is: done, canceled, or in an archived project.
+  const typedKey = taskKeyIn(debounced);
+  const byKey = useQuery({
+    queryKey: ["search-key", typedKey],
+    queryFn: () => api.task(typedKey as string),
+    enabled: typedKey !== null,
+    retry: false,
   });
 
   const go = (to: string) => () => navigate(to);
@@ -417,32 +431,42 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
       .sort((a, b) => (b.s ?? 0) - (a.s ?? 0))
       .map((x) => x.e);
 
+  const taskEntry = (t: Task, group: string): Entry => {
+    const project = t.project_id ? lookups.projects.get(t.project_id) : undefined;
+    return {
+      id: `t${t.id}`,
+      group,
+      label: t.title,
+      icon: <StatusIcon status={t.status} />,
+      hint: (
+        <span className="flex items-center gap-2">
+          {project && isArchived(project, lookups.areas) && <span>archived</span>}
+          <DueChip task={t} today={today} />
+          <span className="tabular-nums">{t.key}</span>
+        </span>
+      ),
+      run: () => useUI.getState().openDetail(t.id),
+    };
+  };
+  // Only while the query still names it: the answer for "37" is not shown for "37 bags".
+  const keyed = q && byKey.data && typedKey === taskKeyIn(q) ? byKey.data : undefined;
+  const keyEntries = keyed ? [taskEntry(keyed, "Go to task")] : [];
   const taskEntries: Entry[] =
     q && search.data
-      ? search.data.map((t) => ({
-          id: `t${t.id}`,
-          group: "Tasks",
-          label: t.title,
-          icon: <StatusIcon status={t.status} />,
-          hint: (
-            <span className="flex items-center gap-2">
-              <DueChip task={t} today={today} />
-              <span className="tabular-nums">{t.key}</span>
-            </span>
-          ),
-          run: () => useUI.getState().openDetail(t.id),
-        }))
+      ? search.data.filter((t) => t.id !== keyed?.id).map((t) => taskEntry(t, "Tasks"))
       : [];
 
-  const entries =
-    mode === "search"
+  const entries = [
+    ...keyEntries,
+    ...(mode === "search"
       ? [...taskEntries, ...(q ? ranked(projectEntries).slice(0, 5) : [])]
       : q
         ? [...ranked(commands), ...ranked(projectEntries).slice(0, 5), ...taskEntries]
-        : commands;
+        : commands),
+  ];
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset the cursor when results change
-  useEffect(() => setAt(0), [query, search.data]);
+  useEffect(() => setAt(0), [query, search.data, byKey.data]);
   useEffect(() => {
     listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   });
@@ -451,6 +475,20 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
     if (!e) return;
     close();
     e.run();
+  };
+
+  // Enter on a typed key goes to that task even when its lookup has not answered yet.
+  const enter = () => {
+    const key = at === 0 ? taskKeyIn(q) : null;
+    const state = key ? queryClient.getQueryState(["search-key", key]) : undefined;
+    if (!key || keyed || state?.status === "error") return run(entries[at]);
+    close();
+    queryClient
+      .fetchQuery({ queryKey: ["search-key", key], queryFn: () => api.task(key), retry: false })
+      .then(
+        (t) => useUI.getState().openDetail(t.id),
+        () => useUI.getState().toast({ message: `No task ${key}` }),
+      );
   };
 
   let lastGroup = "";
@@ -483,7 +521,7 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
                 setAt((a) => Math.max(0, a - 1));
               } else if (e.key === "Enter") {
                 e.preventDefault();
-                run(entries[at]);
+                enter();
               }
             }}
             placeholder={
@@ -502,10 +540,10 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
           {entries.length === 0 && (
             <div className="px-4 py-6 text-center text-ui text-ink3">
               {q
-                ? search.isFetching
+                ? search.isFetching || byKey.isFetching
                   ? "Searching…"
                   : `Nothing matches “${q}”`
-                : "Type to search tasks by title"}
+                : "Type a title, or a task's key such as SLT-12"}
             </div>
           )}
           {entries.map((e, i) => {
