@@ -39,6 +39,7 @@ import { useAskAgent } from "./Composer";
 import { Markdown } from "./Markdown";
 import { PlanCard } from "./Proposals";
 import { QuickAdd } from "./QuickAdd";
+import { AREA_COLORS, AreaEditor, ProjectEditor } from "./RecordEditor";
 import { Grip, dropWithin, markDropped, swallowDropClick, useRankSensors } from "./Sortable";
 import { DeadlineField, TriagedButton } from "./TaskDetail";
 import { Empty, type Group, RowsSkeleton, TaskGroups, usePageContext } from "./TaskList";
@@ -56,9 +57,6 @@ import {
   IconRepeat,
   STATUSES,
 } from "./icons";
-
-/** Colors a new area cycles through. Stored as #rrggbb, so they read in both themes. */
-const AREA_COLORS = ["#2f6fde", "#b7791f", "#1f7880", "#2e7d5b", "#b05d0e", "#b8324a", "#7a4bb0"];
 
 // The boards pull in more of dnd-kit; most visits never open them.
 const Board = lazy(() => import("./Board").then((m) => ({ default: m.Board })));
@@ -692,6 +690,8 @@ export function ProjectsPanel() {
   const gotAreas = useAreas().isSuccess;
   const loaded = gotProjects && gotAreas;
   const patchArea = usePatchArea();
+  const [editing, setEditing] = useState<string | null>(null);
+  const editingArea = editing ? lookups.areas.get(editing) : undefined;
   const rankProject = useRankProject();
   const sensors = useRankSensors();
   const board = useDesk((s) => s.board);
@@ -745,7 +745,6 @@ export function ProjectsPanel() {
         >
           {sections.map((area) => {
             const own = projects.filter((p) => (p.area_id ?? "") === area.key);
-            if (!own.length) return null;
             return (
               <section key={area.key} className="mt-5 first:mt-2">
                 <div className="flex flex-wrap items-center gap-x-2 border-b border-line px-4 pb-1.5 desk:px-5">
@@ -753,6 +752,17 @@ export function ProjectsPanel() {
                     <Dot color={area.color} />
                     {area.name}
                   </h2>
+                  {area.key && (
+                    <button
+                      type="button"
+                      aria-label={`Edit ${area.name}`}
+                      title="Edit the area's name, color, and description"
+                      onClick={() => setEditing(area.key)}
+                      className="btn-ghost -my-1.5 h-10 px-2 text-meta text-ink3 desk:h-7"
+                    >
+                      Edit
+                    </button>
+                  )}
                   {area.description !== undefined && (
                     <DescriptionField
                       compact
@@ -773,11 +783,17 @@ export function ProjectsPanel() {
                     <ProjectRow key={p.id} project={p} />
                   ))}
                 </SortableContext>
+                {!own.length && (
+                  <p className="px-4 py-2.5 text-meta text-ink3 desk:px-5">
+                    No projects in this area yet.
+                  </p>
+                )}
               </section>
             );
           })}
         </DndContext>
       )}
+      {editingArea && <AreaEditor area={editingArea} onClose={() => setEditing(null)} />}
     </PanelFrame>
   );
 }
@@ -790,9 +806,18 @@ export function ProjectPanel({ id }: { id: string }) {
   const setBoard = useDesk((s) => s.setBoard);
   const project = lookups.projects.get(id);
   const patchProject = usePatchProject();
+  const [editing, setEditing] = useState(false);
   const area = project?.area_id ? lookups.areas.get(project.area_id) : undefined;
   const { data: tasks } = useTasks(LISTS.project(id));
-  usePageContext({ projectId: id, areaId: null, toggleView: () => setBoard(!board) }, [id, board]);
+  usePageContext(
+    {
+      projectId: id,
+      areaId: null,
+      toggleView: () => setBoard(!board),
+      editProject: () => setEditing(true),
+    },
+    [id, board],
+  );
 
   const open = (tasks ?? []).filter(isOpen);
   const closed = (tasks ?? []).filter((t) => !isOpen(t));
@@ -819,7 +844,21 @@ export function ProjectPanel({ id }: { id: string }) {
       wide={board}
       title={project?.name ?? <span className="skel inline-block h-4 w-36 align-middle" />}
       sub={area?.name}
-      actions={<ViewToggle />}
+      actions={
+        <>
+          {project && (
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              title={`Edit the project's name, area, status, and more (${keyLabels("shift+e").join(" ")})`}
+              className="btn-ghost h-10 desk:h-7 desk:text-meta"
+            >
+              Edit
+            </button>
+          )}
+          <ViewToggle />
+        </>
+      }
     >
       <div className="flex min-h-[52px] flex-wrap items-center gap-x-4 gap-y-1 px-4 pt-3 text-ui text-ink2 desk:px-5">
         {project && (
@@ -868,6 +907,7 @@ export function ProjectPanel({ id }: { id: string }) {
       ) : (
         <RowsSkeleton />
       )}
+      {editing && project && <ProjectEditor project={project} onClose={() => setEditing(false)} />}
     </PanelFrame>
   );
 }

@@ -105,6 +105,11 @@ export function useGlobalKeys(extra?: () => Binding[]) {
         }),
       ),
       {
+        keys: "shift+e",
+        when: () => free() && ui().detailId === null && Boolean(ui().page.editProject),
+        run: () => ui().page.editProject?.(),
+      },
+      {
         keys: "v",
         when: () => free() && Boolean(ui().page.toggleView),
         run: () => ui().page.toggleView?.(),

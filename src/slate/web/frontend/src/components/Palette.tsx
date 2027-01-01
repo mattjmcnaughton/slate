@@ -291,6 +291,16 @@ function PaletteDialog({ mode }: { mode: "commands" | "search" }) {
         },
       },
     );
+    if (page.editProject) {
+      commands.push({
+        id: "edit-project",
+        group: "Commands",
+        label: "Edit project",
+        icon: <IconProjects size={14} />,
+        keys: "shift+e",
+        run: page.editProject,
+      });
+    }
     if (page.toggleView) {
       commands.push({
         id: "view",

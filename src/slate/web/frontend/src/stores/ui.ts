@@ -48,6 +48,8 @@ export interface PageContext {
   /** New tasks without a date get today's date (Today page). */
   dueToday?: boolean;
   toggleView?: () => void;
+  /** Open the form for every field of the page's project (Shift E). */
+  editProject?: () => void;
   /** New items wait in the Triage queue (the Triage page). */
   needsTriage?: boolean;
 }

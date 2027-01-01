@@ -12,6 +12,8 @@ describe("comboOf", () => {
     expect(comboOf(press("k", document.body, { metaKey: true }))).toBe("mod+k");
     expect(comboOf(press("K", document.body, { ctrlKey: true, shiftKey: true }))).toBe("mod+k");
     expect(comboOf(press("?", document.body, { shiftKey: true }))).toBe("?");
+    expect(comboOf(press("E", document.body, { shiftKey: true }))).toBe("shift+e");
+    expect(comboOf(press("E"))).toBe("e"); // Caps Lock
     expect(comboOf(press("Enter", document.body, { shiftKey: true }))).toBe("shift+enter");
     expect(comboOf(press("Escape"))).toBe("escape");
   });

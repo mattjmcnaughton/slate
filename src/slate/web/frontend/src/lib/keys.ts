@@ -33,8 +33,10 @@ export function comboOf(
   const parts: string[] = [];
   if (e.metaKey || e.ctrlKey) parts.push("mod");
   if (e.altKey) parts.push("alt");
-  // Shift is part of printable characters already ("?" not "shift+/").
-  if (e.shiftKey && (named || key.length > 1)) parts.push("shift");
+  // Shift is part of printable characters already ("?" not "shift+/"), but a shifted letter
+  // is its own key ("shift+e"), unless a modifier already makes it a combo.
+  const letter = /^[a-z]$/.test(key) && !parts.length;
+  if (e.shiftKey && (named || key.length > 1 || letter)) parts.push("shift");
   parts.push(key);
   return parts.join("+");
 }

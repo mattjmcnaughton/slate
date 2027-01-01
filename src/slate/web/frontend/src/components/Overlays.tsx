@@ -151,6 +151,10 @@ const SHEET: { title: string; rows: [string, string][] }[] = [
     ],
   },
   {
+    title: "On a project",
+    rows: [["shift+e", "Edit the project"]],
+  },
+  {
     title: "In lists",
     rows: [
       ["j", "Next item"],

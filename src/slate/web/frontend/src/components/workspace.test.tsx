@@ -15,7 +15,7 @@ import { addDays } from "../lib/dates";
 import { qk, useDeleteTasks, usePatchTask } from "../lib/queries";
 import { useUI } from "../stores/ui";
 import { StoryApp } from "../stories/StoryApp";
-import { cid, installMockApi, pid, tid, today as mockToday } from "../stories/mockApi";
+import { aid, cid, installMockApi, pid, tid, today as mockToday } from "../stories/mockApi";
 
 let phone = false;
 
@@ -39,6 +39,11 @@ afterAll(async () => {
   cleanup();
   await new Promise((r) => setTimeout(r, 200));
 });
+
+/** Wait for the mock API to answer what was sent, so a late write can't land in the next test. */
+async function answered(sent: { mock: { results: { value: unknown }[] } }) {
+  await act(() => Promise.allSettled(sent.mock.results.map((r) => r.value)));
+}
 
 const task = (id: string, title: string): Task =>
   ({ id, key: "SLT-1", title, status: "todo", kind: "task", label_ids: [] }) as unknown as Task;
@@ -276,6 +281,111 @@ describe("the agent beside the lists", () => {
     const row = await within(today).findByTitle(/^Project deadline/);
     expect(row.textContent).toContain("Q1 planning");
     expect(within(row).getByText("1d left").className).toContain("text-amber");
+  });
+
+  it("a project's every field is edited in one form and shows wherever the project does", async () => {
+    render(
+      <StoryApp params={{ route: `/projects/${pid(3)}`, desk: { conversation: "none" } }}>
+        {null}
+      </StoryApp>,
+    );
+    await screen.findByRole("heading", { level: 1, name: "Q1 planning" });
+    const sent = vi.spyOn(window, "fetch");
+    // Shift E opens the form; Esc drops what was typed.
+    fireEvent.keyDown(window, { key: "E", shiftKey: true });
+    let form = await screen.findByRole("dialog", { name: "Edit project" });
+    const name = () => within(form).getByRole("textbox", { name: "Project name" });
+    fireEvent.change(name(), { target: { value: "Dropped" } });
+    fireEvent.keyDown(name(), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    form = screen.getByRole("dialog", { name: "Edit project" });
+    expect((name() as HTMLInputElement).value).toBe("Q1 planning");
+    fireEvent.change(name(), { target: { value: "Q2 planning" } });
+    fireEvent.change(within(form).getByRole("combobox", { name: "Area" }), {
+      target: { value: aid(4) },
+    });
+    fireEvent.change(within(form).getByRole("combobox", { name: "Status" }), {
+      target: { value: "paused" },
+    });
+    fireEvent.change(within(form).getByLabelText("Deadline"), {
+      target: { value: addDays(mockToday, 3) },
+    });
+    fireEvent.click(within(form).getByRole("radio", { name: "#b8324a" }));
+    const notes = within(form).getByRole("textbox", { name: "Description" });
+    fireEvent.change(notes, { target: { value: "Next quarter's roadmap." } });
+    fireEvent.keyDown(notes, { key: "Enter", ctrlKey: true });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // The page, the rail, and the Projects list all show the new name, area, and status.
+    await screen.findByRole("heading", { level: 1, name: "Q2 planning" });
+    expect(screen.getByText("Side projects", { selector: "header span" })).toBeTruthy();
+    expect(screen.getByText("Next quarter's roadmap.")).toBeTruthy();
+    expect((screen.getByLabelText("Deadline") as HTMLInputElement).value).toBe(
+      addDays(mockToday, 3),
+    );
+    expect(screen.queryAllByText("Q1 planning")).toHaveLength(0);
+    const rail = screen.getByRole("navigation", { name: "Main" });
+    const group = within(rail).getByText("Side projects").closest("div.mb-1\\.5") as HTMLElement;
+    expect(within(group).getByRole("button", { name: /^Q2 planning/ })).toBeTruthy();
+    fireEvent.click(within(rail).getByRole("button", { name: "Projects" }));
+    const panel = await screen.findByRole("region", { name: "Projects" });
+    const section = within(panel).getByRole("heading", { name: "Side projects" }).parentElement
+      ?.parentElement as HTMLElement;
+    const row = within(section).getByRole("button", { name: /^Q2 planning/ });
+    expect(row.textContent).toContain("Paused");
+    await answered(sent);
+  });
+
+  it("an area's name, color, and description are edited from the Projects list", async () => {
+    render(
+      <StoryApp params={{ route: "/projects", desk: { conversation: "none" } }}>{null}</StoryApp>,
+    );
+    const panel = await screen.findByRole("region", { name: "Projects" });
+    const sent = vi.spyOn(window, "fetch");
+    fireEvent.click(await within(panel).findByRole("button", { name: "Edit Health" }));
+    const form = screen.getByRole("dialog", { name: "Edit area" });
+    fireEvent.change(within(form).getByRole("textbox", { name: "Area name" }), {
+      target: { value: "Fitness" },
+    });
+    fireEvent.click(within(form).getByRole("radio", { name: "#7a4bb0" }));
+    fireEvent.change(within(form).getByRole("textbox", { name: "Description" }), {
+      target: { value: "Running and the gym." },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+    const heading = await within(panel).findByRole("heading", { name: "Fitness" });
+    expect(within(panel).queryByRole("heading", { name: "Health" })).toBeNull();
+    expect(within(panel).getByText("Running and the gym.")).toBeTruthy();
+    expect((heading.querySelector("span") as HTMLElement).style.background).toBe(
+      "rgb(122, 75, 176)",
+    );
+    // The rail groups projects under the new name too.
+    expect(screen.getAllByText("Fitness").length).toBeGreaterThan(1);
+    await answered(sent);
+  });
+
+  it("an area with no projects still shows on the Projects list, so it can be edited", async () => {
+    render(
+      <StoryApp params={{ route: "/projects", desk: { conversation: "none" } }}>{null}</StoryApp>,
+    );
+    const panel = await screen.findByRole("region", { name: "Projects" });
+    const sent = vi.spyOn(window, "fetch");
+    // Move Half marathon, Health's only project, to Home.
+    fireEvent.click(await within(panel).findByRole("button", { name: /^Half marathon/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Area" }), { target: { value: aid(1) } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Home", { selector: "header span" });
+    fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+    const list = await screen.findByRole("region", { name: "Projects" });
+    const health = (await within(list).findByRole("heading", { name: "Health" })).closest(
+      "section",
+    ) as HTMLElement;
+    expect(within(health).getByText("No projects in this area yet.")).toBeTruthy();
+    expect(within(health).getByRole("button", { name: "Edit Health" })).toBeTruthy();
+    await answered(sent);
   });
 
   it("Done shows what got done today under Today, and an item reopens from there", async () => {

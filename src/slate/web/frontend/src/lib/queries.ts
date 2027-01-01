@@ -740,6 +740,10 @@ export function usePatchProject() {
         old?.map((p) => (p.id === project.id ? project : p)),
       );
     },
+    // Lists by area and the agenda group items by their project's area and status.
+    onSettled: (_p, _e, { patch }) => {
+      if ("area_id" in patch || "status" in patch) invalidateTasks(qc);
+    },
   });
 }
 
